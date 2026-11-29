@@ -4,12 +4,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Helonium — Verifiable Systems Language for AI-Assisted Engineering</title>
-  <meta name="description" content="Statically typed systems language with linear ownership, native contracts, hexagonal primitives, and deterministic AI compiler feedback." />
+  <title>Helonium — The Language Built for Verifiable Systems &amp; AI</title>
+  <meta name="description" content="Rust-inspired memory safety, native contracts, hexagonal primitives, and deterministic AI compiler feedback with zero runtime dependencies." />
   <meta property="og:title" content="Helonium (helonium.dev)" />
-  <meta property="og:description" content="Correct by construction. Zero runtime dependencies. Native & WebAssembly targets." />
+  <meta property="og:description" content="Verifiable systems software and AI-native compiler feedback." />
   <meta property="og:image" content="/og-image.png" />
-  <meta property="og:url" content="https://helonium.dev" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -17,149 +16,138 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header class="nav">
-    <div class="wrap nav-inner">
-      <a class="brand" href="/">
-        <img src="/helonium-icon.svg" alt="Helonium logo" width="28" height="28" />
-        <span>Helonium</span>
-      </a>
-      <nav class="links">
-        <a href="#guarantees">Guarantees</a>
-        <a href="#examples">Syntax</a>
-        <a href="#opencore">Open Core</a>
-        <a href="/llms.txt">llms.txt</a>
-        <a class="btn-sm" href="https://github.com/Codernic-dev/helonium.dev">GitHub</a>
-      </nav>
-    </div>
-  </header>
+  <header class="nav"><div class="wrap nav-in">
+    <a class="brand" href="/"><img src="/helonium-icon.svg" alt="Helonium" width="26" height="26" /><span>Helonium</span></a>
+    <nav class="nav-links">
+      <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/docs/language-guide.md">Docs</a>
+      <a href="#examples">Examples</a>
+      <a href="#opencore">Open Core</a>
+    </nav>
+    <a class="btn-indigo btn-nav" href="#waitlist">Join the Beta</a>
+  </div></header>
 
   <main class="wrap">
     <section class="hero">
-      <span class="pill">Open Core &middot; Zero External Runtime Dependencies</span>
-      <h1>Systems Software, <span>Verified Before It Runs.</span></h1>
-      <p class="lead">
-        Helonium (<code>.hl</code>) pairs linear ownership and native Design-by-Contract with hexagonal architecture primitives and deterministic JSON compiler feedback for humans and AI coding agents.
-      </p>
-      <div class="cta-row">
-        <a class="btn-primary" href="#examples">Explore Syntax</a>
-        <a class="btn-ghost" href="https://github.com/Codernic-dev/helonium.dev/blob/main/docs/language-guide.md">Language Guide</a>
-      </div>
-    </section>
-
-    <section id="guarantees" class="grid">
-      <article class="card">
-        <h3>Native Contracts</h3>
-        <p>Write <code>requires</code> and <code>ensures</code> clauses directly on functions and port boundaries, checked statically at compile time.</p>
-      </article>
-      <article class="card">
-        <h3>Hexagonal by Syntax</h3>
-        <p>First-class <code>port</code>, <code>service</code>, and <code>inject</code> keywords isolate business logic from I/O and enforce clean boundaries in production.</p>
-      </article>
-      <article class="card">
-        <h3>AI-Native Feedback Loop</h3>
-        <p>Typed holes (<code>??</code>) and structured <code>--json</code> diagnostics expose exact expected types and in-scope bindings without guesswork.</p>
-      </article>
-      <article class="card">
-        <h3>Native &amp; WebAssembly</h3>
-        <p>Compile standalone native executables and compact WebAssembly modules with explicit capability declarations and zero runtime bloat.</p>
-      </article>
-      <article class="card">
-        <h3>Secret Hygiene</h3>
-        <p>Linear <code>Secret&lt;str&gt;</code> types prevent accidental logging, stringification, or serialization of credentials across module boundaries.</p>
-      </article>
-      <article class="card">
-        <h3>Contract-Driven UI</h3>
-        <p>Author typed UI modules with enforced design-system tokens, accessibility contracts, and pluggable target emission.</p>
-      </article>
-    </section>
-
-    <section id="examples" class="code-section">
-      <div class="code-header">
-        <h2>Write Intent, Enforce Guarantees</h2>
-        <div class="tabs" role="tablist">
-          <button class="tab active" data-tab="contracts" type="button">Contracts &amp; Ports</button>
-          <button class="tab" data-tab="holes" type="button">Typed Holes</button>
-          <button class="tab" data-tab="ui" type="button">Declarative UI</button>
+      <div class="hero-copy">
+        <span class="badge"><i class="dot"></i> Rust-inspired, built for AI</span>
+        <h1>The language that gives your agents a verifiable core</h1>
+        <p class="lead">Helonium brings linear memory safety, native performance, and contract-verified architecture to autonomous systems and AI-assisted engineering. Build reliable software without compromise.</p>
+        <div class="actions">
+          <a class="btn-indigo" href="#examples">Get Started</a>
+          <a class="btn-outline" href="https://github.com/Codernic-dev/helonium.dev">View on GitHub</a>
         </div>
       </div>
-      <pre class="code-box" id="code-contracts"><code>pub port LedgerPort {
-    fn credit(&amp;mut self, account_id: i64, cents: i64) -&gt; Result&lt;i64, str&gt;
-        requires account_id &gt; 0 &amp;&amp; cents &gt; 0
-        ensures result &gt;= 0;
+      <div class="win">
+        <div class="win-bar"><span class="dots"><i></i><i></i><i></i></span><span class="win-title">ledger_agent.hl</span><span class="win-tag">Helonium</span></div>
+        <pre class="code"><code><span class="cm">// Define a contract-verified boundary</span>
+<span class="kw">pub port</span> <span class="ty">LedgerPort</span> {
+  <span class="kw">fn</span> <span class="fn">record</span>(<span class="kw">&amp;mut self</span>, id: <span class="ty">i64</span>, cents: <span class="ty">i64</span>) -&gt; <span class="ty">Result</span>&lt;<span class="ty">i64</span>, <span class="ty">str</span>&gt;
+    <span class="kw">requires</span> id &gt; <span class="num">0</span> &amp;&amp; cents &gt; <span class="num">0</span>
+    <span class="kw">ensures</span> result &gt;= <span class="num">0</span>;
 }
 
-pub service BillingService {
-    inject ledger: &amp;mut LedgerPort,
+<span class="kw">pub service</span> <span class="ty">AgentExecutor</span> {
+  <span class="kw">inject</span> ledger: <span class="kw">&amp;mut</span> <span class="ty">LedgerPort</span>,
 }
 
-#[capabilities(pure)]
-pub fn platform_fee(cents: i64) -&gt; i64
-    requires cents &gt;= 0 &amp;&amp; cents &lt;= 1_000_000
-    ensures result &gt;= 0 &amp;&amp; result &lt;= 50_000
-{
-    cents / 20
-}</code></pre>
-      <pre class="code-box hidden" id="code-holes"><code>// Place `??` anywhere an expression is expected.
-// `helo check --json` returns expected_type + in_scope bindings.
-#[capabilities(pure)]
-pub fn normalize_score(raw: i64, max_val: i64) -&gt; i64
-    requires max_val &gt; 0
-{
-    let bounded = if raw &lt; 0 { 0 } else { raw };
-    ??
-}</code></pre>
-      <pre class="code-box hidden" id="code-ui"><code>use helo_ui::tokens::*;
-use helo_ui::node::*;
-
-pub struct BannerProps { pub title: str }
-
-#[component(organism)]
-pub fn status_banner(props: BannerProps) -&gt; VNode
-    requires props.title.len() &gt; 0
-{
-    stack2(
-        StyleSpec::card_surface(),
-        text(props.title, ColorToken::Neutral900),
-        button("Continue", A11yProps::label("Continue workflow"))
-    )
-}</code></pre>
+<span class="kw">fn</span> <span class="fn">compute_fee</span>(cents: <span class="ty">i64</span>) -&gt; <span class="ty">i64</span>
+  <span class="kw">requires</span> cents &gt;= <span class="num">0</span> { cents / <span class="num">20</span> }</code></pre>
+      </div>
     </section>
 
-    <section id="opencore" class="opencore">
-      <h2>Open Core Licensing</h2>
-      <p>Helonium separates its open specification and core developer surface from commercial enterprise extensions.</p>
-      <div class="tier-grid">
-        <div class="tier">
-          <h3>Open Core &mdash; Apache 2.0</h3>
-          <ul>
-            <li>Language specification &amp; public documentation</li>
-            <li>Core compiler toolchain, formatter &amp; LSP protocol</li>
-            <li>Contracts, ownership checks &amp; standard targets</li>
-          </ul>
-        </div>
-        <div class="tier tier-ent">
-          <h3>Enterprise Edition &mdash; Commercial</h3>
-          <ul>
-            <li>Extended compliance &amp; governance audit suites</li>
-            <li>Isolated extension runtimes &amp; hardware compute backends</li>
-            <li>Dedicated LTS support &amp; trademark/OEM licensing</li>
-          </ul>
-        </div>
+    <section class="sec" id="why">
+      <h2 class="center">Why Helonium?</h2>
+      <p class="sub center">Systems and AI workflows deserve a language built for verification &mdash; not a general-purpose stack patched after the fact.</p>
+      <div class="cards3">
+        <article class="card"><div class="num">01</div><h3>Memory Safety</h3><p>Zero garbage collector. Zero data races. Linear ownership guarantees your systems do not leak, crash, or corrupt state.</p></article>
+        <article class="card"><div class="num">02</div><h3>Native Performance</h3><p>Compiled to native binaries and WebAssembly with zero external runtime dependencies and predictable latency.</p></article>
+        <article class="card"><div class="num">03</div><h3>AI-Native by Design</h3><p>First-class contracts, typed holes (<code>??</code>), and structured JSON diagnostics guide human and agent synthesis with type-level precision.</p></article>
       </div>
+    </section>
+
+    <section class="sec" id="examples">
+      <h2 class="center">Code that speaks verification</h2>
+      <p class="sub center">Express strict invariants, explicit error handling, and declarative interfaces in one cohesive syntax.</p>
+      <div class="win win-wide">
+        <div class="win-bar">
+          <span class="dots"><i></i><i></i><i></i></span>
+          <div class="tab-group" role="tablist">
+            <button class="tab active" data-tab="pipeline" type="button">example.hl</button>
+            <button class="tab" data-tab="holes" type="button">holes.hl</button>
+            <button class="tab" data-tab="ui" type="button">banner.hl</button>
+          </div>
+          <span class="win-tag">Helonium</span>
+        </div>
+        <pre class="code" id="tab-pipeline"><code><span class="cm">// Explicit capabilities, contracts &amp; exhaustive handling</span>
+#[<span class="fn">capabilities</span>(<span class="str">"pure"</span>)]
+<span class="kw">pub fn</span> <span class="fn">settlement_net</span>(gross: <span class="ty">i64</span>, fee_bps: <span class="ty">i64</span>) -&gt; <span class="ty">Result</span>&lt;<span class="ty">i64</span>, <span class="ty">str</span>&gt;
+  <span class="kw">requires</span> gross &gt;= <span class="num">0</span> &amp;&amp; fee_bps &gt;= <span class="num">0</span> &amp;&amp; fee_bps &lt;= <span class="num">5000</span>
+  <span class="kw">ensures</span> result &gt;= <span class="num">0</span>
+{
+  <span class="kw">let</span> fee = (gross * fee_bps) / <span class="num">10000</span>;
+  <span class="ty">Result</span>::<span class="fn">Ok</span>(gross - fee)
+}</code></pre>
+        <pre class="code hidden" id="tab-holes"><code><span class="cm">// Typed holes (`??`) return expected_type &amp; in_scope bindings via `helo check --json`</span>
+#[<span class="fn">capabilities</span>(<span class="str">"pure"</span>)]
+<span class="kw">pub fn</span> <span class="fn">clamp_budget</span>(amount: <span class="ty">i64</span>, ceiling: <span class="ty">i64</span>) -&gt; <span class="ty">i64</span>
+  <span class="kw">requires</span> ceiling &gt; <span class="num">0</span>
+{
+  <span class="kw">let</span> floor = <span class="kw">if</span> amount &lt; <span class="num">0</span> { <span class="num">0</span> } <span class="kw">else</span> { amount };
+  ??
+}</code></pre>
+        <pre class="code hidden" id="tab-ui"><code><span class="kw">use</span> helo_ui::tokens::*;
+<span class="kw">use</span> helo_ui::node::*;
+
+<span class="kw">pub struct</span> <span class="ty">BannerProps</span> { <span class="kw">pub</span> title: <span class="ty">str</span> }
+
+#[<span class="fn">component</span>(organism)]
+<span class="kw">pub fn</span> <span class="fn">status_banner</span>(props: <span class="ty">BannerProps</span>) -&gt; <span class="ty">VNode</span> <span class="kw">requires</span> props.title.<span class="fn">len</span>() &gt; <span class="num">0</span> {
+  <span class="fn">stack2</span>(<span class="ty">StyleSpec</span>::<span class="fn">card_surface</span>(), <span class="fn">text</span>(props.title, <span class="ty">ColorToken</span>::Neutral900),
+    <span class="fn">button</span>(<span class="str">"Continue"</span>, <span class="ty">A11yProps</span>::<span class="fn">label</span>(<span class="str">"Continue workflow"</span>)))
+}</code></pre>
+      </div>
+    </section>
+
+    <section class="sec" id="roadmap">
+      <h2 class="center">Where are we?</h2>
+      <div class="timeline">
+        <div class="step done"><span class="node">&#10003;</span><strong>Design</strong><small>Language specification</small></div>
+        <div class="step active"><span class="node"><i></i></span><strong>Alpha</strong><small>Compiler in progress</small></div>
+        <div class="step"><span class="node">3</span><strong>Beta</strong><small>Public opening</small></div>
+        <div class="step"><span class="node">4</span><strong>v1.0</strong><small>Production-ready</small></div>
+      </div>
+    </section>
+
+    <section class="sec" id="opencore">
+      <div class="cards2">
+        <article class="card"><h3>Open Core &mdash; Apache 2.0</h3><p>Public language specification, docs, core compiler tooling, contract syntax, and open developer interfaces.</p></article>
+        <article class="card card-accent"><h3>Enterprise Edition &mdash; Commercial</h3><p>Extended governance analyzers, isolated enterprise runtimes, hardware accelerators, and dedicated LTS support.</p></article>
+      </div>
+    </section>
+
+    <section class="cta-split" id="waitlist">
+      <div>
+        <h2>Ready to build the future?</h2>
+        <p class="sub">Join the early developers shaping Helonium. Early access, Open Core governance, and direct input on the specification.</p>
+        <a class="btn-indigo" href="mailto:hello@helonium.dev?subject=Helonium%20Beta%20Access">Join the beta waitlist</a>
+        <p class="micro">Open Core under Apache-2.0. Enterprise licensing available.</p>
+      </div>
+      <div class="radar" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
     </section>
   </main>
 
-  <footer class="footer">
-    <div class="wrap footer-inner">
-      <span>&copy; 2026 Tadeop &middot; Helonium&trade;</span>
-      <div class="links">
-        <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/LICENSE">Apache-2.0</a>
-        <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/TRADEMARK.md">Trademark</a>
-        <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/COMMERCIAL.md">Enterprise</a>
-        <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/SECURITY.md">Security</a>
-      </div>
-    </div>
-  </footer>
+  <footer class="footer"><div class="wrap foot-in">
+    <a class="brand" href="/"><img src="/helonium-icon.svg" alt="" width="22" height="22" /><span>Helonium</span></a>
+    <nav class="nav-links">
+      <a href="https://github.com/Codernic-dev/helonium.dev">GitHub</a>
+      <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/docs/language-guide.md">Documentation</a>
+      <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/LICENSE">License</a>
+      <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/TRADEMARK.md">Trademark</a>
+      <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/COMMERCIAL.md">Enterprise</a>
+      <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/SECURITY.md">Security</a>
+    </nav>
+    <span class="micro">&copy; 2026 Tadeop &middot; Helonium&trade;</span>
+  </div></footer>
   <script src="/app.js"></script>
 </body>
 </html>

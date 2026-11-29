@@ -6,11 +6,11 @@ document.querySelectorAll(".tab").forEach(function (btn) {
     document.querySelectorAll(".tab").forEach(function (b) {
       b.classList.remove("active");
     });
-    document.querySelectorAll(".code-box").forEach(function (box) {
+    document.querySelectorAll("#examples .code").forEach(function (box) {
       box.classList.add("hidden");
     });
     btn.classList.add("active");
-    var target = document.getElementById("code-" + btn.getAttribute("data-tab"));
+    var target = document.getElementById("tab-" + btn.getAttribute("data-tab"));
     if (target) {
       target.classList.remove("hidden");
     }
