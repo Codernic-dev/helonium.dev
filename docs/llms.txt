@@ -1,0 +1,33 @@
+# Helonium — Public Language Reference for AI Agents (llms.txt)
+
+Helonium (`.hl`) is a statically typed systems programming language with linear ownership, native Design-by-Contract (`requires`, `ensures`), built-in hexagonal architecture (`port`, `service`, `inject`), explicit capability sets (`#[capabilities(...)]`), typed holes (`??`), and deterministic JSON diagnostics (`helo check --json`).
+
+## 1. File Conventions
+- `src/*.hl` — Production modules (`src/domain/`, `src/ports/`, `src/adapters/`)
+- `tests/unit/*.unit.hl`, `tests/integ/*.integ.hl`, `tests/e2e/*.e2e.hl` — Layered test suite
+- `ui/` — Declarative UI modules (`shared/`, `entities/`, `features/`, `widgets/`, `pages/`)
+
+## 2. Types
+- Primitives: `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, `f32`, `f64`, `bool`, `str`, `()`
+- References & Slices: `&T`, `&mut T`, `&[T]`, `&mut [T]`
+- Collections & Handles: `Vec<T>`, `Map<K, V>`, `Set<T>`, `Option<T>`, `Result<T, E>`, `Bytes`, `Secret<str>`, `Json`, `Db`
+
+## 3. Contracts & Hexagonal IoC
+Place `requires` and `ensures` AFTER `-> ReturnType` and BEFORE `{` (or `;` in a `port`):
+```hl
+pub port StorePort {
+    fn put(&mut self, key: str, val: i64) -> Result<i64, str>
+        requires key.len() > 0
+        ensures result >= 0;
+}
+
+pub service OrderService {
+    inject store: &mut StorePort,
+}
+```
+
+## 4. Typed Holes & Verification
+- Use `??` as an expression placeholder; the compiler reports the expected type and in-scope symbols.
+- Keep domain modules (`src/domain/`) free of direct I/O; route external effects through `port` contracts.
+- Never print or serialize `Secret<str>` values.
+- Verify changes with `helo check --json`, `helo test --all --json`, and `helo fmt --check`.
