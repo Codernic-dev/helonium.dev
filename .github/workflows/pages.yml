@@ -1,24 +1,12 @@
-name: Deploy helonium.dev
+name: Verify & Build helonium.dev
 
 on:
   push:
     branches: ["main"]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: "pages"
-  cancel-in-progress: true
-
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  verify:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -34,12 +22,12 @@ jobs:
         run: |
           npm ci
           npm run docs:build
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-      - name: Upload site artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: "./site"
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Verify C11 Tree-sitter parser & site files
+        run: |
+          test -f site/index.html
+          test -f site/ui.html
+          test -f site/wiki/index.html
+          test -f site/install.sh
+          test -f site/install.ps1
+          test -f site/llms.txt
+          cc -std=c11 -c -I editors/tree-sitter/src editors/tree-sitter/src/parser.c -o /tmp/ts_helo.o
