@@ -1,0 +1,74 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Kernels Package: Normalization & Numerically Stable Softmax.
+
+#[capabilities(pure)]
+pub fn rmsnorm(x: &Vec<f64>, weight: &Vec<f64>, eps: f64, out: &mut Vec<f64>)
+    requires x.len() > 0 && x.len() == weight.len() && eps > 0.0
+{
+    let n = x.len();
+    let mut sq_sum = 0.0;
+    let mut i = 0;
+    while i < n {
+        let v = x.get(i);
+        sq_sum += v * v;
+        i += 1;
+    }
+    let inv_rms = 1.0 / (sq_sum / n.to_f64() + eps).sqrt();
+    i = 0;
+    while i < n {
+        out.push(x.get(i) * inv_rms * weight.get(i));
+        i += 1;
+    }
+}
+
+#[capabilities(pure)]
+pub fn layernorm(x: &Vec<f64>, gamma: &Vec<f64>, beta: &Vec<f64>, eps: f64, out: &mut Vec<f64>)
+    requires x.len() > 0 && x.len() == gamma.len() && x.len() == beta.len() && eps > 0.0
+{
+    let n = x.len();
+    let mut sum = 0.0;
+    let mut i = 0;
+    while i < n { sum += x.get(i); i += 1; }
+    let mean = sum / n.to_f64();
+    let mut var = 0.0;
+    i = 0;
+    while i < n {
+        let d = x.get(i) - mean;
+        var += d * d;
+        i += 1;
+    }
+    let inv_std = 1.0 / (var / n.to_f64() + eps).sqrt();
+    i = 0;
+    while i < n {
+        out.push((x.get(i) - mean) * inv_std * gamma.get(i) + beta.get(i));
+        i += 1;
+    }
+}
+
+#[capabilities(pure)]
+pub fn softmax(logits: &Vec<f64>, out: &mut Vec<f64>)
+    requires logits.len() > 0
+{
+    let n = logits.len();
+    let mut max_v = logits.get(0);
+    let mut i = 1;
+    while i < n {
+        let next_max = max_v.max(logits.get(i));
+        max_v = next_max;
+        i += 1;
+    }
+    let mut exp_sum = 0.0;
+    i = 0;
+    while i < n {
+        let ev = (logits.get(i) - max_v).exp();
+        out.push(ev);
+        exp_sum += ev;
+        i += 1;
+    }
+    i = 0;
+    while i < n {
+        let scaled = out.get(i) / exp_sum;
+        out.set(i, scaled);
+        i += 1;
+    }
+}

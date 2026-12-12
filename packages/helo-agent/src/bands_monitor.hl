@@ -1,0 +1,88 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium AI-Agent Package: Closed-Loop Operational Tolerance Bands Sentinel.
+
+pub struct ToleranceBand {
+    pub min_pirsig: i64,
+    pub min_pass_rate: f64,
+    pub max_latency_ms: i64,
+    pub max_token_budget: i64,
+}
+
+pub struct TelemetrySample {
+    pub pirsig_score: i64,
+    pub pass_rate: f64,
+    pub latency_ms: i64,
+    pub tokens_used: i64,
+}
+
+pub struct BandReport {
+    pub breached: bool,
+    pub breach_count: i64,
+    pub primary_reason: str,
+    pub severity: str,
+}
+
+#[capabilities(pure)]
+pub fn default_sovereign_band() -> ToleranceBand {
+    ToleranceBand {
+        min_pirsig: 100,
+        min_pass_rate: 0.98,
+        max_latency_ms: 2000,
+        max_token_budget: 50000,
+    }
+}
+
+#[capabilities(pure)]
+fn pick_primary_reason(band: &ToleranceBand, sample: &TelemetrySample) -> str {
+    if sample.pirsig_score < band.min_pirsig {
+        return "PIRSIG_DROP";
+    }
+    if sample.pass_rate < band.min_pass_rate {
+        return "PASS_RATE_DROP";
+    }
+    if sample.latency_ms > band.max_latency_ms {
+        return "LATENCY_SPIKE";
+    }
+    if sample.tokens_used > band.max_token_budget {
+        return "TOKEN_BUDGET_EXCEEDED";
+    }
+    "OK"
+}
+
+#[capabilities(pure)]
+fn count_breaches(band: &ToleranceBand, sample: &TelemetrySample) -> i64
+    ensures result >= 0
+{
+    let mut count: i64 = 0;
+    if sample.pirsig_score < band.min_pirsig { count = count + 1; }
+    if sample.pass_rate < band.min_pass_rate { count = count + 1; }
+    if sample.latency_ms > band.max_latency_ms { count = count + 1; }
+    if sample.tokens_used > band.max_token_budget { count = count + 1; }
+    count
+}
+
+#[capabilities(pure)]
+pub fn evaluate_band(band: ToleranceBand, sample: TelemetrySample) -> BandReport
+    ensures result.breach_count >= 0
+{
+    let breach_count = count_breaches(&band, &sample);
+    let primary_reason = pick_primary_reason(&band, &sample);
+    if breach_count == 0 {
+        return BandReport {
+            breached: false,
+            breach_count: 0,
+            primary_reason: "OK",
+            severity: "OK",
+        };
+    }
+    let critical = sample.pirsig_score < band.min_pirsig
+        || sample.pass_rate < band.min_pass_rate
+        || breach_count >= 2;
+    let severity = if critical { "CRITICAL" } else { "WARN" };
+    BandReport {
+        breached: true,
+        breach_count,
+        primary_reason,
+        severity,
+    }
+}

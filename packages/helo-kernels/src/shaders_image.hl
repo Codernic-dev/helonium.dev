@@ -1,0 +1,51 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Kernels Package: Image Filters & Procedural Noise Shaders.
+
+#[kernel]
+#[capabilities(pure)]
+pub fn box_blur_1d(src: &[f32], dst: &mut [f32], n: i64) {
+    let three = (3.0).to_f32();
+    let two = (2.0).to_f32();
+    let mut i = 0;
+    while i < n {
+        if i == 0 && n > 1 {
+            dst.set(i, (src.get(0) + src.get(1)) / two);
+        } else if i == n - 1 && n > 1 {
+            dst.set(i, (src.get(i - 1) + src.get(i)) / two);
+        } else if n > 2 {
+            dst.set(i, (src.get(i - 1) + src.get(i) + src.get(i + 1)) / three);
+        }
+        i += 1;
+    }
+}
+
+#[kernel]
+#[capabilities(pure)]
+pub fn sobel_gradient_mag(gx: f32, gy: f32) -> f32 {
+    (gx * gx + gy * gy).sqrt()
+}
+
+#[kernel]
+#[capabilities(pure)]
+pub fn hash_2d(ix: f32, iy: f32) -> f32 {
+    let p = ix * (12.9898).to_f32() + iy * (78.233).to_f32();
+    let s = p.sin() * (43758.5453).to_f32();
+    s - s.floor()
+}
+
+#[kernel]
+#[capabilities(pure)]
+pub fn value_noise_2d(x: f32, y: f32) -> f32 {
+    let fx = x.floor();
+    let fy = y.floor();
+    let tx = x - fx;
+    let ty = y - fy;
+    let one = (1.0).to_f32();
+    let a = hash_2d(fx, fy);
+    let b = hash_2d(fx + one, fy);
+    let c = hash_2d(fx, fy + one);
+    let d = hash_2d(fx + one, fy + one);
+    let u = a + (b - a) * tx;
+    let v = c + (d - c) * tx;
+    u + (v - u) * ty
+}

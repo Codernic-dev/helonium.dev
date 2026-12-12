@@ -1,0 +1,73 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium AI-Agent Package: Argon Capability Policy Verifier for .hplug Plugins.
+
+#[capabilities(pure)]
+pub fn is_known_cap(cap: str) -> bool {
+    cap == "pure" || cap == "fs" || cap == "net" || cap == "db"
+        || cap == "ffi" || cap == "ai" || cap == "ui" || cap == "gpu"
+        || cap == "sys" || cap == "time" || cap == "rng" || cap == "stdio"
+}
+
+#[capabilities(pure)]
+pub fn cap_is_privileged(cap: str) -> bool {
+    cap == "sys" || cap == "ffi" || cap == "fs" || cap == "net" || cap == "db" || cap == "ai"
+}
+
+#[capabilities(pure)]
+pub fn cap_risk_weight(cap: str) -> i64
+    ensures result >= 0
+{
+    if cap == "pure" { return 0; }
+    if cap == "sys" || cap == "ffi" { return 5; }
+    if cap == "fs" || cap == "net" || cap == "db" || cap == "ai" { return 3; }
+    if is_known_cap(cap) { return 1; }
+    10
+}
+
+#[capabilities(pure)]
+pub fn audit_caps_score(requested: &Vec<str>) -> i64
+    ensures result >= 0
+{
+    let mut score: i64 = 0;
+    let mut i: i64 = 0;
+    while i < requested.len() {
+        score = score + cap_risk_weight(requested.get(i));
+        i = i + 1;
+    }
+    score
+}
+
+pub struct PluginPolicy {
+    pub allowed: Map<str, i64>,
+    pub deny_privileged: bool,
+}
+
+impl PluginPolicy {
+    #[capabilities(pure)]
+    pub fn new(deny_privileged: bool) -> PluginPolicy {
+        let mut allowed: Map<str, i64> = Map::new();
+        allowed.insert("pure", 1);
+        PluginPolicy { allowed, deny_privileged }
+    }
+
+    #[capabilities(pure)]
+    pub fn allow_cap(&mut self, cap: str)
+        requires cap.len() > 0
+    {
+        self.allowed.insert(cap, 1);
+    }
+
+    #[capabilities(pure)]
+    pub fn verify_manifest_caps(&self, requested: &Vec<str>) -> bool {
+        if requested.len() == 0 { return false; }
+        let mut i: i64 = 0;
+        while i < requested.len() {
+            let cap = requested.get(i);
+            if !is_known_cap(cap) { return false; }
+            if self.deny_privileged && cap_is_privileged(cap) { return false; }
+            if !self.allowed.contains_key(cap) { return false; }
+            i = i + 1;
+        }
+        true
+    }
+}

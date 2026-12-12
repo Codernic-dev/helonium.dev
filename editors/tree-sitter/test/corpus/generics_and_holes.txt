@@ -1,0 +1,137 @@
+================================================================================
+User generics, turbofish, typed holes, compact types, and SIMD/Mmap
+================================================================================
+
+pub struct Pair<A, B> {
+    pub first: A,
+    pub second: B,
+}
+
+impl<T> Pair<T, T> {
+    pub fn swapped(&self) -> Pair<T, T> {
+        Pair::<T, T> { first: self.second, second: self.first }
+    }
+}
+
+#[kernel]
+pub fn dot_ternary(w: &[u8], x: &[i8], out: &mut [i32]) {
+    simd::ternary_matvec(w, x, out, 4, 4);
+}
+
+fn hole_example(input: i32) -> i32 {
+    let mut reg = sys::mmap_open("weights.cart");
+    let _hex: u32 = 0xff_00;
+    ??
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_item
+    (visibility_modifier)
+    (type_identifier)
+    (type_parameters
+      (type_identifier)
+      (type_identifier))
+    (field_declaration_list
+      (field_declaration
+        (visibility_modifier)
+        (field_identifier)
+        (type_identifier))
+      (field_declaration
+        (visibility_modifier)
+        (field_identifier)
+        (type_identifier))))
+  (impl_item
+    (type_parameters
+      (type_identifier))
+    (type_identifier)
+    (type_arguments
+      (type_identifier)
+      (type_identifier))
+    (impl_body
+      (function_item
+        (visibility_modifier)
+        (identifier)
+        (parameters
+          (self_parameter
+            (self)))
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier)
+            (type_identifier)))
+        (block
+          (struct_expression
+            (turbofish_expression
+              (identifier)
+              (type_arguments
+                (type_identifier)
+                (type_identifier)))
+            (field_initializer_list
+              (field_initializer
+                (field_identifier)
+                (field_expression
+                  (self)
+                  (field_identifier)))
+              (field_initializer
+                (field_identifier)
+                (field_expression
+                  (self)
+                  (field_identifier)))))))))
+  (function_item
+    (attribute_item
+      (attribute
+        (identifier)))
+    (visibility_modifier)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (reference_type
+          (slice_type
+            (primitive_type))))
+      (parameter
+        (identifier)
+        (reference_type
+          (slice_type
+            (primitive_type))))
+      (parameter
+        (identifier)
+        (reference_type
+          (slice_type
+            (primitive_type)))))
+    (block
+      (expression_statement
+        (call_expression
+          (scoped_identifier
+            (identifier)
+            (identifier))
+          (arguments
+            (identifier)
+            (identifier)
+            (identifier)
+            (integer_literal)
+            (integer_literal))))))
+  (function_item
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (block
+      (let_statement
+        (identifier)
+        (call_expression
+          (scoped_identifier
+            (identifier)
+            (identifier))
+          (arguments
+            (string_literal
+              (string_content)))))
+      (let_statement
+        (identifier)
+        (primitive_type)
+        (integer_literal))
+      (typed_hole))))

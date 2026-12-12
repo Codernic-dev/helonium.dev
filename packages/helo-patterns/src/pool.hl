@@ -1,0 +1,63 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Patterns Package: Generational Handle Object Pool (anti-ABA).
+
+#[derive(Copy)]
+pub struct Handle {
+    pub idx: i64,
+    pub gen: i64,
+}
+
+pub struct SlotPool {
+    gens: Vec<i64>,
+    alive: Vec<bool>,
+    free_list: Vec<i64>,
+    live: i64,
+}
+
+impl SlotPool {
+    #[capabilities(pure)]
+    pub fn new() -> SlotPool {
+        SlotPool { gens: Vec::new(), alive: Vec::new(), free_list: Vec::new(), live: 0 }
+    }
+
+    #[capabilities(pure)]
+    pub fn alloc(&mut self) -> Handle {
+        if self.free_list.len() > 0 {
+            let idx = self.free_list.pop();
+            self.alive.set(idx, true);
+            self.live += 1;
+            return Handle { idx: idx, gen: self.gens.get(idx) };
+        }
+        let idx = self.gens.len();
+        self.gens.push(1);
+        self.alive.push(true);
+        self.live += 1;
+        Handle { idx: idx, gen: 1 }
+    }
+
+    #[capabilities(pure)]
+    pub fn is_alive(&self, h: Handle) -> bool {
+        if h.idx < 0 || h.idx >= self.gens.len() {
+            return false;
+        }
+        self.alive.get(h.idx) && self.gens.get(h.idx) == h.gen
+    }
+
+    #[capabilities(pure)]
+    pub fn free(&mut self, h: Handle) -> bool {
+        if !self.is_alive(h) {
+            return false;
+        }
+        let next_gen = self.gens.get(h.idx) + 1;
+        self.gens.set(h.idx, next_gen);
+        self.alive.set(h.idx, false);
+        self.free_list.push(h.idx);
+        self.live -= 1;
+        true
+    }
+
+    #[capabilities(pure)]
+    pub fn live_count(&self) -> i64 ensures result >= 0 {
+        self.live
+    }
+}

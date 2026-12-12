@@ -1,0 +1,33 @@
+{
+  "name": "tree-sitter-helonium",
+  "version": "2.0.0",
+  "description": "Tree-sitter grammar and C parser for Helonium (.hl)",
+  "keywords": [
+    "incremental",
+    "parsing",
+    "tree-sitter",
+    "helonium"
+  ],
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test",
+    "build": "tree-sitter build"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "^0.27.2"
+  },
+  "tree-sitter": [
+    {
+      "scope": "source.helonium",
+      "file-types": [
+        "hl"
+      ],
+      "highlights": "queries/highlights.scm",
+      "locals": "queries/locals.scm",
+      "tags": "queries/tags.scm",
+      "folds": "queries/folds.scm",
+      "indents": "queries/indents.scm"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "helonium",
+      "camelcase": "Helonium",
+      "title": "Helonium",
+      "scope": "source.helonium",
+      "path": ".",
+      "file-types": [
+        "hl"
+      ],
+      "highlights": "queries/highlights.scm",
+      "locals": "queries/locals.scm",
+      "tags": "queries/tags.scm",
+      "folds": "queries/folds.scm",
+      "indents": "queries/indents.scm",
+      "injection-regex": "^(helonium|hl)$"
+    }
+  ],
+  "metadata": {
+    "version": "2.0.0",
+    "license": "Apache-2.0",
+    "description": "Tree-sitter grammar and C parser for Helonium (.hl)",
+    "authors": [
+      {
+        "name": "Tadeop / Codernic"
+      }
+    ],
+    "links": {
+      "repository": "https://github.com/Codernic-dev/helonium.dev"
+    }
+  },
+  "bindings": {
+    "c": true,
+    "rust": true
+  }
+}

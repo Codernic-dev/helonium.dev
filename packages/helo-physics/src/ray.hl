@@ -1,0 +1,61 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Physics Package: 3D Rays & Intersection Solvers.
+
+use aabb::Aabb3;
+
+#[derive(Copy)]
+pub struct Ray3 {
+    pub ox: f64, pub oy: f64, pub oz: f64,
+    pub dx: f64, pub dy: f64, pub dz: f64,
+}
+
+impl Ray3 {
+    #[capabilities(pure)]
+    pub fn new(ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64) -> Ray3 {
+        Ray3 { ox: ox, oy: oy, oz: oz, dx: dx, dy: dy, dz: dz }
+    }
+
+    #[capabilities(pure)]
+    pub fn at_x(&self, t: f64) -> f64 { self.ox + self.dx * t }
+}
+
+#[capabilities(pure)]
+fn slab_axis(origin: f64, dir: f64, bmin: f64, bmax: f64, tmin: f64, tmax: f64) -> f64 {
+    if dir.abs() < 0.000000000001 {
+        if origin < bmin || origin > bmax { return -1.0; }
+        return tmin;
+    }
+    let inv = 1.0 / dir;
+    let t0 = (bmin - origin) * inv;
+    let t1 = (bmax - origin) * inv;
+    let lo = t0.min(t1);
+    let hi = t0.max(t1);
+    let nmin = tmin.max(lo);
+    let nmax = tmax.min(hi);
+    if nmax < nmin { -1.0 } else { nmin }
+}
+
+#[capabilities(pure)]
+pub fn ray_aabb_hit(r: Ray3, b: Aabb3, max_t: f64) -> f64 {
+    let tx = slab_axis(r.ox, r.dx, b.min_x, b.max_x, 0.0, max_t);
+    if tx < 0.0 { return -1.0; }
+    let ty = slab_axis(r.oy, r.dy, b.min_y, b.max_y, tx, max_t);
+    if ty < 0.0 { return -1.0; }
+    slab_axis(r.oz, r.dz, b.min_z, b.max_z, ty, max_t)
+}
+
+#[capabilities(pure)]
+pub fn ray_sphere_hit(r: Ray3, cx: f64, cy: f64, cz: f64, radius: f64) -> f64
+    requires radius > 0.0
+{
+    let ocx = r.ox - cx;
+    let ocy = r.oy - cy;
+    let ocz = r.oz - cz;
+    let a = r.dx * r.dx + r.dy * r.dy + r.dz * r.dz;
+    let b = 2.0 * (ocx * r.dx + ocy * r.dy + ocz * r.dz);
+    let c = (ocx * ocx + ocy * ocy + ocz * ocz) - radius * radius;
+    let disc = b * b - 4.0 * a * c;
+    if disc < 0.0 { return -1.0; }
+    let t = (-b - disc.sqrt()) / (2.0 * a);
+    if t >= 0.0 { t } else { -1.0 }
+}

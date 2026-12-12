@@ -1,0 +1,179 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Compute Package: Probabilistic Sketches (Bloom, Count-Min, HyperLogLog).
+
+#[capabilities(pure)]
+pub fn mix_hash64(key: i64, seed: i64) -> i64 {
+    let mut h = key * 636413622 + seed * 144269504 + 1013904223;
+    if h < 0 { h = -h; }
+    let low = h % 2147483647;
+    let mixed = low * 48271 + seed * 69621;
+    let out = mixed % 2147483647;
+    if out < 0 { -out } else { out }
+}
+
+#[capabilities(pure)]
+fn pow2_i64(exp: i64) -> i64 {
+    let mut p: i64 = 1;
+    let mut i: i64 = 0;
+    while i < exp { p = p * 2; i = i + 1; }
+    p
+}
+
+#[capabilities(pure)]
+fn leading_zeros_30(val: i64, bits: i64) -> i64 {
+    let mut v = val;
+    let mut highest: i64 = 0;
+    let mut pos: i64 = 1;
+    while pos <= bits && v > 0 {
+        if v % 2 == 1 { highest = pos; }
+        v = v / 2;
+        pos = pos + 1;
+    }
+    (bits - highest) + 1
+}
+
+pub struct BloomFilter {
+    pub bit_count: i64,
+    pub k_hashes: i64,
+    pub words: Vec<i64>,
+}
+
+impl BloomFilter {
+    #[capabilities(pure)]
+    pub fn new(bit_count: i64, k_hashes: i64) -> BloomFilter
+        requires bit_count >= 30 && k_hashes >= 1 && k_hashes <= 8
+    {
+        let word_count = (bit_count + 29) / 30;
+        let mut words: Vec<i64> = Vec::new();
+        let mut i: i64 = 0;
+        while i < word_count { words.push(0); i = i + 1; }
+        BloomFilter { bit_count, k_hashes, words }
+    }
+
+    #[capabilities(pure)]
+    pub fn insert_i64(&mut self, key: i64) {
+        let mut k: i64 = 0;
+        while k < self.k_hashes {
+            let bit = mix_hash64(key, k + 17) % self.bit_count;
+            let w_idx = bit / 30;
+            let p = pow2_i64(bit % 30);
+            let w = self.words.get(w_idx);
+            if (w / p) % 2 == 0 { self.words.set(w_idx, w + p); }
+            k = k + 1;
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn contains_i64(&self, key: i64) -> bool {
+        let mut k: i64 = 0;
+        while k < self.k_hashes {
+            let bit = mix_hash64(key, k + 17) % self.bit_count;
+            let w = self.words.get(bit / 30);
+            let p = pow2_i64(bit % 30);
+            if (w / p) % 2 == 0 { return false; }
+            k = k + 1;
+        }
+        true
+    }
+}
+
+pub struct CountMinSketch {
+    pub width: i64,
+    pub depth: i64,
+    pub table: Vec<i64>,
+}
+
+impl CountMinSketch {
+    #[capabilities(pure)]
+    pub fn new(width: i64, depth: i64) -> CountMinSketch
+        requires width > 0 && depth > 0
+    {
+        let total = width * depth;
+        let mut table: Vec<i64> = Vec::new();
+        let mut i: i64 = 0;
+        while i < total { table.push(0); i = i + 1; }
+        CountMinSketch { width, depth, table }
+    }
+
+    #[capabilities(pure)]
+    pub fn add(&mut self, key: i64, count: i64)
+        requires count >= 0
+    {
+        let mut row: i64 = 0;
+        while row < self.depth {
+            let col = mix_hash64(key, row + 101) % self.width;
+            let idx = row * self.width + col;
+            let updated = self.table.get(idx) + count;
+            self.table.set(idx, updated);
+            row = row + 1;
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn estimate(&self, key: i64) -> i64
+        ensures result >= 0
+    {
+        let mut min_val: i64 = -1;
+        let mut row: i64 = 0;
+        while row < self.depth {
+            let col = mix_hash64(key, row + 101) % self.width;
+            let v = self.table.get(row * self.width + col);
+            if min_val < 0 || v < min_val { min_val = v; }
+            row = row + 1;
+        }
+        if min_val < 0 { 0 } else { min_val }
+    }
+}
+
+pub struct HyperLogLog {
+    pub p: i64,
+    pub m: i64,
+    pub regs: Vec<i64>,
+}
+
+impl HyperLogLog {
+    #[capabilities(pure)]
+    pub fn new(p: i64) -> HyperLogLog
+        requires p >= 4 && p <= 12
+    {
+        let m = pow2_i64(p);
+        let mut regs: Vec<i64> = Vec::new();
+        let mut i: i64 = 0;
+        while i < m { regs.push(0); i = i + 1; }
+        HyperLogLog { p, m, regs }
+    }
+
+    #[capabilities(pure)]
+    pub fn add(&mut self, key: i64) {
+        let h = mix_hash64(key, 911);
+        let bucket = h % self.m;
+        let rem = (h / self.m) % 1073741824;
+        let lz = leading_zeros_30(rem, 30 - self.p);
+        if lz > self.regs.get(bucket) {
+            self.regs.set(bucket, lz);
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn estimate(&self) -> f64
+        ensures result >= 0.0
+    {
+        let mf = self.m.to_f64();
+        let alpha = 0.7213 / (1.0 + 1.079 / mf);
+        let mut sum_inv = 0.0;
+        let mut zeros: i64 = 0;
+        let mut i: i64 = 0;
+        while i < self.m {
+            let r = self.regs.get(i);
+            if r == 0 { zeros = zeros + 1; }
+            sum_inv = sum_inv + 2.0.powf((-r).to_f64());
+            i = i + 1;
+        }
+        let raw = alpha * mf * mf / sum_inv;
+        if raw <= 2.5 * mf && zeros > 0 {
+            mf * (mf / zeros.to_f64()).ln()
+        } else {
+            raw
+        }
+    }
+}

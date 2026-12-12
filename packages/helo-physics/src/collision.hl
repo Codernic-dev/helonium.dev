@@ -1,0 +1,36 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Physics Package: Collision Detection & Impulse Solvers.
+
+#[derive(Copy)]
+pub struct Sphere {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub r: f64,
+}
+
+#[capabilities(pure)]
+pub fn sphere_sphere_overlap(a: Sphere, b: Sphere) -> f64
+    requires a.r >= 0.0 && b.r >= 0.0
+{
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let dz = b.z - a.z;
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+    (a.r + b.r) - dist
+}
+
+#[capabilities(pure)]
+pub fn resolve_elastic_v1(v1: f64, m1: f64, v2: f64, m2: f64, restitution: f64) -> f64
+    requires m1 > 0.0 && m2 > 0.0 && restitution >= 0.0 && restitution <= 1.0
+{
+    let total = m1 + m2;
+    (v1 * (m1 - restitution * m2) + v2 * ((1.0 + restitution) * m2)) / total
+}
+
+#[capabilities(pure)]
+pub fn resolve_plane_bounce(vy: f64, restitution: f64) -> f64
+    requires restitution >= 0.0 && restitution <= 1.0
+{
+    if vy < 0.0 { -vy * restitution } else { vy }
+}

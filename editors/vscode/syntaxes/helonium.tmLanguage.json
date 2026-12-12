@@ -1,0 +1,176 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Helonium",
+  "scopeName": "source.helonium",
+  "fileTypes": ["hl"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#attributes" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#typed_holes" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#generics" },
+    { "include": "#stdlib" },
+    { "include": "#functions" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.documentation.helonium",
+          "match": "///.*$"
+        },
+        {
+          "name": "comment.line.double-slash.helonium",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.helonium",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "attributes": {
+      "name": "meta.attribute.helonium",
+      "begin": "#!?\\[",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.attribute.helonium" }
+      },
+      "end": "\\]",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.attribute.helonium" }
+      },
+      "patterns": [
+        { "include": "#strings" },
+        { "include": "#numbers" },
+        {
+          "name": "entity.other.attribute-name.helonium",
+          "match": "\\b(capabilities|pure|test|export|kernel|repr|derive|mock_for|budget|component|state_machine|effect_port|circuit_breaker|extern_component|atom|molecule|organism|template|page|tokens|fuel|max_depth|max_retries|backoff_ms|timeout_ms|pkg|symbol|Copy|Json|C|packed|fs|net|db|ffi|ai|ui|gpu|sys|time|rng|stdio|all)\\b"
+        },
+        {
+          "name": "entity.other.attribute-name.helonium",
+          "match": "[a-zA-Z_][a-zA-Z0-9_]*"
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.helonium",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.helonium",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.helonium",
+          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.helonium",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.helonium",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?\\b"
+        },
+        {
+          "name": "constant.numeric.float.helonium",
+          "match": "\\b[0-9][0-9_]*[eE][+-]?[0-9_]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.helonium",
+          "match": "\\b[0-9][0-9_]*\\b"
+        }
+      ]
+    },
+    "typed_holes": {
+      "patterns": [
+        {
+          "name": "constant.language.typed-hole.helonium",
+          "match": "\\?\\?"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.helonium",
+          "match": "\\b(if|else|match|for|while|loop|break|continue|return|in|requires|ensures)\\b"
+        },
+        {
+          "name": "keyword.declaration.helonium",
+          "match": "\\b(fn|struct|enum|impl|let|mut|pub|mod|use|port|service|inject|mock|extern|as|spawn)\\b"
+        },
+        {
+          "name": "variable.language.self.helonium",
+          "match": "\\b(self|Self)\\b"
+        },
+        {
+          "name": "constant.language.helonium",
+          "match": "\\b(true|false|Some|None|Ok|Err)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.primitive.helonium",
+          "match": "\\b(i8|u8|i16|u16|i32|u32|i64|u64|isize|usize|f32|f64|bool|str)\\b"
+        },
+        {
+          "name": "entity.name.type.helonium",
+          "match": "\\b(Bytes|Json|Db|QueryRows|Vec|Map|Set|Option|Result|Secret|AiModel|Server|Request|HttpResponse|SseSink|Channel|Task|Shared|Mutex|RwLock|Fn|Tensor|Tape|PdcaTrainer|MmapRegion|ShmRegion|Plugin|VNode|StyleSpec|A11yProps|ColorToken|SpaceToken|RadiusToken|FontSizeToken|FontWeightToken|ShadowToken|TransitionToken|AsyncState|CircuitBreakerSpec)\\b"
+        },
+        {
+          "name": "entity.name.type.helonium",
+          "match": "\\b[A-Z][a-zA-Z0-9_]*\\b"
+        }
+      ]
+    },
+    "generics": {
+      "patterns": [
+        {
+          "match": "::(<)([A-Za-z0-9_,\\s&\\[\\]]+)(>)",
+          "captures": {
+            "1": { "name": "punctuation.definition.generic.begin.helonium" },
+            "2": { "name": "entity.name.type.parameter.helonium" },
+            "3": { "name": "punctuation.definition.generic.end.helonium" }
+          }
+        }
+      ]
+    },
+    "stdlib": {
+      "patterns": [
+        {
+          "name": "support.module.helonium",
+          "match": "\\b(toml|csv|regex|encoding|zip|doc|crypto|auth|http|ws|pg|redis|time|uuid|log|db|fs|sys|deming|io|argon|ai|ui|simd|gpu|cli|async|plugin|ockham|json)(?=::)"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.helonium",
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?=(?:::<[^>]+>)?\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.helonium",
+          "match": "(->|=>|::|\\.\\.=?|\\?|[+\\-*/%=!<>&|]+)"
+        }
+      ]
+    }
+  }
+}

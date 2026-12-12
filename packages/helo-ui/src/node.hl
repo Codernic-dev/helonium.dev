@@ -1,0 +1,191 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium UI Package: Typed VNode, StyleSpec & A11y Contracts.
+
+use helo_ui::tokens::*;
+
+pub struct StyleSpec {
+    pub bg: ColorToken,
+    pub fg: ColorToken,
+    pub pad: SpaceToken,
+    pub gap: SpaceToken,
+    pub radius: RadiusToken,
+    pub shadow: ShadowToken,
+}
+
+impl StyleSpec {
+    #[capabilities(pure)]
+    pub fn plain() -> StyleSpec {
+        StyleSpec {
+            bg: ColorToken::Transparent,
+            fg: ColorToken::Neutral900,
+            pad: SpaceToken::None,
+            gap: SpaceToken::None,
+            radius: RadiusToken::None,
+            shadow: ShadowToken::None,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn card_surface() -> StyleSpec {
+        StyleSpec {
+            bg: ColorToken::SurfaceElevated,
+            fg: ColorToken::Neutral900,
+            pad: SpaceToken::Md,
+            gap: SpaceToken::Sm,
+            radius: RadiusToken::Md,
+            shadow: ShadowToken::Sm,
+        }
+    }
+}
+
+pub struct A11yProps {
+    pub aria_label: str,
+    pub role: str,
+    pub alt: str,
+}
+
+impl A11yProps {
+    #[capabilities(pure)]
+    pub fn label(text: str) -> A11yProps
+        requires text.len() > 0
+    {
+        A11yProps { aria_label: text, role: "button", alt: "" }
+    }
+
+    #[capabilities(pure)]
+    pub fn image(alt_text: str) -> A11yProps
+        requires alt_text.len() > 0
+    {
+        A11yProps { aria_label: "", role: "img", alt: alt_text }
+    }
+
+    #[capabilities(pure)]
+    pub fn dialog(title: str) -> A11yProps
+        requires title.len() > 0
+    {
+        A11yProps { aria_label: title, role: "dialog", alt: "" }
+    }
+
+    #[capabilities(pure)]
+    pub fn none() -> A11yProps {
+        A11yProps { aria_label: "", role: "", alt: "" }
+    }
+}
+
+pub struct VNode {
+    pub tag: str,
+    pub label: str,
+    pub style: StyleSpec,
+    pub a11y: A11yProps,
+    pub child_count: i64,
+}
+
+#[capabilities(pure)]
+pub fn stack(style: StyleSpec, c1: VNode) -> VNode {
+    VNode { tag: "stack", label: c1.label, style: style, a11y: A11yProps::none(), child_count: 1 }
+}
+
+#[capabilities(pure)]
+pub fn stack2(style: StyleSpec, c1: VNode, c2: VNode) -> VNode {
+    VNode { tag: "stack", label: c1.label, style: style, a11y: A11yProps::none(), child_count: 2 + c2.child_count }
+}
+
+#[capabilities(pure)]
+pub fn stack3(style: StyleSpec, c1: VNode, c2: VNode, c3: VNode) -> VNode {
+    VNode { tag: "stack", label: c1.label, style: style, a11y: A11yProps::none(), child_count: 3 + c2.child_count + c3.child_count }
+}
+
+#[capabilities(pure)]
+pub fn row(style: StyleSpec, c1: VNode) -> VNode {
+    VNode { tag: "row", label: c1.label, style: style, a11y: A11yProps::none(), child_count: 1 }
+}
+
+#[capabilities(pure)]
+pub fn row2(style: StyleSpec, c1: VNode, c2: VNode) -> VNode {
+    VNode { tag: "row", label: c1.label, style: style, a11y: A11yProps::none(), child_count: 2 + c2.child_count }
+}
+
+#[capabilities(pure)]
+pub fn text(content: str, color: ColorToken) -> VNode {
+    let mut st = StyleSpec::plain();
+    st.fg = color;
+    VNode { tag: "text", label: content, style: st, a11y: A11yProps::none(), child_count: 0 }
+}
+
+#[capabilities(pure)]
+pub fn button(label: str, a11y: A11yProps) -> VNode
+    requires a11y.aria_label.len() > 0
+{
+    VNode { tag: "button", label: label, style: StyleSpec::plain(), a11y: a11y, child_count: 0 }
+}
+
+#[capabilities(pure)]
+pub fn link(label: str, href: str, a11y: A11yProps) -> VNode
+    requires href.len() > 0 && a11y.aria_label.len() > 0
+{
+    VNode { tag: "link", label: label, style: StyleSpec::plain(), a11y: a11y, child_count: 0 }
+}
+
+#[capabilities(pure)]
+pub fn input(placeholder: str, a11y: A11yProps) -> VNode
+    requires a11y.aria_label.len() > 0
+{
+    VNode { tag: "input", label: placeholder, style: StyleSpec::plain(), a11y: a11y, child_count: 0 }
+}
+
+#[capabilities(pure)]
+pub fn badge(label: str, color: ColorToken) -> VNode {
+    let mut st = StyleSpec::plain();
+    st.bg = color;
+    VNode { tag: "badge", label: label, style: st, a11y: A11yProps::none(), child_count: 0 }
+}
+
+#[capabilities(pure)]
+pub fn card(style: StyleSpec, child: VNode) -> VNode {
+    VNode { tag: "card", label: child.label, style: style, a11y: A11yProps::none(), child_count: 1 }
+}
+
+#[capabilities(pure)]
+pub fn modal(title: str, a11y: A11yProps, child: VNode) -> VNode
+    requires a11y.aria_label.len() > 0
+{
+    VNode { tag: "modal", label: title, style: StyleSpec::card_surface(), a11y: a11y, child_count: 1 + child.child_count }
+}
+
+#[capabilities(pure)]
+pub fn image(src_key: str, a11y: A11yProps) -> VNode
+    requires a11y.alt.len() > 0
+{
+    VNode { tag: "image", label: src_key, style: StyleSpec::plain(), a11y: a11y, child_count: 0 }
+}
+
+#[capabilities(pure)]
+pub fn slot(name: str) -> VNode {
+    VNode { tag: "slot", label: name, style: StyleSpec::plain(), a11y: A11yProps::none(), child_count: 0 }
+}
+
+#[capabilities(pure)]
+pub fn extern_mount(symbol: str, child_hint: str) -> VNode {
+    VNode { tag: "extern", label: symbol, style: StyleSpec::plain(), a11y: A11yProps::label(child_hint), child_count: 0 }
+}
+
+#[capabilities(pure)]
+pub fn brick(name: str, a11y: A11yProps) -> VNode
+    requires a11y.aria_label.len() > 0
+{
+    VNode { tag: "extern", label: name, style: StyleSpec::plain(), a11y: a11y, child_count: 0 }
+}
+
+#[capabilities(pure)]
+pub fn button_action(label: str, action: str, a11y: A11yProps) -> VNode
+    requires a11y.aria_label.len() > 0 && action.len() > 0
+{
+    VNode { tag: "button", label: label, style: StyleSpec::plain(), a11y: a11y, child_count: 0 }
+}
+
+#[capabilities(pure)]
+pub fn input_bound(placeholder: str, field: str, a11y: A11yProps) -> VNode
+    requires a11y.aria_label.len() > 0 && field.len() > 0
+{
+    VNode { tag: "input", label: placeholder, style: StyleSpec::plain(), a11y: a11y, child_count: 0 }
+}

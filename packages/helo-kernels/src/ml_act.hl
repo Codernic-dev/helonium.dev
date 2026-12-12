@@ -1,0 +1,46 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Kernels Package: Activations & Rotary Position Embeddings (RoPE).
+
+#[capabilities(pure)]
+pub fn silu(x: f64) -> f64 {
+    x / (1.0 + (-x).exp())
+}
+
+#[capabilities(pure)]
+pub fn swiglu(gate: f64, up: f64) -> f64 {
+    silu(gate) * up
+}
+
+#[capabilities(pure)]
+pub fn relu2(x: f64) -> f64
+    ensures result >= 0.0
+{
+    let r = x.max(0.0);
+    r * r
+}
+
+#[capabilities(pure)]
+pub fn gelu_approx(x: f64) -> f64 {
+    let k = 1.702 * x;
+    x / (1.0 + (-k).exp())
+}
+
+/// Applies Rotary Position Embedding to adjacent coordinate pairs `(x0, x1)` in-place.
+#[capabilities(pure)]
+pub fn rope_apply_inplace(vec: &mut Vec<f64>, pos: i64, base_theta: f64)
+    requires pos >= 0 && base_theta > 1.0 && vec.len() % 2 == 0
+{
+    let dim = vec.len();
+    let mut i = 0;
+    while i < dim {
+        let exponent = -i.to_f64() / dim.to_f64();
+        let theta = pos.to_f64() * base_theta.powf(exponent);
+        let c = theta.cos();
+        let s = theta.sin();
+        let x0 = vec.get(i);
+        let x1 = vec.get(i + 1);
+        vec.set(i, x0 * c - x1 * s);
+        vec.set(i + 1, x0 * s + x1 * c);
+        i += 2;
+    }
+}

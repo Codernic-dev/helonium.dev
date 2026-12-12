@@ -1,0 +1,132 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Helonium UI — Brick-First, Oracle-Verified Agentic Frontend</title>
+  <meta name="description" content="Helonium UI compiles typed Brick-First blueprints into React, Synetics, or Wasm with FSD boundaries, design tokens, and O701-O708 oracles.">
+  <link rel="icon" type="image/svg+xml" href="./assets/helonium-logo.svg">
+  <link rel="stylesheet" href="./styles/tokens.css">
+  <link rel="stylesheet" href="./styles/layout.css">
+  <link rel="stylesheet" href="./styles/components.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="./index.html">
+        <img src="./assets/helonium-logo.svg" alt="Helonium logo">
+        <span>Helonium</span>
+      </a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="./index.html">Home</a>
+        <a href="./index.html#download">Download</a>
+        <a href="#workflow">Brick-First</a>
+        <a href="#oracles">O701–O708</a>
+        <a href="./wiki/tooling/helonium-ui">UI Wiki</a>
+        <a href="./wiki/">Full Wiki</a>
+        <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <span class="pill">Helonium UI · Brick-First Frontend Backbone</span>
+        <h1>Agents compose bricks.<br>Oracles guard the UI.</h1>
+        <p class="hero-sub">
+          Stop letting coding agents invent rogue CSS, raw DOM tags, or side-effectful views.
+          <code>helo ui</code> compiles typed blueprints into React, Synetics, or WASM32 with strict FSD layers and BLAKE3 anti-drift stamps.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="./wiki/tooling/helonium-ui">Read UI Wiki</a>
+          <a class="btn btn-secondary" href="./index.html">Back to Overview</a>
+        </div>
+        <div class="install-bar">
+          <code>helo ui guide --json &amp;&amp; helo ui assemble bp.xml --write --build</code>
+        </div>
+      </div>
+    </section>
+
+    <section id="workflow" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill">Two-Axis Decoupling</span>
+          <h2>One typed IR. Any design system or renderer.</h2>
+          <p>Author UI modules once in <code>ui/</code>, lower to canonical <code>UiModuleIr</code>, and emit cleanly to your target stack.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <span class="pain-tag">Step 01 · Discover</span>
+            <h3>Catalog &amp; Design Tokens</h3>
+            <p>Agents inspect <code>ui-registry.json</code> via <code>helo ui catalog --json</code> and use registered <code>ColorToken</code>, <code>SpaceToken</code>, and <code>A11yProps</code>.</p>
+          </article>
+          <article class="card">
+            <span class="pain-tag">Step 02 · Assemble</span>
+            <h3>XML / JSON Blueprints</h3>
+            <p>Compose pages from verified bricks with <code>&lt;brick use="..." /&gt;</code> and build via <code>helo ui assemble --write --build</code>.</p>
+          </article>
+          <article class="card">
+            <span class="pain-tag">Step 03 · Emit &amp; Verify</span>
+            <h3>Pluggable Emitters</h3>
+            <p>Target <code>react-ts</code> (TSX + Redux Toolkit + Sagas), <code>synetics</code> (signals + resources), <code>wasm32-web</code> (WASM + MJS bridge), external binaries, or signed <code>.hplug</code> capsules—guarded by BLAKE3 anti-drift stamps (<code>O708</code>).</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="oracles" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill pill-amber">Frontend Oracles · O701–O708</span>
+          <h2>Zero magic CSS. Zero silent regressions.</h2>
+          <p>Every UI build passes eight compile-time frontend oracles before a single file is written.</p>
+        </div>
+        <div class="grid-2">
+          <article class="card">
+            <h3>O701–O704 · Structure &amp; Purity</h3>
+            <p><code>O701</code> enforces downward FSD layers (<code>app &rarr; pages &rarr; widgets &rarr; features &rarr; entities &rarr; shared</code>). <code>O702</code> blocks brick reinvention, <code>O703</code> bans magic hex/px CSS, and <code>O704</code> keeps views free of <code>http::</code>, <code>fs::</code>, or <code>db::</code>.</p>
+          </article>
+          <article class="card">
+            <h3>O705–O708 · State, A11y &amp; Anti-Drift</h3>
+            <p><code>O705</code> bans wildcard <code>_ =&gt;</code> on <code>AsyncState</code> / <code>#[state_machine]</code>. <code>O706</code> requires <code>A11yProps</code>, <code>O707</code> enforces Protocol C-02 exports, and <code>O708</code> verifies BLAKE3 stamps on generated output.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="ui-demo" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill">Interactive Preview · Brick-First Pipeline</span>
+          <h2>Blueprint to verified multi-target UI.</h2>
+          <p>Inspect how XML blueprints assemble into typed <code>helo-ui</code> modules, trigger <code>O701</code>–<code>O708</code> guards, and emit deterministic output.</p>
+        </div>
+        <div class="demo-shell">
+          <div class="demo-tabs" role="tablist">
+            <button class="ui-tab-btn tab-btn active" type="button" data-ui-tab="blueprint">XML Blueprint &rarr; .hl</button>
+            <button class="ui-tab-btn tab-btn" type="button" data-ui-tab="ui_oracles">Oracles (O703 / O705 / O706)</button>
+            <button class="ui-tab-btn tab-btn" type="button" data-ui-tab="emitters">UiModuleIr &rarr; Multi-Target</button>
+          </div>
+          <div class="demo-body">
+            <pre class="demo-code"><code id="ui-demo-code"></code></pre>
+            <div class="demo-oracle">
+              <span id="ui-demo-badge" class="pill pill-amber"></span>
+              <pre id="ui-demo-output"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Helonium UI · Compiled Single Source of Truth (<code>packages/helo-ui</code>)</span>
+      <span><a href="./index.html">Home</a> · <a href="./index.html#download">Download</a> · <a href="./wiki/tooling/helonium-ui">UI Wiki</a> · <a href="./wiki/">Full Wiki</a> · <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer">GitHub</a></span>
+    </div>
+  </footer>
+  <script src="./scripts/main.js"></script>
+</body>
+</html>

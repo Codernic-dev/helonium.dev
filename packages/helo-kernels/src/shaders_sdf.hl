@@ -1,0 +1,57 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Kernels Package: Pure GPU/Shader SDF Primitives (`O601` Verified).
+
+#[kernel]
+#[capabilities(pure)]
+pub fn sd_sphere(px: f32, py: f32, pz: f32, radius: f32) -> f32 {
+    let len = (px * px + py * py + pz * pz).sqrt();
+    len - radius
+}
+
+#[kernel]
+#[capabilities(pure)]
+pub fn sd_box_3d(px: f32, py: f32, pz: f32, bx: f32, by: f32, bz: f32) -> f32 {
+    let zf = (0.0).to_f32();
+    let qx = px.abs() - bx;
+    let qy = py.abs() - by;
+    let qz = pz.abs() - bz;
+    let ox = qx.max(zf);
+    let oy = qy.max(zf);
+    let oz = qz.max(zf);
+    let outside = (ox * ox + oy * oy + oz * oz).sqrt();
+    let inside = qx.max(qy.max(qz)).min(zf);
+    outside + inside
+}
+
+#[kernel]
+#[capabilities(pure)]
+pub fn op_union(d1: f32, d2: f32) -> f32 {
+    d1.min(d2)
+}
+
+#[kernel]
+#[capabilities(pure)]
+pub fn op_smooth_union(d1: f32, d2: f32, k: f32) -> f32 {
+    let zf = (0.0).to_f32();
+    let half = (0.5).to_f32();
+    let one = (1.0).to_f32();
+    let h = (half + half * (d2 - d1) / k).clamp(zf, one);
+    (d2 + (d1 - d2) * h) - k * h * (one - h)
+}
+
+#[kernel]
+#[capabilities(pure)]
+pub fn raymarch_sphere_kernel(ro_x: f32, rd_x: f32, radius: f32, steps: i64) -> f32 {
+    let mut t = (0.0).to_f32();
+    let zf = (0.0).to_f32();
+    let mut i = 0;
+    while i < steps {
+        let d = sd_sphere(ro_x + rd_x * t, zf, zf, radius);
+        if d < (0.001).to_f32() {
+            return t;
+        }
+        t = t + d;
+        i += 1;
+    }
+    t
+}

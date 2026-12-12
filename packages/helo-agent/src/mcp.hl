@@ -1,0 +1,90 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium AI-Agent Package: MCP JSON-RPC 2.0 Codec.
+
+#[capabilities(pure)]
+pub fn mcp_initialize_req(id: i64, client_name: str, client_ver: str) -> str
+    requires id >= 0 && client_name.len() > 0 && client_ver.len() > 0
+{
+    let mut info = json::object();
+    info.set_str("name", client_name);
+    info.set_str("version", client_ver);
+    let mut params = json::object();
+    params.set_str("protocolVersion", "2025-03-26");
+    params.set_json("clientInfo", info);
+    let mut req = json::object();
+    req.set_str("jsonrpc", "2.0");
+    req.set_i64("id", id);
+    req.set_str("method", "initialize");
+    req.set_json("params", params);
+    req.stringify()
+}
+
+#[capabilities(pure)]
+pub fn mcp_tools_list_req(id: i64) -> str
+    requires id >= 0
+{
+    let mut req = json::object();
+    req.set_str("jsonrpc", "2.0");
+    req.set_i64("id", id);
+    req.set_str("method", "tools/list");
+    req.stringify()
+}
+
+#[capabilities(pure)]
+pub fn mcp_tools_call_req(id: i64, tool_name: str, args_json: str) -> str
+    requires id >= 0 && tool_name.len() > 0
+{
+    let mut parsed = json::parse(args_json);
+    if !parsed.is_valid() { parsed = json::object(); }
+    let mut params = json::object();
+    params.set_str("name", tool_name);
+    params.set_json("arguments", parsed);
+    let mut req = json::object();
+    req.set_str("jsonrpc", "2.0");
+    req.set_i64("id", id);
+    req.set_str("method", "tools/call");
+    req.set_json("params", params);
+    req.stringify()
+}
+
+#[capabilities(pure)]
+pub fn mcp_ok_response(id: i64, result_json: str) -> str
+    requires id >= 0
+{
+    let mut parsed = json::parse(result_json);
+    if !parsed.is_valid() { parsed = json::object(); }
+    let mut res = json::object();
+    res.set_str("jsonrpc", "2.0");
+    res.set_i64("id", id);
+    res.set_json("result", parsed);
+    res.stringify()
+}
+
+#[capabilities(pure)]
+pub fn mcp_error_response(id: i64, code: i64, message: str) -> str
+    requires id >= 0 && message.len() > 0
+{
+    let mut err = json::object();
+    err.set_i64("code", code);
+    err.set_str("message", message);
+    let mut res = json::object();
+    res.set_str("jsonrpc", "2.0");
+    res.set_i64("id", id);
+    res.set_json("error", err);
+    res.stringify()
+}
+
+#[capabilities(pure)]
+pub fn mcp_parse_method(payload: str) -> str {
+    let doc = json::parse(payload);
+    if !doc.is_valid() { return ""; }
+    if doc.get_str("jsonrpc") != "2.0" { return ""; }
+    doc.get_str("method")
+}
+
+#[capabilities(pure)]
+pub fn mcp_parse_id(payload: str) -> i64 {
+    let doc = json::parse(payload);
+    if !doc.is_valid() { return -1; }
+    doc.get_i64("id")
+}

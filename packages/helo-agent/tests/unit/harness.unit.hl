@@ -1,0 +1,74 @@
+// Copyright (c) Tadeop. All rights reserved.
+use harness_lock::*;
+use risk_gate::*;
+use bands_monitor::*;
+use tool_router::*;
+
+#[test]
+fn test_harness_lock_anti_early_victory() {
+    let mut board = FeatureBoard::new();
+    assert_eq(board.register_feature("FEAT-1"), true);
+    assert_eq(board.register_feature("FEAT-1"), false);
+    assert_eq(board.mark_coded("FEAT-1"), false);
+
+    board.record_preflight_smoke(true);
+    assert_eq(board.mark_coded("FEAT-1"), true);
+    assert_eq(board.status_of("FEAT-1"), "CODED");
+    assert_eq(board.mark_verified_by_oracle("FEAT-1", "coding-agent", true), false);
+    assert_eq(board.mark_verified_by_oracle("FEAT-1", "helo-oracle", false), false);
+    assert_eq(board.mark_verified_by_oracle("FEAT-1", "helo-oracle", true), true);
+    assert_eq(board.status_of("FEAT-1"), "VERIFIED");
+    assert_eq(board.all_verified(), true);
+}
+
+#[test]
+fn test_risk_gate_tiers_and_judge() {
+    let t0 = evaluate_gate(GateRequest { path: "tests/unit/a.unit.hl", pirsig_score: 100, compile_ok: true, coder_model: "m1", judge_model: "", judge_approved: false, human_approved: false });
+    assert_eq(t0.tier, 0);
+    assert_eq(t0.action, "AUTO_SEAL");
+
+    let t1_same = evaluate_gate(GateRequest { path: "src/domain/order.hl", pirsig_score: 100, compile_ok: true, coder_model: "claude", judge_model: "claude", judge_approved: true, human_approved: false });
+    assert_eq(t1_same.tier, 1);
+    assert_eq(t1_same.action, "NEED_ADVERSARIAL_JUDGE");
+
+    let t1_ok = evaluate_gate(GateRequest { path: "src/domain/order.hl", pirsig_score: 100, compile_ok: true, coder_model: "claude", judge_model: "gemini", judge_approved: true, human_approved: false });
+    assert_eq(t1_ok.action, "APPROVE");
+
+    let t2_wait = evaluate_gate(GateRequest { path: "src/auth/token.hl", pirsig_score: 100, compile_ok: true, coder_model: "claude", judge_model: "gemini", judge_approved: true, human_approved: false });
+    assert_eq(t2_wait.tier, 2);
+    assert_eq(t2_wait.action, "NEED_HUMAN_SIGNOFF");
+
+    let t2_ok = evaluate_gate(GateRequest { path: "src/auth/token.hl", pirsig_score: 100, compile_ok: true, coder_model: "claude", judge_model: "gemini", judge_approved: true, human_approved: true });
+    assert_eq(t2_ok.action, "APPROVE");
+
+    let bad_c = evaluate_gate(GateRequest { path: "tests/unit/a.unit.hl", pirsig_score: 100, compile_ok: false, coder_model: "m1", judge_model: "m2", judge_approved: true, human_approved: true });
+    assert_eq(bad_c.action, "REJECT");
+    let bad_p = evaluate_gate(GateRequest { path: "tests/unit/a.unit.hl", pirsig_score: 95, compile_ok: true, coder_model: "m1", judge_model: "m2", judge_approved: true, human_approved: true });
+    assert_eq(bad_p.action, "REJECT");
+}
+
+#[test]
+fn test_bands_monitor_and_agentless_phases() {
+    let band = default_sovereign_band();
+    let ok = TelemetrySample { pirsig_score: 100, pass_rate: 1.0, latency_ms: 400, tokens_used: 1200 };
+    let r_ok = evaluate_band(band, ok);
+    assert_eq(r_ok.breached, false);
+    assert_eq(r_ok.severity, "OK");
+
+    let warn_lat = TelemetrySample { pirsig_score: 100, pass_rate: 0.99, latency_ms: 3500, tokens_used: 1200 };
+    let r_warn = evaluate_band(default_sovereign_band(), warn_lat);
+    assert_eq(r_warn.breached, true);
+    assert_eq(r_warn.primary_reason, "LATENCY_SPIKE");
+    assert_eq(r_warn.severity, "WARN");
+
+    let crit = TelemetrySample { pirsig_score: 92, pass_rate: 0.90, latency_ms: 2500, tokens_used: 60000 };
+    let r_crit = evaluate_band(default_sovereign_band(), crit);
+    assert_eq(r_crit.breach_count, 4);
+    assert_eq(r_crit.primary_reason, "PIRSIG_DROP");
+    assert_eq(r_crit.severity, "CRITICAL");
+
+    let router = ToolRouter::cli_first();
+    assert_eq(router.resolve_agentless_phase("LOCALIZE").command, "rg -n");
+    assert_eq(router.resolve_agentless_phase("REPAIR").command, "helo fmt --check");
+    assert_eq(router.resolve_agentless_phase("VALIDATE").command, "helo test --all");
+}

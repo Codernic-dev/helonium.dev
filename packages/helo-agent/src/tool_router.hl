@@ -1,0 +1,119 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium AI-Agent Package: CLI-First Tool Router (Token-Efficient Alternative to MCP).
+
+pub struct ToolRoute {
+    pub transport: str,
+    pub command: str,
+    pub estimated_tokens: i64,
+    pub fallback_used: bool,
+}
+
+pub struct ToolRouter {
+    pub prefer_cli: bool,
+    pub allow_mcp_fallback: bool,
+    pub cli_mappings: Map<str, str>,
+    pub mcp_overhead_tokens: i64,
+    pub cli_overhead_tokens: i64,
+}
+
+impl ToolRouter {
+    #[capabilities(pure)]
+    pub fn new(prefer_cli: bool, allow_mcp_fallback: bool) -> ToolRouter {
+        ToolRouter {
+            prefer_cli,
+            allow_mcp_fallback,
+            cli_mappings: Map::new(),
+            mcp_overhead_tokens: 350,
+            cli_overhead_tokens: 40,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn cli_first() -> ToolRouter {
+        ToolRouter::new(true, true)
+    }
+
+    #[capabilities(pure)]
+    pub fn register_cli(&mut self, tool_name: str, cli_cmd: str)
+        requires tool_name.len() > 0 && cli_cmd.len() > 0
+    {
+        self.cli_mappings.insert(tool_name, cli_cmd);
+    }
+
+    #[capabilities(pure)]
+    pub fn has_cli(&self, tool_name: str) -> bool {
+        self.cli_mappings.contains_key(tool_name)
+    }
+
+    #[capabilities(pure)]
+    pub fn resolve(&self, tool_name: str) -> ToolRoute
+        requires tool_name.len() > 0
+    {
+        if self.prefer_cli && self.cli_mappings.contains_key(tool_name) {
+            let cmd = match self.cli_mappings.get(tool_name) {
+                Option::Some(v) => v,
+                _ => "",
+            };
+            return ToolRoute {
+                transport: "CLI",
+                command: cmd,
+                estimated_tokens: self.cli_overhead_tokens,
+                fallback_used: false,
+            };
+        }
+        if self.allow_mcp_fallback {
+            return ToolRoute {
+                transport: "MCP",
+                command: tool_name,
+                estimated_tokens: self.mcp_overhead_tokens,
+                fallback_used: self.prefer_cli,
+            };
+        }
+        ToolRoute {
+            transport: "BLOCKED",
+            command: "",
+            estimated_tokens: 0,
+            fallback_used: false,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn estimated_savings(&self, tool_name: str) -> i64
+        requires tool_name.len() > 0
+        ensures result >= 0
+    {
+        if self.prefer_cli && self.cli_mappings.contains_key(tool_name) {
+            if self.mcp_overhead_tokens > self.cli_overhead_tokens {
+                return self.mcp_overhead_tokens - self.cli_overhead_tokens;
+            }
+        }
+        0
+    }
+
+    #[capabilities(pure)]
+    pub fn default_agentless_cmd(phase: str) -> str {
+        if phase == "LOCALIZE" { return "rg -n"; }
+        if phase == "REPAIR" { return "helo fmt --check"; }
+        if phase == "VALIDATE" { return "helo test --all"; }
+        ""
+    }
+
+    #[capabilities(pure)]
+    pub fn resolve_agentless_phase(&self, phase: str) -> ToolRoute
+        requires phase.len() > 0
+    {
+        if self.has_cli(phase) {
+            return self.resolve(phase);
+        }
+        let cmd = ToolRouter::default_agentless_cmd(phase);
+        if self.prefer_cli && cmd.len() > 0 {
+            return ToolRoute {
+                transport: "CLI",
+                command: cmd,
+                estimated_tokens: self.cli_overhead_tokens,
+                fallback_used: false,
+            };
+        }
+        self.resolve(phase)
+    }
+}

@@ -1,153 +1,210 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <!doctype html>
-<!-- Copyright (c) 2026 Tadeop. SPDX-License-Identifier: Apache-2.0 -->
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Helonium — The Language Built for Verifiable Systems &amp; AI</title>
-  <meta name="description" content="Rust-inspired memory safety, native contracts, hexagonal primitives, and deterministic AI compiler feedback with zero runtime dependencies." />
-  <meta property="og:title" content="Helonium (helonium.dev)" />
-  <meta property="og:description" content="Verifiable systems software and AI-native compiler feedback." />
-  <meta property="og:image" content="/og-image.png" />
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="manifest" href="/site.webmanifest" />
-  <link rel="stylesheet" href="/styles.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Helonium — AI writes the code. The compiler enforces the rules.</title>
+  <meta name="description" content="Helonium v2.0 is a zero-LLVM, capability-safe systems language built for AI coding agents and the engineers who ship them.">
+  <link rel="icon" type="image/svg+xml" href="./assets/helonium-logo.svg">
+  <link rel="stylesheet" href="./styles/tokens.css">
+  <link rel="stylesheet" href="./styles/layout.css">
+  <link rel="stylesheet" href="./styles/components.css">
 </head>
 <body>
-  <header class="nav"><div class="wrap nav-in">
-    <a class="brand" href="/"><img src="/helonium-icon.svg" alt="Helonium" width="26" height="26" /><span>Helonium</span></a>
-    <nav class="nav-links">
-      <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/docs/language-guide.md">Docs</a>
-      <a href="#examples">Examples</a>
-      <a href="#opencore">Open Core</a>
-    </nav>
-    <a class="btn-indigo btn-nav" href="#waitlist">Join the Beta</a>
-  </div></header>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <img src="./assets/helonium-logo.svg" alt="Helonium logo">
+        <span>Helonium</span>
+      </a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="#pains">Why Helonium</a>
+        <a href="#beyond-rust">Beyond Rust</a>
+        <a href="#demo">Oracles in Action</a>
+        <a href="#download">Download</a>
+        <a href="./ui.html">Helonium UI</a>
+        <a href="#status">Status</a>
+        <a href="./wiki/">Wiki</a>
+        <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
 
-  <main class="wrap">
+  <main>
     <section class="hero">
-      <div class="hero-copy">
-        <span class="badge"><i class="dot"></i> Rust-inspired, built for AI</span>
-        <h1>The language that gives your agents a verifiable core</h1>
-        <p class="lead">Helonium brings linear memory safety, native performance, and contract-verified architecture to autonomous systems and AI-assisted engineering. Build reliable software without compromise.</p>
-        <div class="actions">
-          <a class="btn-indigo" href="#examples">Get Started</a>
-          <a class="btn-outline" href="https://github.com/Codernic-dev/helonium.dev">View on GitHub</a>
+      <div class="container">
+        <span class="pill pill-amber">v2.0.0 · Zero-LLVM · Apache-2.0 Open Core</span>
+        <h1>AI writes the code.<br>The compiler enforces the rules.</h1>
+        <p class="hero-sub">
+          Coding agents ship 1,000-line monoliths, silent placeholders, and leaked secrets in seconds.
+          Helonium turns clean architecture, capability sandboxing, and zero-shortcut discipline into hard compiler errors.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#download">Download v2.0.0</a>
+          <a class="btn btn-secondary" href="./wiki/guide/getting-started">Read the Wiki</a>
+          <a class="btn btn-secondary" href="#demo">Oracles in Action</a>
+        </div>
+        <div class="install-bar">
+          <code id="install-cmd">curl -fsSL https://helonium.dev/install.sh | sh</code>
+          <button id="copy-install" class="copy-btn" type="button" data-copy-target="install-cmd">Copy</button>
         </div>
       </div>
-      <div class="win">
-        <div class="win-bar"><span class="dots"><i></i><i></i><i></i></span><span class="win-title">ledger_agent.hl</span><span class="win-tag">Helonium</span></div>
-        <pre class="code"><code><span class="cm">// Define a contract-verified boundary</span>
-<span class="kw">pub port</span> <span class="ty">LedgerPort</span> {
-  <span class="kw">fn</span> <span class="fn">record</span>(<span class="kw">&amp;mut self</span>, id: <span class="ty">i64</span>, cents: <span class="ty">i64</span>) -&gt; <span class="ty">Result</span>&lt;<span class="ty">i64</span>, <span class="ty">str</span>&gt;
-    <span class="kw">requires</span> id &gt; <span class="num">0</span> &amp;&amp; cents &gt; <span class="num">0</span>
-    <span class="kw">ensures</span> result &gt;= <span class="num">0</span>;
-}
+    </section>
 
-<span class="kw">pub service</span> <span class="ty">AgentExecutor</span> {
-  <span class="kw">inject</span> ledger: <span class="kw">&amp;mut</span> <span class="ty">LedgerPort</span>,
-}
-
-<span class="kw">fn</span> <span class="fn">compute_fee</span>(cents: <span class="ty">i64</span>) -&gt; <span class="ty">i64</span>
-  <span class="kw">requires</span> cents &gt;= <span class="num">0</span> { cents / <span class="num">20</span> }</code></pre>
+    <section id="pains" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill">The Pain Helonium Removes</span>
+          <h2>Stop reviewing AI slop by hand.</h2>
+          <p>Linters are optional. Prompts get ignored. Helonium bakes architectural hygiene and security into the compiler itself.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <span class="pain-tag">Pain 01 · AI Code Rot</span>
+            <h3>Monoliths, placeholders &amp; disabled checks</h3>
+            <p>Agents routinely dump 800-line files, hide empty bodies, and add lint-suppression pragmas to force a green build.</p>
+            <p class="fix-line"><strong>Helonium removes it:</strong> Hard bounds (<code>&lt;= 200</code> lines/file, <code>&lt;= 40</code> lines/fn), zero suppressions (<code>O101</code>), and typed holes (<code>??</code>) instead of hollow code.</p>
+          </article>
+          <article class="card">
+            <span class="pain-tag">Pain 02 · Ambient Authority</span>
+            <h3>Leaked secrets &amp; rogue side effects</h3>
+            <p>One generated helper or third-party package can silently read <code>.env</code>, open sockets, or print API keys into logs.</p>
+            <p class="fix-line"><strong>Helonium removes it:</strong> Static 11-bit capabilities (<code>#[capabilities(...)]</code>), unprintable <code>Secret&lt;str&gt;</code> (<code>O503</code>), and Ed25519-signed <code>.hplug</code> sandboxes.</p>
+          </article>
+          <article class="card">
+            <span class="pain-tag">Pain 03 · Toolchain Drag</span>
+            <h3>Multi-minute builds break agent loops</h3>
+            <p>Heavy LLVM toolchains and gigabyte dependency graphs slow down every compile-verify cycle for both humans and RLVR agents.</p>
+            <p class="fix-line"><strong>Helonium removes it:</strong> Pure Rust <code>std</code> compiler, sub-millisecond JIT, in-memory parallel verification (<code>helo check --json</code>), and <code>&lt;35 KB</code> binaries.</p>
+          </article>
+        </div>
       </div>
     </section>
 
-    <section class="sec" id="why">
-      <h2 class="center">Why Helonium?</h2>
-      <p class="sub center">Systems and AI workflows deserve a language built for verification &mdash; not a general-purpose stack patched after the fact.</p>
-      <div class="cards3">
-        <article class="card"><div class="num">01</div><h3>Memory Safety</h3><p>Zero garbage collector. Zero data races. Linear ownership guarantees your systems do not leak, crash, or corrupt state.</p></article>
-        <article class="card"><div class="num">02</div><h3>Native Performance</h3><p>Compiled to native binaries and WebAssembly with zero external runtime dependencies and predictable latency.</p></article>
-        <article class="card"><div class="num">03</div><h3>AI-Native by Design</h3><p>First-class contracts, typed holes (<code>??</code>), and structured JSON diagnostics guide human and agent synthesis with type-level precision.</p></article>
+    <section id="beyond-rust" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill">Inspired by Rust · Built to Go Further</span>
+          <h2>Rust gave us memory safety. Helonium adds authority, architecture &amp; speed.</h2>
+          <p>Helonium keeps Rust’s linear ownership, NLL borrow checker, and zero-GC model—then closes the gaps Rust leaves open for AI-era systems.</p>
+        </div>
+        <div class="grid-2">
+          <article class="card">
+            <h3>1. Static Capabilities, Argon Secrets &amp; Crypto</h3>
+            <p>Every side effect is gated behind an 11-bit static mask (<code>#[capabilities(...)]</code>) with unprintable <code>Secret&lt;str&gt;</code> (<code>O502</code>/<code>O503</code>), pure-<code>std</code> <code>AES-256-GCM</code>, <code>ChaCha20-Poly1305</code>, <code>Argon2id</code>, and <code>crypto::zeroize_bytes</code>.</p>
+          </article>
+          <article class="card">
+            <h3>2. Compiler Oracles, <code>#[budget]</code> &amp; SMT Proofs</h3>
+            <p>Hard-enforces <code>&lt;= 200</code> LOC/file, <code>&lt;= 40</code> LOC/fn, zero suppressions (<code>O101</code>), <code>port</code>/<code>service</code>/<code>inject</code>, <code>requires</code>/<code>ensures</code> with <code>O403</code> interval &amp; <code>QF_UFLIA</code> collection SMT proofs, recursive <code>#[budget]</code> limits, and <code>helo oracle --compliance</code>.</p>
+          </article>
+          <article class="card">
+            <h3>3. Zero-LLVM Optimizer, RAII &amp; Mutation Testing</h3>
+            <p>Pure-<code>std</code> IR optimizer (<code>mem2reg</code>, <code>devirt</code>, <code>licm</code>, <code>bce</code>, <code>unroll</code>, linear-scan regalloc) and deterministic RAII drops emit ARM64, x86_64, and WASM32 directly—plus <code>??</code> typed holes, <code>helo lsp</code>, and isolated <code>helo test --mutate</code>.</p>
+          </article>
+          <article class="card">
+            <h3>4. Fullstack Runtime, Metal 3 BitNet &amp; Signed SDKs</h3>
+            <p>Built-in TLS/HTTP/1.1/SSE/WebSocket (<code>epoll</code> reactor), PostgreSQL RLS pools, <code>zip::</code>/<code>doc::</code> PDF/DOCX, Apple AMX &amp; Metal 3 BitNet/GRPO kernels, Ed25519 <code>.hplug</code> v3 capsules, and closed-source <code>cdylib</code> + <code>helo sdk</code> bindings.</p>
+          </article>
+        </div>
       </div>
     </section>
 
-    <section class="sec" id="examples">
-      <h2 class="center">Code that speaks verification</h2>
-      <p class="sub center">Express strict invariants, explicit error handling, and declarative interfaces in one cohesive syntax.</p>
-      <div class="win win-wide">
-        <div class="win-bar">
-          <span class="dots"><i></i><i></i><i></i></span>
-          <div class="tab-group" role="tablist">
-            <button class="tab active" data-tab="pipeline" type="button">example.hl</button>
-            <button class="tab" data-tab="holes" type="button">holes.hl</button>
-            <button class="tab" data-tab="ui" type="button">banner.hl</button>
+    <section id="demo" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill">Compiler Oracles</span>
+          <h2>Caught at compile time, not in production.</h2>
+          <p>Inspect how Helonium blocks unsafe agent output and feeds structured diagnostics back to the loop.</p>
+        </div>
+        <div class="demo-shell">
+          <div class="demo-tabs" role="tablist">
+            <button class="tab-btn active" type="button" data-tab="capability">Capability Guard (O502)</button>
+            <button class="tab-btn" type="button" data-tab="holes">Typed Holes (?? / E0901)</button>
+            <button class="tab-btn" type="button" data-tab="hexagonal">Hexagonal &amp; SMT Contracts</button>
+            <button class="tab-btn" type="button" data-tab="budget">Budget &amp; Compliance (O601)</button>
           </div>
-          <span class="win-tag">Helonium</span>
+          <div class="demo-body">
+            <pre class="demo-code"><code id="demo-code"></code></pre>
+            <div class="demo-oracle">
+              <span id="demo-badge" class="pill pill-amber"></span>
+              <pre id="demo-output"></pre>
+            </div>
+          </div>
         </div>
-        <pre class="code" id="tab-pipeline"><code><span class="cm">// Explicit capabilities, contracts &amp; exhaustive handling</span>
-#[<span class="fn">capabilities</span>(<span class="str">"pure"</span>)]
-<span class="kw">pub fn</span> <span class="fn">settlement_net</span>(gross: <span class="ty">i64</span>, fee_bps: <span class="ty">i64</span>) -&gt; <span class="ty">Result</span>&lt;<span class="ty">i64</span>, <span class="ty">str</span>&gt;
-  <span class="kw">requires</span> gross &gt;= <span class="num">0</span> &amp;&amp; fee_bps &gt;= <span class="num">0</span> &amp;&amp; fee_bps &lt;= <span class="num">5000</span>
-  <span class="kw">ensures</span> result &gt;= <span class="num">0</span>
-{
-  <span class="kw">let</span> fee = (gross * fee_bps) / <span class="num">10000</span>;
-  <span class="ty">Result</span>::<span class="fn">Ok</span>(gross - fee)
-}</code></pre>
-        <pre class="code hidden" id="tab-holes"><code><span class="cm">// Typed holes (`??`) return expected_type &amp; in_scope bindings via `helo check --json`</span>
-#[<span class="fn">capabilities</span>(<span class="str">"pure"</span>)]
-<span class="kw">pub fn</span> <span class="fn">clamp_budget</span>(amount: <span class="ty">i64</span>, ceiling: <span class="ty">i64</span>) -&gt; <span class="ty">i64</span>
-  <span class="kw">requires</span> ceiling &gt; <span class="num">0</span>
-{
-  <span class="kw">let</span> floor = <span class="kw">if</span> amount &lt; <span class="num">0</span> { <span class="num">0</span> } <span class="kw">else</span> { amount };
-  ??
-}</code></pre>
-        <pre class="code hidden" id="tab-ui"><code><span class="kw">use</span> helo_ui::tokens::*;
-<span class="kw">use</span> helo_ui::node::*;
-
-<span class="kw">pub struct</span> <span class="ty">BannerProps</span> { <span class="kw">pub</span> title: <span class="ty">str</span> }
-
-#[<span class="fn">component</span>(organism)]
-<span class="kw">pub fn</span> <span class="fn">status_banner</span>(props: <span class="ty">BannerProps</span>) -&gt; <span class="ty">VNode</span> <span class="kw">requires</span> props.title.<span class="fn">len</span>() &gt; <span class="num">0</span> {
-  <span class="fn">stack2</span>(<span class="ty">StyleSpec</span>::<span class="fn">card_surface</span>(), <span class="fn">text</span>(props.title, <span class="ty">ColorToken</span>::Neutral900),
-    <span class="fn">button</span>(<span class="str">"Continue"</span>, <span class="ty">A11yProps</span>::<span class="fn">label</span>(<span class="str">"Continue workflow"</span>)))
-}</code></pre>
       </div>
     </section>
 
-    <section class="sec" id="roadmap">
-      <h2 class="center">Where are we?</h2>
-      <div class="timeline">
-        <div class="step done"><span class="node">&#10003;</span><strong>Design</strong><small>Language specification</small></div>
-        <div class="step active"><span class="node"><i></i></span><strong>Alpha</strong><small>Compiler in progress</small></div>
-        <div class="step"><span class="node">3</span><strong>Beta</strong><small>Public opening</small></div>
-        <div class="step"><span class="node">4</span><strong>v1.0</strong><small>Production-ready</small></div>
+    <section id="download" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill">Download · v2.0.0 Release</span>
+          <h2>Install the Sovereign Toolchain in one command.</h2>
+          <p>Zero-dependency, symbol-stripped compiler bundles with all 7 official packages, Tree-sitter, LSP, and IDE plugins. Hosted on the public <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer" style="color: var(--cyan);">Codernic-dev/helonium.dev</a> repository.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <span class="pain-tag" style="color: var(--cyan);">Linux · x86_64 &amp; ARM64</span>
+            <h3>Native ELF Toolchain</h3>
+            <p>Includes <code>helo</code>, <code>helo-host</code>, <code>helo-migrate</code>, <code>packages/helo-*</code>, and Tree-sitter/VS Code/Zed/Neovim configs.</p>
+            <div class="install-bar" style="margin-top: 14px; width: 100%; justify-content: space-between;">
+              <code id="dl-linux">curl -fsSL https://helonium.dev/install.sh | sh -s -- --modify-path</code>
+              <button class="copy-btn" type="button" data-copy-target="dl-linux">Copy</button>
+            </div>
+            <p class="fix-line"><a href="https://github.com/Codernic-dev/helonium.dev/releases/latest" target="_blank" rel="noreferrer">GitHub Releases (.tar.gz + SHA256SUMS.txt) &rarr;</a></p>
+          </article>
+          <article class="card">
+            <span class="pain-tag" style="color: var(--cyan);">macOS · Apple Silicon &amp; Intel</span>
+            <h3>Metal 3 &amp; Accelerate Ready</h3>
+            <p>Native Mach-O64 compiler, AMX/Accelerate &amp; Metal 3 BitNet kernels, plus universal <code>.hplug</code> &amp; <code>.caf</code> packaging.</p>
+            <div class="install-bar" style="margin-top: 14px; width: 100%; justify-content: space-between;">
+              <code id="dl-macos">curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.sh | sh</code>
+              <button class="copy-btn" type="button" data-copy-target="dl-macos">Copy</button>
+            </div>
+            <p class="fix-line"><a href="./wiki/guide/download">macOS &amp; Offline Install Guide &rarr;</a></p>
+          </article>
+          <article class="card">
+            <span class="pain-tag" style="color: var(--cyan);">Windows · x86_64 &amp; ARM64</span>
+            <h3>PowerShell Installer (.zip)</h3>
+            <p>Verifies SHA-256 checksums, installs into <code>%USERPROFILE%\.helonium\bin</code>, updates <code>PATH</code>, and registers IDE extensions.</p>
+            <div class="install-bar" style="margin-top: 14px; width: 100%; justify-content: space-between;">
+              <code id="dl-win">irm https://helonium.dev/install.ps1 | iex</code>
+              <button class="copy-btn" type="button" data-copy-target="dl-win">Copy</button>
+            </div>
+            <p class="fix-line"><a href="https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.ps1" target="_blank" rel="noreferrer">Direct install.ps1 &rarr;</a></p>
+          </article>
+        </div>
       </div>
     </section>
 
-    <section class="sec" id="opencore">
-      <div class="cards2">
-        <article class="card"><h3>Open Core &mdash; Apache 2.0</h3><p>Public language specification, docs, core compiler tooling, contract syntax, and open developer interfaces.</p></article>
-        <article class="card card-accent"><h3>Enterprise Edition &mdash; Commercial</h3><p>Extended governance analyzers, isolated enterprise runtimes, hardware accelerators, and dedicated LTS support.</p></article>
+    <section id="status" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill pill-amber">Open-Core v2.0.0 · Ready to Ship</span>
+          <h2>Built in the open. Production-hardened stack.</h2>
+          <p>Helonium v2.0.0 ships under Apache-2.0 Open Core with stripped release binaries, 7 official packages, and multi-OS installers.</p>
+        </div>
+        <div class="grid-2">
+          <article class="card">
+            <h3>Working Today</h3>
+            <p>Zero-LLVM native/WASM/GPU codegen with RAII &amp; IR optimizer, Pirsig/Argon Oracles (<code>O001</code>–<code>O708</code>), <code>QF_UFLIA</code> SMT proofs, TLS/SSE/WS <code>epoll</code> server, PostgreSQL RLS pools, <code>AES-256-GCM</code>/<code>Argon2id</code>, <code>zip::</code>/<code>doc::</code>, Metal 3 BitNet/GRPO, <code>helo ui</code>, <code>helo test --mutate</code>, and <code>helo lsp</code>.</p>
+          </article>
+          <article class="card">
+            <h3>Open-Core Distribution &amp; SDKs</h3>
+            <p>Install stripped multi-OS bundles (<code>helo</code>, <code>helo-host</code>, <code>helo-migrate</code>, Tree-sitter, VS Code/Zed/Neovim) or emit closed-source native <code>cdylib</code> + ABI-hashed C/Rust/TS/WIT SDKs and signed <code>.hplug</code> v3 capsules. Explore the <a href="./wiki/" style="color: var(--cyan);">VitePress Wiki</a> or <a href="./wiki/llms.txt" style="color: var(--cyan);">llms.txt</a>.</p>
+          </article>
+        </div>
       </div>
-    </section>
-
-    <section class="cta-split" id="waitlist">
-      <div>
-        <h2>Ready to build the future?</h2>
-        <p class="sub">Join the early developers shaping Helonium. Early access, Open Core governance, and direct input on the specification.</p>
-        <a class="btn-indigo" href="mailto:hello@helonium.dev?subject=Helonium%20Beta%20Access">Join the beta waitlist</a>
-        <p class="micro">Open Core under Apache-2.0. Enterprise licensing available.</p>
-      </div>
-      <div class="radar" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
     </section>
   </main>
 
-  <footer class="footer"><div class="wrap foot-in">
-    <a class="brand" href="/"><img src="/helonium-icon.svg" alt="" width="22" height="22" /><span>Helonium</span></a>
-    <nav class="nav-links">
-      <a href="https://github.com/Codernic-dev/helonium.dev">GitHub</a>
-      <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/docs/language-guide.md">Documentation</a>
-      <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/LICENSE">License</a>
-      <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/TRADEMARK.md">Trademark</a>
-      <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/COMMERCIAL.md">Enterprise</a>
-      <a href="https://github.com/Codernic-dev/helonium.dev/blob/main/SECURITY.md">Security</a>
-    </nav>
-    <span class="micro">&copy; 2026 Tadeop &middot; Helonium&trade;</span>
-  </div></footer>
-  <script src="/app.js"></script>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Helonium v2.0.0 · Apache-2.0 Open-Core Sovereign Systems Language</span>
+      <span><a href="#download">Download</a> · <a href="./wiki/">Technical Wiki</a> · <a href="./wiki/guide/oracles-reference">Oracles</a> · <a href="./wiki/llms.txt">llms.txt</a> · <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer">GitHub</a></span>
+    </div>
+  </footer>
+
+  <script src="./scripts/main.js"></script>
 </body>
 </html>

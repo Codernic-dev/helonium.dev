@@ -1,0 +1,186 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Compute Package: Compressed Sparse Row (CSR) Graphs & Traversals.
+
+pub struct CsrGraph {
+    pub node_count: i64,
+    pub offsets: Vec<i64>,
+    pub edges: Vec<i64>,
+    pub weights: Vec<f64>,
+}
+
+pub struct CsrGraphBuilder {
+    pub node_count: i64,
+    pub src: Vec<i64>,
+    pub dst: Vec<i64>,
+    pub w: Vec<f64>,
+}
+
+impl CsrGraphBuilder {
+    #[capabilities(pure)]
+    pub fn new(node_count: i64) -> CsrGraphBuilder
+        requires node_count > 0
+    {
+        CsrGraphBuilder { node_count, src: Vec::new(), dst: Vec::new(), w: Vec::new() }
+    }
+
+    #[capabilities(pure)]
+    pub fn add_edge(&mut self, u: i64, v: i64, weight: f64)
+        requires u >= 0 && v >= 0 && weight >= 0.0
+    {
+        self.src.push(u);
+        self.dst.push(v);
+        self.w.push(weight);
+    }
+
+    #[capabilities(pure)]
+    pub fn build(&self) -> CsrGraph {
+        let n = self.node_count;
+        let m = self.src.len();
+        let mut counts: Vec<i64> = Vec::new();
+        let mut i: i64 = 0;
+        while i < n { counts.push(0); i = i + 1; }
+        let mut e: i64 = 0;
+        while e < m {
+            let u = self.src.get(e);
+            let prev_c = counts.get(u) + 1;
+            counts.set(u, prev_c);
+            e = e + 1;
+        }
+        let mut offsets: Vec<i64> = Vec::new();
+        let mut acc: i64 = 0;
+        i = 0;
+        while i < n { offsets.push(acc); acc = acc + counts.get(i); i = i + 1; }
+        offsets.push(acc);
+        let mut write_pos: Vec<i64> = Vec::new();
+        let mut edges: Vec<i64> = Vec::new();
+        let mut weights: Vec<f64> = Vec::new();
+        i = 0;
+        while i < n { write_pos.push(offsets.get(i)); i = i + 1; }
+        e = 0;
+        while e < m { edges.push(0); weights.push(0.0); e = e + 1; }
+        e = 0;
+        while e < m {
+            let u = self.src.get(e);
+            let pos = write_pos.get(u);
+            edges.set(pos, self.dst.get(e));
+            weights.set(pos, self.w.get(e));
+            write_pos.set(u, pos + 1);
+            e = e + 1;
+        }
+        CsrGraph { node_count: n, offsets, edges, weights }
+    }
+}
+
+#[capabilities(pure)]
+fn pick_min_unvisited(dist: &Vec<f64>, vis: &Vec<i64>, n: i64) -> i64 {
+    let mut best: i64 = -1;
+    let mut best_d = 1000000000000.0;
+    let mut i: i64 = 0;
+    while i < n {
+        if vis.get(i) == 0 && dist.get(i) < best_d {
+            best_d = dist.get(i);
+            best = i;
+        }
+        i = i + 1;
+    }
+    best
+}
+
+impl CsrGraph {
+    #[capabilities(pure)]
+    pub fn out_degree(&self, u: i64) -> i64
+        requires u >= 0
+        ensures result >= 0
+    {
+        if u >= self.node_count { return 0; }
+        self.offsets.get(u + 1) - self.offsets.get(u)
+    }
+
+    #[capabilities(pure)]
+    pub fn bfs_distance(&self, start: i64, target: i64) -> i64
+        requires start >= 0 && target >= 0
+    {
+        if start == target { return 0; }
+        let mut dist: Vec<i64> = Vec::new();
+        let mut i: i64 = 0;
+        while i < self.node_count { dist.push(-1); i = i + 1; }
+        dist.set(start, 0);
+        let mut q: Vec<i64> = Vec::new();
+        q.push(start);
+        let mut head: i64 = 0;
+        while head < q.len() {
+            let u = q.get(head);
+            head = head + 1;
+            let du = dist.get(u);
+            let mut p = self.offsets.get(u);
+            let end = self.offsets.get(u + 1);
+            while p < end {
+                let v = self.edges.get(p);
+                if dist.get(v) < 0 {
+                    dist.set(v, du + 1);
+                    if v == target { return du + 1; }
+                    q.push(v);
+                }
+                p = p + 1;
+            }
+        }
+        -1
+    }
+
+    #[capabilities(pure)]
+    pub fn dijkstra_distance(&self, start: i64, target: i64) -> f64
+        requires start >= 0 && target >= 0
+    {
+        let inf = 1000000000000.0;
+        let mut dist: Vec<f64> = Vec::new();
+        let mut vis: Vec<i64> = Vec::new();
+        let mut i: i64 = 0;
+        while i < self.node_count { dist.push(inf); vis.push(0); i = i + 1; }
+        dist.set(start, 0.0);
+        let mut iter: i64 = 0;
+        while iter < self.node_count {
+            let u = pick_min_unvisited(&dist, &vis, self.node_count);
+            if u < 0 || u == target { return dist.get(target); }
+            vis.set(u, 1);
+            let du = dist.get(u);
+            let mut p = self.offsets.get(u);
+            let end = self.offsets.get(u + 1);
+            while p < end {
+                let v = self.edges.get(p);
+                let cand = du + self.weights.get(p);
+                if cand < dist.get(v) { dist.set(v, cand); }
+                p = p + 1;
+            }
+            iter = iter + 1;
+        }
+        dist.get(target)
+    }
+
+    #[capabilities(pure)]
+    pub fn pagerank_step(&self, ranks: &Vec<f64>, damping: f64) -> Vec<f64>
+        requires damping > 0.0 && damping < 1.0
+    {
+        let n = self.node_count;
+        let base = (1.0 - damping) / n.to_f64();
+        let mut next: Vec<f64> = Vec::new();
+        let mut i: i64 = 0;
+        while i < n { next.push(base); i = i + 1; }
+        let mut u: i64 = 0;
+        while u < n {
+            let deg = self.out_degree(u);
+            if deg > 0 {
+                let share = damping * ranks.get(u) / deg.to_f64();
+                let mut p = self.offsets.get(u);
+                let end = self.offsets.get(u + 1);
+                while p < end {
+                    let v = self.edges.get(p);
+                    let updated = next.get(v) + share;
+                    next.set(v, updated);
+                    p = p + 1;
+                }
+            }
+            u = u + 1;
+        }
+        next
+    }
+}

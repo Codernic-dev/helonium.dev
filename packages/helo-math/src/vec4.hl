@@ -1,0 +1,64 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Pure Math Package: 4D Vector Algebra.
+
+#[derive(Copy)]
+pub struct Vec4 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub w: f64,
+}
+
+impl Vec4 {
+    #[capabilities(pure)]
+    pub fn new(x: f64, y: f64, z: f64, w: f64) -> Vec4 {
+        Vec4 { x: x, y: y, z: z, w: w }
+    }
+
+    #[capabilities(pure)]
+    pub fn add(&self, o: Vec4) -> Vec4 {
+        Vec4 { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z, w: self.w + o.w }
+    }
+
+    #[capabilities(pure)]
+    pub fn sub(&self, o: Vec4) -> Vec4 {
+        Vec4 { x: self.x - o.x, y: self.y - o.y, z: self.z - o.z, w: self.w - o.w }
+    }
+
+    #[capabilities(pure)]
+    pub fn scale(&self, s: f64) -> Vec4 {
+        Vec4 { x: self.x * s, y: self.y * s, z: self.z * s, w: self.w * s }
+    }
+
+    #[capabilities(pure)]
+    pub fn dot(&self, o: Vec4) -> f64 {
+        self.x * o.x + self.y * o.y + self.z * o.z + self.w * o.w
+    }
+
+    #[capabilities(pure)]
+    pub fn len(&self) -> f64
+        ensures result >= 0.0
+    {
+        let sq = self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w;
+        sq.sqrt()
+    }
+
+    #[capabilities(pure)]
+    pub fn normalize(&self) -> Vec4 {
+        let l = self.len();
+        if l < 0.000000000001 {
+            return Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 0.0 };
+        }
+        self.scale(1.0 / l)
+    }
+
+    #[capabilities(pure)]
+    pub fn lerp(&self, o: Vec4, t: f64) -> Vec4 {
+        Vec4 {
+            x: self.x + (o.x - self.x) * t,
+            y: self.y + (o.y - self.y) * t,
+            z: self.z + (o.z - self.z) * t,
+            w: self.w + (o.w - self.w) * t,
+        }
+    }
+}

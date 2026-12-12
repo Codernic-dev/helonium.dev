@@ -1,0 +1,63 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Patterns Package: Bounded Evaluator-Optimizer Workflow Loop.
+
+pub struct EvalLoop {
+    pub max_iters: i64,
+    pub target_score: f64,
+    pub iter_count: i64,
+    pub best_score: f64,
+    pub last_score: f64,
+    pub converged: bool,
+    pub exhausted: bool,
+}
+
+impl EvalLoop {
+    #[capabilities(pure)]
+    pub fn new(max_iters: i64, target_score: f64) -> EvalLoop
+        requires max_iters > 0 && target_score > 0.0
+    {
+        EvalLoop {
+            max_iters,
+            target_score,
+            iter_count: 0,
+            best_score: 0.0,
+            last_score: 0.0,
+            converged: false,
+            exhausted: false,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn can_continue(&self) -> bool {
+        !self.converged && !self.exhausted && self.iter_count < self.max_iters
+    }
+
+    #[capabilities(pure)]
+    pub fn remaining_iters(&self) -> i64
+        ensures result >= 0
+    {
+        if self.iter_count >= self.max_iters { 0 } else { self.max_iters - self.iter_count }
+    }
+
+    #[capabilities(pure)]
+    pub fn record_iteration(&mut self, score: f64) -> str {
+        if !self.can_continue() {
+            if self.converged { return "CONVERGED"; }
+            return "EXHAUSTED";
+        }
+        self.iter_count = self.iter_count + 1;
+        self.last_score = score;
+        if self.iter_count == 1 || score > self.best_score {
+            self.best_score = score;
+        }
+        if score >= self.target_score {
+            self.converged = true;
+            return "CONVERGED";
+        }
+        if self.iter_count >= self.max_iters {
+            self.exhausted = true;
+            return "EXHAUSTED";
+        }
+        "CONTINUE"
+    }
+}

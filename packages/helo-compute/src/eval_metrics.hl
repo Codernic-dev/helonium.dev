@@ -1,0 +1,42 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Compute Package: Continuous Eval, Regression & Token-ROI Metrics.
+
+#[capabilities(pure)]
+pub fn accuracy_per_1k_tokens(pass_rate: f64, avg_tokens: f64) -> f64
+    requires pass_rate >= 0.0 && avg_tokens > 0.0
+    ensures result >= 0.0
+{
+    (pass_rate * 1000.0) / avg_tokens
+}
+
+#[capabilities(pure)]
+pub fn regression_delta(baseline_pass: f64, current_pass: f64) -> f64 {
+    current_pass - baseline_pass
+}
+
+#[capabilities(pure)]
+pub fn is_regression(baseline_pass: f64, current_pass: f64, max_drop: f64) -> bool
+    requires max_drop >= 0.0
+{
+    (baseline_pass - current_pass) > max_drop
+}
+
+#[capabilities(pure)]
+pub fn f1_score(tp: i64, fp: i64, fn_count: i64) -> f64
+    requires tp >= 0 && fp >= 0 && fn_count >= 0
+    ensures result >= 0.0 && result <= 1.0
+{
+    let denom = 2 * tp + fp + fn_count;
+    if denom == 0 {
+        return 0.0;
+    }
+    (2 * tp).to_f64() / denom.to_f64()
+}
+
+#[capabilities(pure)]
+pub fn roi_score(value_usd: f64, token_cost_usd: f64) -> f64
+    requires value_usd >= 0.0 && token_cost_usd > 0.0
+    ensures result >= 0.0
+{
+    value_usd / token_cost_usd
+}

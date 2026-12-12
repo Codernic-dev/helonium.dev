@@ -1,0 +1,136 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium AI-Agent Package: Risk-Stratified Gate & Cross-Model Adversarial Judge.
+
+pub struct GateRequest {
+    pub path: str,
+    pub pirsig_score: i64,
+    pub compile_ok: bool,
+    pub coder_model: str,
+    pub judge_model: str,
+    pub judge_approved: bool,
+    pub human_approved: bool,
+}
+
+pub struct GateDecision {
+    pub tier: i64,
+    pub action: str,
+    pub requires_judge: bool,
+    pub requires_human: bool,
+    pub reason: str,
+}
+
+#[capabilities(pure)]
+pub fn is_critical_path(path: str) -> bool {
+    path.contains("auth")
+        || path.contains("vault")
+        || path.contains("migration")
+        || path.contains("secret")
+        || path.contains("codernic-manifest")
+        || path.contains("security")
+        || path.contains("crypto")
+}
+
+#[capabilities(pure)]
+pub fn is_low_risk_path(path: str) -> bool {
+    path.starts_with("tests/")
+        || path.starts_with("docs/")
+        || path.starts_with("ui/")
+        || path.contains(".unit.hl")
+        || path.contains(".md")
+}
+
+#[capabilities(pure)]
+pub fn classify_path_tier(path: str) -> i64
+    requires path.len() > 0
+    ensures result >= 0 && result <= 2
+{
+    if is_critical_path(path) {
+        return 2;
+    }
+    if is_low_risk_path(path) {
+        return 0;
+    }
+    1
+}
+
+#[capabilities(pure)]
+pub fn is_distinct_model_family(coder_model: str, judge_model: str) -> bool {
+    coder_model.len() > 0 && judge_model.len() > 0 && coder_model != judge_model
+}
+
+#[capabilities(pure)]
+fn eval_tier1_gate(coder_model: str, judge_model: str, judge_approved: bool) -> GateDecision {
+    if is_distinct_model_family(coder_model, judge_model) && judge_approved {
+        return GateDecision {
+            tier: 1,
+            action: "APPROVE",
+            requires_judge: true,
+            requires_human: false,
+            reason: "CROSS_MODEL_JUDGE_APPROVED",
+        };
+    }
+    GateDecision {
+        tier: 1,
+        action: "NEED_ADVERSARIAL_JUDGE",
+        requires_judge: true,
+        requires_human: false,
+        reason: "CROSS_MODEL_JUDGE_REQUIRED",
+    }
+}
+
+#[capabilities(pure)]
+fn eval_tier2_gate(human_approved: bool) -> GateDecision {
+    if human_approved {
+        return GateDecision {
+            tier: 2,
+            action: "APPROVE",
+            requires_judge: false,
+            requires_human: true,
+            reason: "HUMAN_APPROVED",
+        };
+    }
+    GateDecision {
+        tier: 2,
+        action: "NEED_HUMAN_SIGNOFF",
+        requires_judge: false,
+        requires_human: true,
+        reason: "CRITICAL_PATH_HUMAN_REQUIRED",
+    }
+}
+
+#[capabilities(pure)]
+fn reject_decision(tier: i64, reason: str) -> GateDecision {
+    GateDecision {
+        tier,
+        action: "REJECT",
+        requires_judge: false,
+        requires_human: false,
+        reason,
+    }
+}
+
+#[capabilities(pure)]
+pub fn evaluate_gate(req: GateRequest) -> GateDecision
+    requires req.path.len() > 0
+{
+    let tier = classify_path_tier(req.path);
+    if !req.compile_ok {
+        return reject_decision(tier, "COMPILE_GATE_FAILED");
+    }
+    if req.pirsig_score < 100 {
+        return reject_decision(tier, "PIRSIG_BELOW_100");
+    }
+    if tier == 0 {
+        return GateDecision {
+            tier: 0,
+            action: "AUTO_SEAL",
+            requires_judge: false,
+            requires_human: false,
+            reason: "TIER0_CLEAN",
+        };
+    }
+    if tier == 1 {
+        return eval_tier1_gate(req.coder_model, req.judge_model, req.judge_approved);
+    }
+    eval_tier2_gate(req.human_approved)
+}

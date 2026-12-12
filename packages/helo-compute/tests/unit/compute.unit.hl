@@ -1,0 +1,84 @@
+// Copyright (c) Tadeop. All rights reserved.
+use dsp::*;
+use graph_csr::*;
+use prob::*;
+use ecs::*;
+use eval_metrics::*;
+
+#[test]
+fn test_dsp_fft_and_biquad() {
+    assert_eq((hann_window(2, 5) - 1.0).abs() < 0.0001, true);
+    assert_eq(hamming_window(2, 5) > 0.9, true);
+    let mut re: Vec<f64> = Vec::new();
+    let mut im: Vec<f64> = Vec::new();
+    re.push(1.0); re.push(0.0); re.push(-1.0); re.push(0.0);
+    im.push(0.0); im.push(0.0); im.push(0.0); im.push(0.0);
+    let dc = dft_magnitude_bin(&re, 0);
+    assert_eq(dc.abs() < 0.0001, true);
+    assert_eq((rms_energy(&re) - 0.7071).abs() < 0.001, true);
+    fft_radix2_inplace(&mut re, &mut im);
+    assert_eq((re.get(1) - 2.0).abs() < 0.0001, true);
+    assert_eq((re.get(3) - 2.0).abs() < 0.0001, true);
+    let mut filt = BiquadLowpass::new(500.0, 8000.0, 0.707);
+    let out1 = filt.step(1.0);
+    let out2 = filt.step(1.0);
+    assert_eq(out1 > 0.0 && out2 > out1, true);
+}
+
+#[test]
+fn test_csr_graph() {
+    let mut gb = CsrGraphBuilder::new(4);
+    gb.add_edge(0, 1, 1.0);
+    gb.add_edge(1, 2, 2.0);
+    gb.add_edge(0, 2, 10.0);
+    gb.add_edge(2, 3, 1.5);
+    let g = gb.build();
+    assert_eq(g.out_degree(0), 2);
+    assert_eq(g.bfs_distance(0, 3), 2);
+    assert_eq((g.dijkstra_distance(0, 3) - 4.5).abs() < 0.0001, true);
+
+    let mut ranks: Vec<f64> = Vec::new();
+    ranks.push(0.25); ranks.push(0.25); ranks.push(0.25); ranks.push(0.25);
+    let next_r = g.pagerank_step(&ranks, 0.85);
+    assert_eq(next_r.len(), 4);
+}
+
+#[test]
+fn test_prob_and_ecs() {
+    let mut bf = BloomFilter::new(128, 3);
+    bf.insert_i64(42);
+    bf.insert_i64(99);
+    assert_eq(bf.contains_i64(42), true);
+    assert_eq(bf.contains_i64(99), true);
+
+    let mut cms = CountMinSketch::new(64, 4);
+    cms.add(7, 5);
+    cms.add(7, 3);
+    assert_eq(cms.estimate(7) >= 8, true);
+
+    let mut hll = HyperLogLog::new(6);
+    let mut i: i64 = 1;
+    while i <= 120 { hll.add(i * 13); i = i + 1; }
+    assert_eq(hll.estimate() > 40.0, true);
+
+    let e = Entity { id: 3, gen: 1 };
+    let mut set = SparseSetI64::new(16);
+    assert_eq(set.insert(e.id, 777), true);
+    assert_eq(set.insert(5, 888), true);
+    assert_eq(set.get_or(3, -1), 777);
+    assert_eq(set.remove(3), true);
+    assert_eq(set.len(), 1);
+    assert_eq(set.get_or(5, -1), 888);
+}
+
+#[test]
+fn test_eval_metrics() {
+    let eff = accuracy_per_1k_tokens(0.85, 500.0);
+    assert_eq((eff - 1.7).abs() < 0.0001, true);
+    assert_eq((regression_delta(0.90, 0.85) + 0.05).abs() < 0.0001, true);
+    assert_eq(is_regression(0.90, 0.85, 0.02), true);
+    assert_eq(is_regression(0.90, 0.89, 0.02), false);
+    assert_eq((f1_score(4, 1, 1) - 0.8).abs() < 0.0001, true);
+    assert_eq(f1_score(0, 0, 0) == 0.0, true);
+    assert_eq((roi_score(500.0, 25.0) - 20.0).abs() < 0.0001, true);
+}

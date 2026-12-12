@@ -1,0 +1,66 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Physics Package: Spatial Hashing & Broad-Phase Grid.
+
+#[capabilities(pure)]
+pub fn cell_key_2d(x: f64, y: f64, cell_size: f64) -> i64
+    requires cell_size > 0.0
+{
+    let cx = (x / cell_size).floor().to_i64();
+    let cy = (y / cell_size).floor().to_i64();
+    cx * 73856093 + cy * 19349663
+}
+
+#[capabilities(pure)]
+pub fn cell_key_3d(x: f64, y: f64, z: f64, cell_size: f64) -> i64
+    requires cell_size > 0.0
+{
+    let cx = (x / cell_size).floor().to_i64();
+    let cy = (y / cell_size).floor().to_i64();
+    let cz = (z / cell_size).floor().to_i64();
+    cx * 73856093 + cy * 19349663 + cz * 83492791
+}
+
+pub struct SpatialGrid2D {
+    cell_size: f64,
+    heads: Map<i64, i64>,
+    ids: Vec<i64>,
+    nexts: Vec<i64>,
+}
+
+impl SpatialGrid2D {
+    #[capabilities(pure)]
+    pub fn new(cell_size: f64) -> SpatialGrid2D
+        requires cell_size > 0.0
+    {
+        SpatialGrid2D {
+            cell_size: cell_size,
+            heads: Map::new(),
+            ids: Vec::new(),
+            nexts: Vec::new(),
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn insert(&mut self, id: i64, x: f64, y: f64) {
+        let key = cell_key_2d(x, y, self.cell_size);
+        let prev = self.heads.get(key).unwrap_or(-1);
+        let idx = self.ids.len();
+        self.ids.push(id);
+        self.nexts.push(prev);
+        self.heads.insert(key, idx);
+    }
+
+    #[capabilities(pure)]
+    pub fn query_cell_count(&self, x: f64, y: f64) -> i64
+        ensures result >= 0
+    {
+        let key = cell_key_2d(x, y, self.cell_size);
+        let mut cur = self.heads.get(key).unwrap_or(-1);
+        let mut count = 0;
+        while cur >= 0 {
+            count += 1;
+            cur = self.nexts.get(cur);
+        }
+        count
+    }
+}

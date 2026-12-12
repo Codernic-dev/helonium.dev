@@ -1,0 +1,60 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Patterns Package: Bounded FIFO Ring Buffer.
+
+pub struct RingBufferI64 {
+    data: Vec<i64>,
+    cap: i64,
+    head: i64,
+    count: i64,
+}
+
+impl RingBufferI64 {
+    #[capabilities(pure)]
+    pub fn new(cap: i64) -> RingBufferI64
+        requires cap > 0
+    {
+        let mut data: Vec<i64> = Vec::new();
+        let mut i = 0;
+        while i < cap {
+            data.push(0);
+            i += 1;
+        }
+        RingBufferI64 { data: data, cap: cap, head: 0, count: 0 }
+    }
+
+    #[capabilities(pure)]
+    pub fn len(&self) -> i64 ensures result >= 0 { self.count }
+
+    #[capabilities(pure)]
+    pub fn is_empty(&self) -> bool { self.count == 0 }
+
+    #[capabilities(pure)]
+    pub fn is_full(&self) -> bool { self.count == self.cap }
+
+    #[capabilities(pure)]
+    pub fn push(&mut self, val: i64) -> bool {
+        if self.count >= self.cap {
+            return false;
+        }
+        let tail = (self.head + self.count) % self.cap;
+        self.data.set(tail, val);
+        self.count += 1;
+        true
+    }
+
+    #[capabilities(pure)]
+    pub fn pop(&mut self) -> Option<i64> {
+        if self.count == 0 {
+            return Option::None;
+        }
+        let v = self.data.get(self.head);
+        self.head = (self.head + 1) % self.cap;
+        self.count -= 1;
+        Option::Some(v)
+    }
+
+    #[capabilities(pure)]
+    pub fn peek(&self) -> Option<i64> {
+        if self.count == 0 { Option::None } else { Option::Some(self.data.get(self.head)) }
+    }
+}

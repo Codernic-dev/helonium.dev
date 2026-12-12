@@ -1,0 +1,61 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Pure Math Package: Quaternion Rotations.
+
+use vec3::Vec3;
+
+#[derive(Copy)]
+pub struct Quat {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub w: f64,
+}
+
+impl Quat {
+    #[capabilities(pure)]
+    pub fn identity() -> Quat {
+        Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+    }
+
+    #[capabilities(pure)]
+    pub fn from_axis_angle(axis: Vec3, angle_rad: f64) -> Quat {
+        let half = angle_rad * 0.5;
+        let s = half.sin();
+        let n = axis.normalize();
+        Quat { x: n.x * s, y: n.y * s, z: n.z * s, w: half.cos() }
+    }
+
+    #[capabilities(pure)]
+    pub fn mul(&self, q: Quat) -> Quat {
+        Quat {
+            x: self.w * q.x + self.x * q.w + self.y * q.z - self.z * q.y,
+            y: self.w * q.y - self.x * q.z + self.y * q.w + self.z * q.x,
+            z: self.w * q.z + self.x * q.y - self.y * q.x + self.z * q.w,
+            w: self.w * q.w - self.x * q.x - self.y * q.y - self.z * q.z,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn conjugate(&self) -> Quat {
+        Quat { x: -self.x, y: -self.y, z: -self.z, w: self.w }
+    }
+
+    #[capabilities(pure)]
+    pub fn normalize(&self) -> Quat {
+        let l = (self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w).sqrt();
+        if l < 0.000000000001 {
+            return Quat::identity();
+        }
+        let inv = 1.0 / l;
+        Quat { x: self.x * inv, y: self.y * inv, z: self.z * inv, w: self.w * inv }
+    }
+
+    #[capabilities(pure)]
+    pub fn rotate_vec3(&self, v: Vec3) -> Vec3 {
+        let qv = Vec3::new(self.x, self.y, self.z);
+        let t = qv.cross(v).scale(2.0);
+        let w_t = t.scale(self.w);
+        let q_t = qv.cross(t);
+        v.add(w_t).add(q_t)
+    }
+}

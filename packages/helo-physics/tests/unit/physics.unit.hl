@@ -1,0 +1,58 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Hermetic unit tests for `helo-physics`.
+
+use aabb::*;
+use ray::*;
+use integrator::*;
+use collision::*;
+use spatial_hash::*;
+use particles::ParticleSystem2D;
+
+#[test]
+fn test_aabb_ray_and_collisions() {
+    let b2a = Aabb2::new(0.0, 0.0, 4.0, 4.0);
+    let b2b = Aabb2::new(3.0, 3.0, 6.0, 6.0);
+    assert_eq(b2a.contains(2.0, 2.0) && b2a.intersects(b2b), true);
+    assert_eq((b2a.area() - 16.0).abs() < 0.0001, true);
+
+    let b3a = Aabb3::new(-1.0, -1.0, -1.0, 1.0, 1.0, 1.0);
+    let b3b = Aabb3::new(0.0, 0.0, 0.0, 2.0, 2.0, 2.0);
+    assert_eq(b3a.intersects(b3b), true);
+    assert_eq((b3a.merge(b3b).surface_area() - 54.0).abs() < 0.0001, true);
+
+    let r = Ray3::new(-5.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+    let hit_box = ray_aabb_hit(r, b3a, 100.0);
+    assert_eq((r.at_x(hit_box) - (-1.0)).abs() < 0.0001, true);
+    let hit_sph = ray_sphere_hit(r, 0.0, 0.0, 0.0, 1.0);
+    assert_eq((hit_sph - 4.0).abs() < 0.0001, true);
+
+    let s1 = Sphere { x: 0.0, y: 0.0, z: 0.0, r: 1.5 };
+    let s2 = Sphere { x: 2.0, y: 0.0, z: 0.0, r: 1.0 };
+    assert_eq(sphere_sphere_overlap(s1, s2) > 0.4, true);
+    assert_eq((resolve_elastic_v1(2.0, 1.0, -2.0, 1.0, 1.0) - (-2.0)).abs() < 0.0001, true);
+    assert_eq((resolve_plane_bounce(-10.0, 0.8) - 8.0).abs() < 0.0001, true);
+}
+
+#[test]
+fn test_integrators_spatial_hash_and_particles() {
+    let b = Body2D { x: 0.0, y: 10.0, vx: 1.0, vy: 0.0, inv_mass: 1.0 };
+    let b2 = step_symplectic_euler(b, 0.0, -10.0, 0.1);
+    assert_eq(b2.x > 0.09 && b2.y < 10.0, true);
+    assert_eq(step_verlet_1d(1.0, 0.9, -10.0, 0.1) < 1.1, true);
+    assert_eq(step_rk4_damped_v(10.0, 1.0, 0.1) < 10.0, true);
+
+    assert_eq(cell_key_3d(1.5, 2.5, 3.5, 2.0) == cell_key_3d(1.0, 2.1, 3.9, 2.0), true);
+    let mut grid = SpatialGrid2D::new(2.0);
+    grid.insert(1, 0.5, 0.5);
+    grid.insert(2, 1.5, 1.2);
+    assert_eq(grid.query_cell_count(1.0, 1.0), 2);
+    assert_eq(grid.query_cell_count(10.0, 10.0), 0);
+
+    let mut ps = ParticleSystem2D::new();
+    ps.add(0.0, 10.0, 1.0, 0.0, 1.0);
+    ps.add(2.0, 10.0, 0.0, 0.0, 1.0);
+    assert_eq(ps.len(), 2);
+    ps.apply_spring(0, 1, 1.0, 5.0, 0.1);
+    ps.step_gravity(-9.8, 0.1);
+    assert_eq(ps.pos_x(0) > 0.0 && ps.pos_y(0) < 10.0, true);
+}

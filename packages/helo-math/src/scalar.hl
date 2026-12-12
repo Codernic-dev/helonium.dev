@@ -1,0 +1,54 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Pure Math Package: Scalar Utilities & Constants.
+
+#[capabilities(pure)]
+pub fn pi() -> f64 { 3.141592653589793 }
+
+#[capabilities(pure)]
+pub fn tau() -> f64 { 6.283185307179586 }
+
+#[capabilities(pure)]
+pub fn e() -> f64 { 2.718281828459045 }
+
+#[capabilities(pure)]
+pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+#[capabilities(pure)]
+pub fn inv_lerp(a: f64, b: f64, v: f64) -> f64 {
+    let span = b - a;
+    if span.abs() < 0.000000000001 {
+        return 0.0;
+    }
+    (v - a) / span
+}
+
+#[capabilities(pure)]
+pub fn remap(in_min: f64, in_max: f64, out_min: f64, out_max: f64, v: f64) -> f64 {
+    let t = inv_lerp(in_min, in_max, v);
+    lerp(out_min, out_max, t)
+}
+
+#[capabilities(pure)]
+pub fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
+    let t = inv_lerp(edge0, edge1, x).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[capabilities(pure)]
+pub fn deg_to_rad(deg: f64) -> f64 {
+    deg * (pi() / 180.0)
+}
+
+#[capabilities(pure)]
+pub fn rad_to_deg(rad: f64) -> f64 {
+    rad * (180.0 / pi())
+}
+
+#[capabilities(pure)]
+pub fn approx_eq(a: f64, b: f64, eps: f64) -> bool
+    requires eps >= 0.0
+{
+    (a - b).abs() <= eps
+}

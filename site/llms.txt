@@ -1,33 +1,78 @@
-# Helonium — Public Language Reference for AI Agents (llms.txt)
+# Helonium v2.0 — Complete Language & Compiler Specification for AI Models (llms.txt)
 
-Helonium (`.hl`) is a statically typed systems programming language with linear ownership, native Design-by-Contract (`requires`, `ensures`), built-in hexagonal architecture (`port`, `service`, `inject`), explicit capability sets (`#[capabilities(...)]`), typed holes (`??`), and deterministic JSON diagnostics (`helo check --json`).
+Helonium (`.hl`) is a statically typed, Rust-syntax native programming language built with zero external dependencies (100% pure Rust `std`). It combines linear ownership with NLL borrows, architectural Hexagonal IoC (`port`, `service`, `inject`, `mock`), formal Design-by-Contract (`requires`, `ensures`), compile-time static interval bounds elimination (`O403`), Pirsig & Argon static verification Oracles (`O001`–`O503`), BitNet b1.58 SIMD/GPU kernels (`#[kernel]`, NEON/AVX2, Metal/SPIR-V), Ed25519-signed `.hplug` v2 sandboxes, and an in-memory parallel RLVR verification API (`verify_source_in_memory`, `helo check --json`, `helo ast --json`, typed holes `??`).
 
-## 1. File Conventions
-- `src/*.hl` — Production modules (`src/domain/`, `src/ports/`, `src/adapters/`)
-- `tests/unit/*.unit.hl`, `tests/integ/*.integ.hl`, `tests/e2e/*.e2e.hl` — Layered test suite
-- `ui/` — Declarative UI modules (`shared/`, `entities/`, `features/`, `widgets/`, `pages/`)
+## 1. File Extensions & Project Layout
+- `.hl` — Production source modules (`src/main.hl`, `src/domain/*.hl`, `src/ports/*.hl`, `src/adapters/*.hl`)
+- `*.mock.hl` — Deterministic mock doubles (`mocks/*.mock.hl`, forbidden in production builds by `O302`/`O303`)
+- `*.unit.hl`, `*.integ.hl`, `*.e2e.hl` — Hermetic 3-tier test files (`tests/unit/`, `tests/integ/`, `tests/e2e/`)
+- Manifests: `codernic-manifest.json`, `codernic-app.json`, or `helo.toml`
 
 ## 2. Types
-- Primitives: `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, `f32`, `f64`, `bool`, `str`, `()`
-- References & Slices: `&T`, `&mut T`, `&[T]`, `&mut [T]`
-- Collections & Handles: `Vec<T>`, `Map<K, V>`, `Set<T>`, `Option<T>`, `Result<T, E>`, `Bytes`, `Secret<str>`, `Json`, `Db`
+- **Primitives**: `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64` (default), `u64`, `isize`, `usize`, `f32`, `f64`, `bool`, `str`, `()`
+- **References & Slices**: `&T`, `&mut T`, `&[T]`, `&mut [T]` (implicit `&mut [T]` reborrowing supported across calls)
+- **Buffers & Linear Handles**: `Bytes`, `MmapRegion` (`sys::mmap_open`), `ShmRegion` (`sys::shm_region_open`), `Secret<str>`
+- **Containers**: `Vec<T>`, `Map<K, V>`, `Set<T>`, `Option<T>`, `Result<T, E>`
+- **Domain/Stdlib Objects**: `Json`, `Db`, `QueryRows`, `Server`, `Request`, `HttpResponse`, `SseSink`, `Channel<T>`, `Task<T>`, `Shared<T>`, `Mutex<T>`, `RwLock<T>`, `Fn(A) -> R`, `AiModel`, `Tensor`, `Tape`, `PdcaTrainer`, `Plugin`
+- **Generics**: `struct Box<T> { val: T }`, `enum Choice<A, B> { Left(A), Right(B) }`, `fn id<T>(x: T) -> T { x }`, turbofish `Box::<i32> { val: 7 }`
 
-## 3. Contracts & Hexagonal IoC
-Place `requires` and `ensures` AFTER `-> ReturnType` and BEFORE `{` (or `;` in a `port`):
-```hl
-pub port StorePort {
-    fn put(&mut self, key: str, val: i64) -> Result<i64, str>
-        requires key.len() > 0
-        ensures result >= 0;
-}
+## 3. Control Flow, Contracts, Typed Holes & Hexagonal IoC
+- Control flow: `if / else if / else`, `while cond { ... }`, `loop { ... }`, `break;`, `continue;`, `return [expr];`, `match val { Type::Var(x) => expr, _ => expr }`
+- Error propagation: `expr?` unwraps `Result<T, E>` / `Option<T>`
+- **Typed Holes**: `??` yields Sema diagnostic `E0901` carrying `expected_type` and `in_scope` variable types (ideal for non-autoregressive synthesis & iterative completion)
+- **Design-by-Contract (`requires` / `ensures`)**: placed AFTER `-> RetTy` and BEFORE `{` (or `;` inside `port`):
+  `pub fn clamp(x: i32) -> i32 requires x >= 0 ensures result <= 100 { if x > 100 { 100 } else { x } }`
+- **Hexagonal IoC**:
+  - `pub port Repo { fn load(&self, id: i64) -> str requires id > 0; }`
+  - `pub service Svc { inject repo: &Repo, }`
+  - `pub mock FakeRepo for Repo { ... }`
 
-pub service OrderService {
-    inject store: &mut StorePort,
-}
-```
+## 4. Attributes & Capability Sets
+- `#[capabilities(pure | fs | net | db | ffi | ai | ui | gpu | sys | time | rng | stdio | all)]`
+- `#[pure]`, `#[test]`, `#[export]`, `#[kernel]`, `#[repr(C)]`, `#[repr(packed)]`, `#[derive(Copy, Json)]`, `#[budget(tokens = ..., fuel = ..., max_depth = ...)]`
 
-## 4. Typed Holes & Verification
-- Use `??` as an expression placeholder; the compiler reports the expected type and in-scope symbols.
-- Keep domain modules (`src/domain/`) free of direct I/O; route external effects through `port` contracts.
-- Never print or serialize `Secret<str>` values.
-- Verify changes with `helo check --json`, `helo test --all --json`, and `helo fmt --check`.
+## 5. Oracles Quick Reference (`O001`–`O708`)
+- `O001`–`O004`: Pirsig limits (`<= 200` LOC/file, `<= 40` LOC/fn, nesting/complexity `O003`, param count `O004`)
+- `O101`–`O103`: Anti-cheat (`#[allow]`/`#[ignore]`), dead/unreachable code (`O102`), tautological `assert_eq`/`==` (`O103`)
+- `O201`–`O203`: Anti-stub (`todo!()`), anti-vaporware, empty/unreachable production functions
+- `O301`–`O308`: Hexagonal purity (`domain/` cannot invoke `fs`, `db`, `net`, `ai`, `stdio`), mocks excluded from prod
+- `O401`–`O403`: Design-by-Contract enforcement + static interval & `QF_UFLIA` collection SMT proofs
+- `O501`–`O504`: Argon secret hygiene (no secret literals, no printing/serializing `Secret<str>`) + `sys::*` confinement (`O504`)
+- `O601`–`O603`: GPU kernel purity / recursive `#[budget]` (`O601`), SIMT kernel portability / budget bounds (`O602`), and `targets` vs capabilities (`O603`)
+- Compliance & Testing: `helo oracle --compliance[=eu-ai-act,iso42001,nist] --json` (`blake3_compliance_seal`), `helo test --mutate --min-score X --json`
+
+## 6. Stdlib Namespaces & Float Math Intrinsics
+`fs::`, `db::`, `http::`, `ws::`, `pg::`, `redis::`, `crypto::`, `auth::`, `json::`, `toml::`, `csv::`, `regex::`, `encoding::`, `zip::`, `doc::`, `time::`, `uuid::`, `log::`, `sys::`, `deming::`, `io::`, `argon::`, `ai::`, `ui::`, `simd::`, `gpu::`, `cli::`, `async::`, `plugin::`, `ockham::`
+- Pure `f64`/`f32` math intrinsics (`0` caps, JIT + Metal MSL): `.sin()`, `.cos()`, `.tan()`, `.exp()`, `.ln()`, `.floor()`, `.ceil()`, `.round()`, `.powf(y)`, `.atan2(x)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.sqrt()`, `.abs()`.
+- Compression, Archives & Docs (`0` caps): `Bytes.{deflate, inflate, lz4_pack, lz4_unpack}`, `zip::{pack_entries, unpack_entries}`, `doc::{docx_render, pdf_render_text}`.
+- Crypto & Auth: `crypto::{aes_256_gcm_seal, aes_256_gcm_open, chacha20_poly1305_*, blake3, sha256, hmac_sha256, ed25519_*, password_hash (Argon2id), stripe_verify_sig, zeroize_bytes, random_bytes}`.
+- PostgreSQL Pools & RLS: `pg::{pool_connect, pool_exec, pool_query_json, tx_begin, tx_begin_rls, tx_exec, tx_query_json, tx_commit, tx_rollback, with_rls_tx, bytes_param, decode_bytea, null_param}`.
+- Native Subprocess & CLI Stdin (`0` deps): `sys::exec(prog, &args)`, `sys::exec_in(prog, &args, cwd)`, `sys::exec_stdin(prog, &args, cwd, input)` returning `Json` `{ok, exit_code, stdout, stderr}`, `sys::exec_status(prog, &args) -> i64` (`CAP_SYS`); `cli::read_stdin() -> str` (`CAP_STDIO`); `cli::cwd() -> str` (`CAP_FS`).
+- **Concurrency & Thread-Safe Sync (`E0597` `Send` safety & `DynPort` service boxing)**:
+  - Closures `|x| -> R` / `move || -> R` (`Fn(...) -> R`); `spawn(move || -> T { ... }) -> Task<T>` with `.await()` / `.join()`, `.await_timeout_ms(ms) -> Option<T>`, `.is_done() -> bool`; `async::{sleep_ms, yield_now, num_cpus}`.
+  - `Shared::new(v)` (`.clone`, `.get`, `.set`, `.with(|v: &mut T| ...)`, `.strong_count`); `Mutex::new(v)` (`.clone`, `.get`, `.set`, `.swap`, `.try_get`, `.with`, `.fetch_add`, `.is_poisoned`); `RwLock::new(v)` (`.clone`, `.get`, `.set`, `.read`, `.write`, `.try_read`, `.try_write`).
+  - `Channel::new()` / `Channel::bounded(cap)`: `.send`, `.try_send`, `.recv`, `.try_recv`, `.recv_opt`, `.recv_timeout_ms`, `.close`, `.is_closed`, `.len`, `.is_empty`.
+  - **Pooled HTTP/TLS Server, SSE & WS**: `Server::bind(addr)` / `Server::bind_tls(addr, cert, key)` expose `.local_addr()`, `.clone()`, `.is_closed()`, `.close()`, `.shutdown()`, `.try_accept()`, `.accept_timeout_ms(ms)`, `.serve(handler)`, `.serve_workers(n, handler)`, and `.accept_pooled(n, handler)` with HTTP/1.1 keep-alive, `epoll` idle reactor, `Request.{body_bytes, headers_json, query_json, set_header, respond_with_headers, respond_bytes_with_headers, start_sse -> SseSink, upgrade_ws}`, `SseSink.{send, pipe_post, is_open, close}`, and `http::pool_stats()`.
+
+## 7. Official SOTA Accelerator Packages (`packages/`)
+Zero-config resolution from `HELO_PACKAGES_DIR`, `~/.helonium/packages`, `<exe>/../packages`, or `./packages` (e.g. `use helo_math::vec3::Vec3;`):
+- **`helo-math`** (`pure`): `scalar`, `vec2`, `vec3`, `vec4`, `mat4`, `quat`, `stats`
+- **`helo-kernels`** (`pure`, `gpu`): `bitnet`, `ml_norm` (RMSNorm/LayerNorm/RoPE/Softmax), `ml_act` (SiLU/GELU/SwiGLU/AdamW/KV), `shaders_sdf` (SDF CSG/lighting), `shaders_image` (Tonemapping/Blur/Color)
+- **`helo-patterns`** (`pure`): `ring_buffer`, `pool`, `lru_cache`, `resilience` (CircuitBreaker/TokenBucket/Backoff), `workflow`, `evaluator_loop`
+- **`helo-physics`** (`pure`): `aabb` (`Aabb2`/`Aabb3`), `ray`, `integrator` (Euler/Verlet/RK4), `collision`, `spatial_hash`, `particles`
+- **`helo-compute`** (`pure`): `dsp` (Hann/Hamming/DFT/Radix-2 FFT/Biquad), `graph_csr` (BFS/Dijkstra/PageRank), `prob` (Bloom/Count-Min/HyperLogLog), `ecs` (`SparseSetI64`), `eval_metrics`
+- **`helo-agent`** (`pure`): `mcp` (JSON-RPC 2.0 MCP), `schema_guard`, `workflow_gate`, `plugin_policy`, `tool_router`, `harness_lock`, `risk_gate`, `bands_monitor`
+
+## 8. Security, BitNet & DNA Integration
+- **In-Memory RLVR API & Runtime Scorer (`src/lib.rs`, `ai::*`)**: `verify_source_in_memory`, `verify_batch_parallel`, `ai::rlvr_score(src)`, BLAKE3 Trace Audit & Replay (`ai::tar_{start_record,start_replay,record,replay,hash}`), and `ai::budget_{enter,consume,remaining}`.
+- **Signed `.hplug` v2/v3 Capsules**: Ed25519 RFC 8032 signature verification, deterministic fuel/memory traps via `setjmp`/`longjmp`, metered stdlib, W^X guard pages, OS worker sandbox (`HELO_SANDBOX_WORKER`).
+- **BitNet b1.58 SIMD, Accelerate/AMX, Metal 3 & Multi-GPU**: `simd::{ternary_matvec, ternary_matvec_par, ternary_gemm_batch, rmsnorm_*, swiglu_*, rope_apply_f64, bidir_mha_*, gpu_bitnet_*}`, `deming::{quant_q4_*, quant_q6_*, kv_prefix_*, grpo_advantages, pppo_prefix_weights, grpo_step}`, `gpu::{backend_name, device_count, cpu_isa, ternary_matvec}`; unified `GpuIrModule` emitting CUDA PTX (`cuda-ptx`), WebGPU (`wgsl`), Metal (`metal`), and SPIR-V (`spirv`).
+- **Build Once, Deploy Anywhere**: `helo build --emit cdylib`, `helo build --plugin --universal` (`.hplug` v3 multi-arch + WASM32 fallback + GPU payloads), `helo bundle --universal -o app.caf` (`.caf` v2), `helo inspect app.caf --json`, `helo run app.caf`, and `macos-universal` fat Mach-O.
+- **Self-Hosting & DWARF**: `selfhost/` compiles Helonium -> ELF64 (Linux x86_64 / ARM64) & Mach-O64 (macOS ARM64 with SHA-256 code directory) + DWARF v4 `__DWARF`/`LC_SYMTAB`/`LC_CODE_SIGNATURE`.
+
+## 9. Helonium UI (`helo ui`) — Mandatory Brick-First Frontend Backbone
+Whenever generating UI in a Helonium project, **ALWAYS** use Helonium UI (`ui/`):
+- **Workflow**: `helo ui guide --json` -> `helo ui catalog --json` -> author XML/JSON blueprint (`<brick use="..." a11y="..." />`) -> `helo ui assemble <bp.xml|json> --write --build` -> `helo ui verify --json`.
+- **FSD Layers**: `shared/` -> `entities/` -> `features/` -> `widgets/` -> `pages/` -> `app/`.
+- **Packages & Attributes**: `use helo_ui::{tokens::*, node::*, state::*};`, `#[component(atom|molecule|organism|template|page)]`, `#[state_machine]`, `#[effect_port]`, `#[circuit_breaker(max_retries=3, backoff_ms=250, timeout_ms=5000)]`, `#[extern_component(pkg="...", symbol="...")]`.
+- **UI Oracles (`O701`–`O708`)**: `O701` FSD layers, `O702` no raw DOM or atom reinvention, `O703` Design System tokens only, `O704` pure views, `O705` exhaustive state matches, `O706` `A11yProps` required, `O707` single `*Props -> VNode` export, `O708` BLAKE3 anti-drift stamps.

@@ -1,0 +1,70 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Physics Package: Axis-Aligned Bounding Boxes (2D & 3D).
+
+#[derive(Copy)]
+pub struct Aabb2 {
+    pub min_x: f64, pub min_y: f64,
+    pub max_x: f64, pub max_y: f64,
+}
+
+impl Aabb2 {
+    #[capabilities(pure)]
+    pub fn new(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Aabb2
+        requires min_x <= max_x && min_y <= max_y
+    {
+        Aabb2 { min_x: min_x, min_y: min_y, max_x: max_x, max_y: max_y }
+    }
+
+    #[capabilities(pure)]
+    pub fn contains(&self, px: f64, py: f64) -> bool {
+        px >= self.min_x && px <= self.max_x && py >= self.min_y && py <= self.max_y
+    }
+
+    #[capabilities(pure)]
+    pub fn intersects(&self, o: Aabb2) -> bool {
+        self.min_x <= o.max_x && self.max_x >= o.min_x && self.min_y <= o.max_y && self.max_y >= o.min_y
+    }
+
+    #[capabilities(pure)]
+    pub fn area(&self) -> f64 ensures result >= 0.0 {
+        (self.max_x - self.min_x).max(0.0) * (self.max_y - self.min_y).max(0.0)
+    }
+}
+
+#[derive(Copy)]
+pub struct Aabb3 {
+    pub min_x: f64, pub min_y: f64, pub min_z: f64,
+    pub max_x: f64, pub max_y: f64, pub max_z: f64,
+}
+
+impl Aabb3 {
+    #[capabilities(pure)]
+    pub fn new(min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64) -> Aabb3
+        requires min_x <= max_x && min_y <= max_y && min_z <= max_z
+    {
+        Aabb3 { min_x: min_x, min_y: min_y, min_z: min_z, max_x: max_x, max_y: max_y, max_z: max_z }
+    }
+
+    #[capabilities(pure)]
+    pub fn intersects(&self, o: Aabb3) -> bool {
+        self.min_x <= o.max_x && self.max_x >= o.min_x
+            && self.min_y <= o.max_y && self.max_y >= o.min_y
+            && self.min_z <= o.max_z && self.max_z >= o.min_z
+    }
+
+    #[capabilities(pure)]
+    pub fn merge(&self, o: Aabb3) -> Aabb3 {
+        Aabb3 {
+            min_x: self.min_x.min(o.min_x), min_y: self.min_y.min(o.min_y), min_z: self.min_z.min(o.min_z),
+            max_x: self.max_x.max(o.max_x), max_y: self.max_y.max(o.max_y), max_z: self.max_z.max(o.max_z),
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn surface_area(&self) -> f64 ensures result >= 0.0 {
+        let dx = (self.max_x - self.min_x).max(0.0);
+        let dy = (self.max_y - self.min_y).max(0.0);
+        let dz = (self.max_z - self.min_z).max(0.0);
+        2.0 * (dx * dy + dy * dz + dz * dx)
+    }
+}

@@ -1,0 +1,81 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Compute Package: Data-Oriented ECS SparseSet Storage.
+
+#[derive(Copy)]
+pub struct Entity {
+    pub id: i64,
+    pub gen: i64,
+}
+
+pub struct SparseSetI64 {
+    pub sparse: Vec<i64>,
+    pub dense: Vec<i64>,
+    pub data: Vec<i64>,
+}
+
+impl SparseSetI64 {
+    #[capabilities(pure)]
+    pub fn new(max_entities: i64) -> SparseSetI64
+        requires max_entities > 0
+    {
+        let mut sparse: Vec<i64> = Vec::new();
+        let mut i: i64 = 0;
+        while i < max_entities { sparse.push(-1); i = i + 1; }
+        SparseSetI64 { sparse, dense: Vec::new(), data: Vec::new() }
+    }
+
+    #[capabilities(pure)]
+    pub fn len(&self) -> i64
+        ensures result >= 0
+    {
+        self.dense.len()
+    }
+
+    #[capabilities(pure)]
+    pub fn contains(&self, entity_id: i64) -> bool {
+        if entity_id < 0 || entity_id >= self.sparse.len() { return false; }
+        let idx = self.sparse.get(entity_id);
+        idx >= 0 && idx < self.dense.len() && self.dense.get(idx) == entity_id
+    }
+
+    #[capabilities(pure)]
+    pub fn insert(&mut self, entity_id: i64, value: i64) -> bool
+        requires entity_id >= 0
+    {
+        if entity_id >= self.sparse.len() { return false; }
+        if self.contains(entity_id) {
+            let idx = self.sparse.get(entity_id);
+            self.data.set(idx, value);
+            return false;
+        }
+        let pos = self.dense.len();
+        self.sparse.set(entity_id, pos);
+        self.dense.push(entity_id);
+        self.data.push(value);
+        true
+    }
+
+    #[capabilities(pure)]
+    pub fn get_or(&self, entity_id: i64, fallback: i64) -> i64 {
+        if !self.contains(entity_id) { return fallback; }
+        self.data.get(self.sparse.get(entity_id))
+    }
+
+    #[capabilities(pure)]
+    pub fn remove(&mut self, entity_id: i64) -> bool
+        requires entity_id >= 0
+    {
+        if !self.contains(entity_id) { return false; }
+        let idx = self.sparse.get(entity_id);
+        let last_pos = self.dense.len() - 1;
+        let last_eid = self.dense.get(last_pos);
+        let last_val = self.data.get(last_pos);
+        self.dense.set(idx, last_eid);
+        self.data.set(idx, last_val);
+        self.sparse.set(last_eid, idx);
+        self.sparse.set(entity_id, -1);
+        let _d = self.dense.pop();
+        let _v = self.data.pop();
+        true
+    }
+}

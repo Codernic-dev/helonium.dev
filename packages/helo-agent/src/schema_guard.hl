@@ -1,0 +1,84 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium AI-Agent Package: Structured LLM Output & Schema Guard.
+
+pub struct GuardReport {
+    pub valid: bool,
+    pub error_code: str,
+    pub missing_field: str,
+}
+
+#[capabilities(pure)]
+pub fn validate_required_str(payload: str, field: str) -> GuardReport
+    requires field.len() > 0
+{
+    let doc = json::parse(payload);
+    if !doc.is_valid() {
+        return GuardReport { valid: false, error_code: "INVALID_JSON", missing_field: field };
+    }
+    let val = doc.get_str(field);
+    if val.len() == 0 {
+        return GuardReport { valid: false, error_code: "MISSING_FIELD", missing_field: field };
+    }
+    GuardReport { valid: true, error_code: "OK", missing_field: "" }
+}
+
+#[capabilities(pure)]
+pub fn validate_required_fields(payload: str, fields: &Vec<str>) -> GuardReport
+    requires fields.len() > 0
+{
+    let doc = json::parse(payload);
+    if !doc.is_valid() {
+        return GuardReport { valid: false, error_code: "INVALID_JSON", missing_field: "" };
+    }
+    let mut i: i64 = 0;
+    while i < fields.len() {
+        let f = fields.get(i);
+        if doc.get_str(f).len() == 0 && !payload.contains(f) {
+            return GuardReport { valid: false, error_code: "MISSING_FIELD", missing_field: f };
+        }
+        i = i + 1;
+    }
+    GuardReport { valid: true, error_code: "OK", missing_field: "" }
+}
+
+#[capabilities(pure)]
+pub fn validate_i64_range(payload: str, field: str, min_v: i64, max_v: i64) -> bool
+    requires field.len() > 0 && min_v <= max_v
+{
+    let doc = json::parse(payload);
+    if !doc.is_valid() || !payload.contains(field) { return false; }
+    let v = doc.get_i64(field);
+    v >= min_v && v <= max_v
+}
+
+#[capabilities(pure)]
+pub fn validate_f64_range(payload: str, field: str, min_v: f64, max_v: f64) -> bool
+    requires field.len() > 0 && min_v <= max_v
+{
+    let doc = json::parse(payload);
+    if !doc.is_valid() || !payload.contains(field) { return false; }
+    let v = doc.get_f64(field);
+    v >= min_v && v <= max_v
+}
+
+#[capabilities(pure)]
+pub fn validate_tool_call(payload: str, expected_tool: str) -> bool
+    requires expected_tool.len() > 0
+{
+    let doc = json::parse(payload);
+    if !doc.is_valid() { return false; }
+    if doc.get_str("tool") != expected_tool { return false; }
+    doc.get_str("status") != "blocked"
+}
+
+#[capabilities(pure)]
+pub fn build_repair_prompt(error_code: str, field_name: str, expected_shape: str) -> str
+    requires error_code.len() > 0
+{
+    let mut req = json::object();
+    req.set_str("action", "repair_json_output");
+    req.set_str("error", error_code);
+    req.set_str("field", field_name);
+    req.set_str("expected", expected_shape);
+    req.stringify()
+}

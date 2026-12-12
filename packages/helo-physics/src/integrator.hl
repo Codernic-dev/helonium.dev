@@ -1,0 +1,43 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Physics Package: Deterministic Fixed-Step Integrators.
+
+#[derive(Copy)]
+pub struct Body2D {
+    pub x: f64, pub y: f64,
+    pub vx: f64, pub vy: f64,
+    pub inv_mass: f64,
+}
+
+#[capabilities(pure)]
+pub fn step_symplectic_euler(b: Body2D, fx: f64, fy: f64, dt: f64) -> Body2D
+    requires dt >= 0.0 && b.inv_mass >= 0.0
+{
+    let nvx = b.vx + fx * b.inv_mass * dt;
+    let nvy = b.vy + fy * b.inv_mass * dt;
+    Body2D {
+        x: b.x + nvx * dt,
+        y: b.y + nvy * dt,
+        vx: nvx,
+        vy: nvy,
+        inv_mass: b.inv_mass,
+    }
+}
+
+#[capabilities(pure)]
+pub fn step_verlet_1d(pos: f64, prev_pos: f64, accel: f64, dt: f64) -> f64
+    requires dt >= 0.0
+{
+    2.0 * pos - prev_pos + accel * dt * dt
+}
+
+/// Fourth-order Runge-Kutta step for linear damping/oscillator `dv/dt = -k*v`.
+#[capabilities(pure)]
+pub fn step_rk4_damped_v(v: f64, k: f64, dt: f64) -> f64
+    requires dt >= 0.0
+{
+    let k1 = -k * v;
+    let k2 = -k * (v + 0.5 * dt * k1);
+    let k3 = -k * (v + 0.5 * dt * k2);
+    let k4 = -k * (v + dt * k3);
+    v + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+}

@@ -1,0 +1,182 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Compute Package: Digital Signal Processing & Radix-2 FFT.
+
+#[capabilities(pure)]
+fn pi() -> f64 { 3.141592653589793 }
+
+#[capabilities(pure)]
+pub fn hann_window(idx: i64, n: i64) -> f64
+    requires n > 1 && idx >= 0 && idx < n
+    ensures result >= 0.0 && result <= 1.0
+{
+    let phase = (2.0 * pi() * idx.to_f64()) / (n - 1).to_f64();
+    0.5 * (1.0 - phase.cos())
+}
+
+#[capabilities(pure)]
+pub fn hamming_window(idx: i64, n: i64) -> f64
+    requires n > 1 && idx >= 0 && idx < n
+    ensures result >= 0.0
+{
+    let phase = (2.0 * pi() * idx.to_f64()) / (n - 1).to_f64();
+    0.54 - 0.46 * phase.cos()
+}
+
+#[capabilities(pure)]
+pub fn rms_energy(samples: &Vec<f64>) -> f64
+    requires samples.len() > 0
+    ensures result >= 0.0
+{
+    let mut sum_sq = 0.0;
+    let mut i: i64 = 0;
+    while i < samples.len() {
+        let s = samples.get(i);
+        sum_sq = sum_sq + s * s;
+        i = i + 1;
+    }
+    (sum_sq / samples.len().to_f64()).sqrt()
+}
+
+#[capabilities(pure)]
+pub fn dft_magnitude_bin(samples: &Vec<f64>, bin: i64) -> f64
+    requires samples.len() > 0 && bin >= 0
+    ensures result >= 0.0
+{
+    let n = samples.len();
+    let base = (2.0 * pi() * bin.to_f64()) / n.to_f64();
+    let mut re = 0.0;
+    let mut im = 0.0;
+    let mut k: i64 = 0;
+    while k < n {
+        let ang = base * k.to_f64();
+        let x = samples.get(k);
+        re = re + x * ang.cos();
+        im = im - x * ang.sin();
+        k = k + 1;
+    }
+    (re * re + im * im).sqrt()
+}
+
+#[capabilities(pure)]
+fn bit_reverse(val: i64, bits: i64) -> i64 {
+    let mut v = val;
+    let mut rev: i64 = 0;
+    let mut i: i64 = 0;
+    while i < bits {
+        rev = rev * 2 + (v % 2);
+        v = v / 2;
+        i = i + 1;
+    }
+    rev
+}
+
+#[capabilities(pure)]
+fn ilog2_exact(n: i64) -> i64 {
+    let mut m = n;
+    let mut b: i64 = 0;
+    while m > 1 {
+        m = m / 2;
+        b = b + 1;
+    }
+    b
+}
+
+#[capabilities(pure)]
+fn fft_permute(real: &mut Vec<f64>, imag: &mut Vec<f64>, bits: i64) {
+    let n = real.len();
+    let mut i: i64 = 0;
+    while i < n {
+        let j = bit_reverse(i, bits);
+        if j > i {
+            let ri = real.get(i);
+            let rj = real.get(j);
+            real.set(i, rj);
+            real.set(j, ri);
+            let ii = imag.get(i);
+            let ij = imag.get(j);
+            imag.set(i, ij);
+            imag.set(j, ii);
+        }
+        i = i + 1;
+    }
+}
+
+#[capabilities(pure)]
+fn fft_butterfly(real: &mut Vec<f64>, imag: &mut Vec<f64>, i1: i64, i2: i64, ang: f64) {
+    let wr = ang.cos();
+    let wi = ang.sin();
+    let r2 = real.get(i2);
+    let m2 = imag.get(i2);
+    let tr = wr * r2 - wi * m2;
+    let ti = wr * m2 + wi * r2;
+    let r1 = real.get(i1);
+    let m1 = imag.get(i1);
+    real.set(i2, r1 - tr);
+    imag.set(i2, m1 - ti);
+    real.set(i1, r1 + tr);
+    imag.set(i1, m1 + ti);
+}
+
+#[capabilities(pure)]
+pub fn fft_radix2_inplace(real: &mut Vec<f64>, imag: &mut Vec<f64>)
+    requires real.len() > 0 && real.len() == imag.len()
+{
+    let n = real.len();
+    fft_permute(real, imag, ilog2_exact(n));
+    let mut step: i64 = 2;
+    while step <= n {
+        let half = step / 2;
+        let base_ang = -2.0 * pi() / step.to_f64();
+        let mut start: i64 = 0;
+        while start < n {
+            let mut k: i64 = 0;
+            while k < half {
+                fft_butterfly(real, imag, start + k, start + k + half, base_ang * k.to_f64());
+                k = k + 1;
+            }
+            start = start + step;
+        }
+        step = step * 2;
+    }
+}
+
+#[derive(Copy)]
+pub struct BiquadLowpass {
+    pub b0: f64,
+    pub b1: f64,
+    pub b2: f64,
+    pub a1: f64,
+    pub a2: f64,
+    pub z1: f64,
+    pub z2: f64,
+}
+
+impl BiquadLowpass {
+    #[capabilities(pure)]
+    pub fn new(cutoff_hz: f64, sample_rate: f64, q: f64) -> BiquadLowpass
+        requires cutoff_hz > 0.0 && sample_rate > 0.0 && q > 0.0
+    {
+        let w0 = (2.0 * pi() * cutoff_hz) / sample_rate;
+        let cos_w = w0.cos();
+        let alpha = w0.sin() / (2.0 * q);
+        let a0 = 1.0 + alpha;
+        let one_minus = 1.0 - cos_w;
+        BiquadLowpass {
+            b0: (one_minus * 0.5) / a0,
+            b1: one_minus / a0,
+            b2: (one_minus * 0.5) / a0,
+            a1: (-2.0 * cos_w) / a0,
+            a2: (1.0 - alpha) / a0,
+            z1: 0.0,
+            z2: 0.0,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn step(&mut self, x: f64) -> f64 {
+        let y = self.b0 * x + self.z1;
+        self.z1 = self.b1 * x - self.a1 * y + self.z2;
+        self.z2 = self.b2 * x - self.a2 * y;
+        y
+    }
+}

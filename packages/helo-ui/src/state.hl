@@ -1,0 +1,38 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium UI Package: Exhaustive UI State & Circuit Breaker Contracts.
+
+pub enum AsyncState<T, E> {
+    Idle,
+    Loading,
+    Empty,
+    Ready(T),
+    Failed(E),
+}
+
+pub struct CircuitBreakerSpec {
+    pub max_retries: i64,
+    pub backoff_ms: i64,
+    pub timeout_ms: i64,
+}
+
+impl CircuitBreakerSpec {
+    #[capabilities(pure)]
+    pub fn strict(max_retries: i64, backoff_ms: i64, timeout_ms: i64) -> CircuitBreakerSpec
+        requires max_retries > 0 && backoff_ms >= 0 && timeout_ms > 0
+    {
+        CircuitBreakerSpec {
+            max_retries: max_retries,
+            backoff_ms: backoff_ms,
+            timeout_ms: timeout_ms,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn standard() -> CircuitBreakerSpec {
+        CircuitBreakerSpec {
+            max_retries: 3,
+            backoff_ms: 250,
+            timeout_ms: 5000,
+        }
+    }
+}

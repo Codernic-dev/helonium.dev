@@ -1,22 +1,38 @@
-# Helonium (`helonium.dev`)
+# Helonium (`helonium.dev`) — v2.0.0
 
-[![Website](https://img.shields.io/badge/Website-helonium.dev-0ea5e9.svg)](https://helonium.dev)
+[![Website](https://img.shields.io/badge/Website-helonium.dev-06B6D4.svg)](https://helonium.dev)
 [![License](https://img.shields.io/badge/License-Apache--2.0%20%2B%20Open%20Core-blue.svg)](LICENSE)
 [![Trademark](https://img.shields.io/badge/Trademark-Protected-slate.svg)](TRADEMARK.md)
 
-**Helonium** (`.hl`) is a statically typed, zero-dependency systems programming language built for **verifiable software** and **AI-assisted engineering**.
+**Helonium** (`.hl`) is a statically typed, zero-LLVM systems and AI-native programming language built for **verifiable software** and **autonomous coding agents**.
 
-This repository hosts the official public website ([helonium.dev](https://helonium.dev)), language specification, public documentation, and Open Core governance policies.
+This public repository hosts the official website ([helonium.dev](https://helonium.dev)), full VitePress Wiki & AI specification ([`llms.txt`](docs/public/llms.txt)), release installers (`scripts/install.sh` / `scripts/install.ps1`), seven official `packages/helo-*` libraries, IDE/Tree-sitter/LSP integrations (`editors/`), and Open-Core governance policies.
 
 ---
 
-## Core Guarantees
+## Install Helonium v2.0.0
 
-- **Correct by Construction**: Linear ownership and static borrow checking paired with native Design-by-Contract (`requires` / `ensures`).
-- **Hexagonal Architecture as Language Primitives**: First-class `port`, `service`, `inject`, and `mock` declarations keep business logic decoupled from external I/O.
-- **AI-Native Compiler Loop**: Deterministic `--json` diagnostics and typed holes (`??`) expose expected types and in-scope bindings for both humans and coding agents.
-- **Zero-Dependency Native & WebAssembly Targets**: Fast compilation to standalone native executables and WebAssembly modules with zero external runtime dependencies.
-- **Contract-Driven UI Backbone**: Declarative UI modules compiled with static design-token, accessibility, and layer-boundary verification.
+```bash
+# Linux & macOS
+curl -fsSL https://helonium.dev/install.sh | sh
+# Or directly from GitHub Releases:
+curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.sh | sh -s -- --modify-path
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://helonium.dev/install.ps1 | iex
+```
+
+---
+
+## Core Guarantees (v2.0.0)
+
+- **Hard Compiler Oracles (`O001`–`O708`)**: Enforces `<= 200` lines/file, `<= 40` lines/fn, zero suppressions (`O101`), zero stubs (`O201`–`O203`), static 11-bit capabilities (`O502`), unprintable `Secret<str>` (`O503`), recursive `#[budget]` governance (`O601`–`O602`), and Helonium UI Brick-First invariants (`O701`–`O708`).
+- **Deterministic RAII & IR Optimizer**: Zero-LLVM native ARM64, x86_64, WASM32, Metal 3, CUDA PTX, WGSL, and SPIR-V codegen with `mem2reg`, `devirt`, `licm`, `const_cse`, `bce`, `unroll`, and linear-scan regalloc.
+- **Hexagonal IoC, Contracts & SMT**: First-class `port`, `service`, `inject`, `mock`, `requires`/`ensures`, `O403` interval & `QF_UFLIA` collection SMT proofs, `Send` `DynPort` boxing, and isolated `helo test --mutate`.
+- **Fullstack & AI Runtime**: Built-in TLS/HTTP/1.1/SSE/WebSocket (`epoll` reactor), PostgreSQL pools & RLS transactions, `AES-256-GCM` & `Argon2id`, `zip::`/`doc::` PDF/DOCX, Apple AMX & Metal 3 BitNet/GRPO, and `ai::tar_*` BLAKE3 trace replay.
+- **Compliance Attestations**: `helo oracle --compliance=eu-ai-act,iso42001,nist --json` with BLAKE3 compliance seals.
 
 ---
 
@@ -61,8 +77,11 @@ The **Helonium** name, `helonium.dev` domain, and official logos remain protecte
 ## Repository Layout
 
 ```text
-├── site/                  # Static website deployed to https://helonium.dev
-├── docs/                  # Sanitized public language guide & agent spec (llms.txt)
+├── site/                  # Static website & Helonium UI showcase (helonium.dev)
+├── docs/                  # Full VitePress Wiki source & AI spec (llms.txt)
+├── packages/              # Official Helonium packages (math, kernels, patterns, physics, compute, agent, ui)
+├── editors/               # Tree-sitter C11 grammar, TextMate, VS Code LSP, Zed, Neovim, AI skills
+├── scripts/               # Cross-platform install.sh & install.ps1
 ├── LICENSE                # Apache License 2.0
 ├── COMMERCIAL.md          # Open Core & Enterprise Edition licensing boundary
 ├── TRADEMARK.md           # Trademark policy for Helonium & helonium.dev

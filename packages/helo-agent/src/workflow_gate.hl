@@ -1,0 +1,81 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium AI-Agent Package: Deterministic Workflow FSM & Loop Breaker.
+
+pub struct WorkflowGate {
+    pub state: str,
+    pub step_count: i64,
+    pub max_steps: i64,
+    pub failure_streak: i64,
+    pub last_tool: str,
+    pub repeat_count: i64,
+}
+
+impl WorkflowGate {
+    #[capabilities(pure)]
+    pub fn new(max_steps: i64) -> WorkflowGate
+        requires max_steps > 0
+    {
+        WorkflowGate {
+            state: "RUNNING",
+            step_count: 0,
+            max_steps,
+            failure_streak: 0,
+            last_tool: "",
+            repeat_count: 0,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn is_halted(&self) -> bool {
+        self.state == "DONE"
+            || self.state == "ABORTED"
+            || self.state == "LOOP_BLOCKED"
+            || self.state == "ESCALATE"
+    }
+
+    #[capabilities(pure)]
+    pub fn budget_remaining(&self) -> i64
+        ensures result >= 0
+    {
+        if self.step_count >= self.max_steps { 0 } else { self.max_steps - self.step_count }
+    }
+
+    #[capabilities(pure)]
+    pub fn can_invoke(&mut self, tool_name: str, max_repeats: i64) -> bool
+        requires tool_name.len() > 0 && max_repeats > 0
+    {
+        if self.is_halted() { return false; }
+        if self.step_count >= self.max_steps {
+            self.state = "ABORTED";
+            return false;
+        }
+        if tool_name == self.last_tool {
+            self.repeat_count = self.repeat_count + 1;
+        } else {
+            self.last_tool = tool_name;
+            self.repeat_count = 1;
+        }
+        if self.repeat_count > max_repeats {
+            self.state = "LOOP_BLOCKED";
+            return false;
+        }
+        self.step_count = self.step_count + 1;
+        true
+    }
+
+    #[capabilities(pure)]
+    pub fn record_outcome(&mut self, ok: bool, terminal: bool) {
+        if self.is_halted() { return; }
+        if terminal && ok {
+            self.state = "DONE";
+            self.failure_streak = 0;
+            return;
+        }
+        if ok {
+            self.failure_streak = 0;
+        } else {
+            self.failure_streak = self.failure_streak + 1;
+            if self.failure_streak >= 3 { self.state = "ESCALATE"; }
+        }
+    }
+}

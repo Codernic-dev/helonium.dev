@@ -1,0 +1,72 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Physics Package: Structure-of-Arrays (SoA) Particle System.
+
+pub struct ParticleSystem2D {
+    px: Vec<f64>, py: Vec<f64>,
+    vx: Vec<f64>, vy: Vec<f64>,
+    inv_mass: Vec<f64>,
+}
+
+impl ParticleSystem2D {
+    #[capabilities(pure)]
+    pub fn new() -> ParticleSystem2D {
+        ParticleSystem2D {
+            px: Vec::new(), py: Vec::new(),
+            vx: Vec::new(), vy: Vec::new(), inv_mass: Vec::new(),
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn add(&mut self, x: f64, y: f64, vx: f64, vy: f64, mass: f64)
+        requires mass > 0.0
+    {
+        self.px.push(x); self.py.push(y);
+        self.vx.push(vx); self.vy.push(vy);
+        self.inv_mass.push(1.0 / mass);
+    }
+
+    #[capabilities(pure)]
+    pub fn len(&self) -> i64 ensures result >= 0 { self.px.len() }
+
+    #[capabilities(pure)]
+    pub fn pos_x(&self, i: i64) -> f64 { self.px.get(i) }
+
+    #[capabilities(pure)]
+    pub fn pos_y(&self, i: i64) -> f64 { self.py.get(i) }
+
+    #[capabilities(pure)]
+    pub fn step_gravity(&mut self, gy: f64, dt: f64)
+        requires dt >= 0.0
+    {
+        let mut i = 0;
+        while i < self.px.len() {
+            let nvx = self.vx.get(i);
+            let nvy = self.vy.get(i) + gy * dt;
+            let nx = self.px.get(i) + nvx * dt;
+            let ny = self.py.get(i) + nvy * dt;
+            self.vy.set(i, nvy);
+            self.px.set(i, nx);
+            self.py.set(i, ny);
+            i += 1;
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn apply_spring(&mut self, a: i64, b: i64, rest_len: f64, k: f64, dt: f64)
+        requires rest_len >= 0.0 && k >= 0.0 && dt >= 0.0
+    {
+        let dx = self.px.get(b) - self.px.get(a);
+        let dy = self.py.get(b) - self.py.get(a);
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist < 0.00000001 { return; }
+        let force = k * (dist - rest_len);
+        let fx = (dx / dist) * force;
+        let fy = (dy / dist) * force;
+        let avx = self.vx.get(a) + fx * self.inv_mass.get(a) * dt;
+        let avy = self.vy.get(a) + fy * self.inv_mass.get(a) * dt;
+        let bvx = self.vx.get(b) - fx * self.inv_mass.get(b) * dt;
+        let bvy = self.vy.get(b) - fy * self.inv_mass.get(b) * dt;
+        self.vx.set(a, avx); self.vy.set(a, avy);
+        self.vx.set(b, bvx); self.vy.set(b, bvy);
+    }
+}

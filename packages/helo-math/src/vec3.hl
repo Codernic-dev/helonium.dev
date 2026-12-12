@@ -1,0 +1,95 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Pure Math Package: 3D Vector Algebra.
+
+#[derive(Copy)]
+pub struct Vec3 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+impl Vec3 {
+    #[capabilities(pure)]
+    pub fn new(x: f64, y: f64, z: f64) -> Vec3 {
+        Vec3 { x: x, y: y, z: z }
+    }
+
+    #[capabilities(pure)]
+    pub fn zero() -> Vec3 {
+        Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    }
+
+    #[capabilities(pure)]
+    pub fn add(&self, o: Vec3) -> Vec3 {
+        Vec3 { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z }
+    }
+
+    #[capabilities(pure)]
+    pub fn sub(&self, o: Vec3) -> Vec3 {
+        Vec3 { x: self.x - o.x, y: self.y - o.y, z: self.z - o.z }
+    }
+
+    #[capabilities(pure)]
+    pub fn scale(&self, s: f64) -> Vec3 {
+        Vec3 { x: self.x * s, y: self.y * s, z: self.z * s }
+    }
+
+    #[capabilities(pure)]
+    pub fn dot(&self, o: Vec3) -> f64 {
+        self.x * o.x + self.y * o.y + self.z * o.z
+    }
+
+    #[capabilities(pure)]
+    pub fn cross(&self, o: Vec3) -> Vec3 {
+        Vec3 {
+            x: self.y * o.z - self.z * o.y,
+            y: self.z * o.x - self.x * o.z,
+            z: self.x * o.y - self.y * o.x,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn len_sq(&self) -> f64
+        ensures result >= 0.0
+    {
+        self.x * self.x + self.y * self.y + self.z * self.z
+    }
+
+    #[capabilities(pure)]
+    pub fn len(&self) -> f64
+        ensures result >= 0.0
+    {
+        self.len_sq().sqrt()
+    }
+
+    #[capabilities(pure)]
+    pub fn normalize(&self) -> Vec3 {
+        let l = self.len();
+        if l < 0.000000000001 {
+            return Vec3::zero();
+        }
+        self.scale(1.0 / l)
+    }
+
+    #[capabilities(pure)]
+    pub fn distance(&self, o: Vec3) -> f64
+        ensures result >= 0.0
+    {
+        self.sub(o).len()
+    }
+
+    #[capabilities(pure)]
+    pub fn reflect(&self, normal: Vec3) -> Vec3 {
+        let d = 2.0 * self.dot(normal);
+        self.sub(normal.scale(d))
+    }
+
+    #[capabilities(pure)]
+    pub fn lerp(&self, o: Vec3, t: f64) -> Vec3 {
+        Vec3 {
+            x: self.x + (o.x - self.x) * t,
+            y: self.y + (o.y - self.y) * t,
+            z: self.z + (o.z - self.z) * t,
+        }
+    }
+}

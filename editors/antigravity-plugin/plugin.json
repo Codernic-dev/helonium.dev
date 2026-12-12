@@ -1,0 +1,12 @@
+{
+  "name": "helonium",
+  "displayName": "Helonium",
+  "version": "2.0.0",
+  "description": "Full language recognition, authoring rules, Oracle compliance, LSP, Tree-sitter, and DNA/RLVR workflow support for Helonium (.hl).",
+  "author": "Tadeop / Codernic",
+  "suggestedPrompts": [
+    "Write a pure Helonium service with port contracts and unit tests passing helo oracle",
+    "Verify this .hl module with helo check --json and resolve any ?? typed holes",
+    "Implement a BitNet b1.58 #[kernel] using compact i8/u8/i32 slices and simd::ternary_matvec"
+  ]
+}

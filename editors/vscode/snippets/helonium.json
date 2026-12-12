@@ -1,0 +1,119 @@
+{
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:arg: i64}) -> ${3:i64} {",
+      "    ${0:??}",
+      "}"
+    ],
+    "description": "Define a private Helonium function"
+  },
+  "Public Pure Function with Contracts": {
+    "prefix": "pubfn",
+    "body": [
+      "#[capabilities(pure)]",
+      "pub fn ${1:name}(${2:x: i64}) -> ${3:i64}",
+      "    requires ${4:x > 0}",
+      "    ensures ${5:result >= 0}",
+      "{",
+      "    ${0:??}",
+      "}"
+    ],
+    "description": "Public pure Helonium function with requires/ensures Design-by-Contract"
+  },
+  "Hexagonal Port": {
+    "prefix": "port",
+    "body": [
+      "pub port ${1:PortName} {",
+      "    fn ${2:execute}(&self, ${3:input: str}) -> ${4:Result<str, str>}",
+      "        requires ${5:input.len() > 0};",
+      "}"
+    ],
+    "description": "Declare a hexagonal Port interface"
+  },
+  "Hexagonal Service": {
+    "prefix": "service",
+    "body": [
+      "pub service ${1:ServiceName} {",
+      "    inject ${2:repo}: &mut ${3:PortName},",
+      "}",
+      "",
+      "impl ${1:ServiceName} {",
+      "    pub fn ${4:run}(&mut self) -> ${5:i64} {",
+      "        ${0:0}",
+      "    }",
+      "}"
+    ],
+    "description": "Declare a hexagonal Service with injected Ports"
+  },
+  "Mock Adapter": {
+    "prefix": "mock",
+    "body": [
+      "pub mock ${1:FakePortMock} for ${2:PortName} {",
+      "    pub calls: i64,",
+      "    pub fn ${3:execute}(&mut self, _input: str) -> ${4:Result<str, str>} {",
+      "        self.calls += 1;",
+      "        ${0:Ok(\"ok\")}",
+      "    }",
+      "}"
+    ],
+    "description": "Declare a deterministic test Mock for a Port"
+  },
+  "Struct": {
+    "prefix": "struct",
+    "body": [
+      "#[derive(Copy, Json)]",
+      "pub struct ${1:Name} {",
+      "    pub ${2:field}: ${3:i64},",
+      "}"
+    ],
+    "description": "Declare a Helonium struct"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": [
+      "pub enum ${1:Name} {",
+      "    ${2:Idle},",
+      "    ${3:Active}(${4:i64}),",
+      "}"
+    ],
+    "description": "Declare a tagged Helonium enum"
+  },
+  "Match Expression": {
+    "prefix": "match",
+    "body": [
+      "match ${1:value} {",
+      "    ${2:Result::Ok(v)} => ${3:v},",
+      "    ${4:_} => ${0:0},",
+      "}"
+    ],
+    "description": "Exhaustive match expression"
+  },
+  "Unit Test": {
+    "prefix": "test",
+    "body": [
+      "#[test]",
+      "fn test_${1:behavior}() {",
+      "    ${0:assert_eq(true, true);}",
+      "}"
+    ],
+    "description": "Hermetic Helonium #[test] function"
+  },
+  "BitNet SIMD Kernel": {
+    "prefix": "kernel",
+    "body": [
+      "#[kernel]",
+      "pub fn ${1:ternary_dot}(w: &[u8], x: &[i8], out: &mut [i32], rows: i64, cols: i64) {",
+      "    simd::ternary_matvec(w, x, out, rows, cols);",
+      "}"
+    ],
+    "description": "SIMD/GPU kernel annotated with #[kernel]"
+  },
+  "Typed Hole": {
+    "prefix": "hole",
+    "body": [
+      "??"
+    ],
+    "description": "Typed Hole (inspected by Sema E0901 for AI/IDE synthesis)"
+  }
+}

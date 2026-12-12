@@ -1,0 +1,75 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium UI Package: Closed Design System Tokens.
+
+#[derive(Copy)]
+pub enum ColorToken {
+    Transparent,
+    SurfaceBase,
+    SurfaceMuted,
+    SurfaceElevated,
+    Primary500,
+    Primary600,
+    Secondary500,
+    Neutral50,
+    Neutral200,
+    Neutral400,
+    Neutral500,
+    Neutral700,
+    Neutral900,
+    Success500,
+    Warning500,
+    Error500,
+}
+
+#[derive(Copy)]
+pub enum SpaceToken {
+    None,
+    Xs,
+    Sm,
+    Md,
+    Lg,
+    Xl,
+    X2l,
+}
+
+#[derive(Copy)]
+pub enum RadiusToken {
+    None,
+    Sm,
+    Md,
+    Lg,
+    Full,
+}
+
+#[derive(Copy)]
+pub enum FontSizeToken {
+    Xs,
+    Sm,
+    Base,
+    Lg,
+    Xl,
+    X2l,
+}
+
+#[derive(Copy)]
+pub enum FontWeightToken {
+    Regular,
+    Medium,
+    Semibold,
+    Bold,
+}
+
+#[derive(Copy)]
+pub enum ShadowToken {
+    None,
+    Sm,
+    Md,
+    Lg,
+}
+
+#[derive(Copy)]
+pub enum TransitionToken {
+    Fast,
+    Normal,
+    Slow,
+}

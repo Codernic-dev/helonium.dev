@@ -1,0 +1,88 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Pure Math Package: 4x4 Homogeneous Matrix.
+
+use vec4::Vec4;
+
+#[derive(Copy)]
+pub struct Mat4 {
+    pub m00: f64, pub m01: f64, pub m02: f64, pub m03: f64,
+    pub m10: f64, pub m11: f64, pub m12: f64, pub m13: f64,
+    pub m20: f64, pub m21: f64, pub m22: f64, pub m23: f64,
+    pub m30: f64, pub m31: f64, pub m32: f64, pub m33: f64,
+}
+
+impl Mat4 {
+    #[capabilities(pure)]
+    pub fn identity() -> Mat4 {
+        Mat4 {
+            m00: 1.0, m01: 0.0, m02: 0.0, m03: 0.0,
+            m10: 0.0, m11: 1.0, m12: 0.0, m13: 0.0,
+            m20: 0.0, m21: 0.0, m22: 1.0, m23: 0.0,
+            m30: 0.0, m31: 0.0, m32: 0.0, m33: 1.0,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn translate(tx: f64, ty: f64, tz: f64) -> Mat4 {
+        let mut r = Mat4::identity();
+        r.m03 = tx;
+        r.m13 = ty;
+        r.m23 = tz;
+        r
+    }
+
+    #[capabilities(pure)]
+    pub fn scale(sx: f64, sy: f64, sz: f64) -> Mat4 {
+        let mut r = Mat4::identity();
+        r.m00 = sx;
+        r.m11 = sy;
+        r.m22 = sz;
+        r
+    }
+
+    #[capabilities(pure)]
+    pub fn rotate_z(rad: f64) -> Mat4 {
+        let c = rad.cos();
+        let s = rad.sin();
+        let mut r = Mat4::identity();
+        r.m00 = c;
+        r.m01 = -s;
+        r.m10 = s;
+        r.m11 = c;
+        r
+    }
+
+    #[capabilities(pure)]
+    pub fn mul_vec4(&self, v: Vec4) -> Vec4 {
+        Vec4 {
+            x: self.m00 * v.x + self.m01 * v.y + self.m02 * v.z + self.m03 * v.w,
+            y: self.m10 * v.x + self.m11 * v.y + self.m12 * v.z + self.m13 * v.w,
+            z: self.m20 * v.x + self.m21 * v.y + self.m22 * v.z + self.m23 * v.w,
+            w: self.m30 * v.x + self.m31 * v.y + self.m32 * v.z + self.m33 * v.w,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn mul_mat4(&self, b: Mat4) -> Mat4 {
+        let c0 = self.mul_vec4(Vec4::new(b.m00, b.m10, b.m20, b.m30));
+        let c1 = self.mul_vec4(Vec4::new(b.m01, b.m11, b.m21, b.m31));
+        let c2 = self.mul_vec4(Vec4::new(b.m02, b.m12, b.m22, b.m32));
+        let c3 = self.mul_vec4(Vec4::new(b.m03, b.m13, b.m23, b.m33));
+        Mat4 {
+            m00: c0.x, m01: c1.x, m02: c2.x, m03: c3.x,
+            m10: c0.y, m11: c1.y, m12: c2.y, m13: c3.y,
+            m20: c0.z, m21: c1.z, m22: c2.z, m23: c3.z,
+            m30: c0.w, m31: c1.w, m32: c2.w, m33: c3.w,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn transpose(&self) -> Mat4 {
+        Mat4 {
+            m00: self.m00, m01: self.m10, m02: self.m20, m03: self.m30,
+            m10: self.m01, m11: self.m11, m12: self.m21, m13: self.m31,
+            m20: self.m02, m21: self.m12, m22: self.m22, m23: self.m32,
+            m30: self.m03, m31: self.m13, m32: self.m23, m33: self.m33,
+        }
+    }
+}

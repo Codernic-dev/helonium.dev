@@ -1,0 +1,7 @@
+{
+  "name": "helo-ui",
+  "version": "0.1.0",
+  "description": "Official Helonium UI Accelerator Package: closed Design System tokens, typed VNode builders, A11y contracts, and exhaustive AsyncState machines",
+  "capabilities": ["pure", "ui"],
+  "exports": ["tokens", "node", "state"]
+}

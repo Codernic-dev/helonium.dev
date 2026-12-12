@@ -1,0 +1,131 @@
+================================================================================
+Hexagonal ports, services, mocks, capabilities, and Design-by-Contract
+================================================================================
+
+#[capabilities(pure)]
+pub fn compute_fee(amount: i64, rate: i64) -> i64
+    requires amount > 0 && rate >= 0
+    ensures result >= 0
+{
+    (amount * rate) / 100
+}
+
+pub port LedgerPort {
+    fn record(&mut self, cents: i64) -> i64
+        requires cents > 0
+        ensures result >= 1;
+}
+
+pub service BillingService {
+    inject ledger: &mut LedgerPort,
+    pub service: str,
+}
+
+pub mock FakeLedger for LedgerPort {
+    pub count: i64,
+    pub fn record(&mut self, cents: i64) -> i64 {
+        self.count += 1;
+        self.count
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_item
+    (attribute_item
+      (attribute
+        (identifier)
+        (attribute_arguments
+          (identifier))))
+    (visibility_modifier)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type))
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (contract_clause
+      (binary_expression
+        (binary_expression
+          (identifier)
+          (integer_literal))
+        (binary_expression
+          (identifier)
+          (integer_literal))))
+    (contract_clause
+      (binary_expression
+        (identifier)
+        (integer_literal)))
+    (block
+      (binary_expression
+        (parenthesized_expression
+          (binary_expression
+            (identifier)
+            (identifier)))
+        (integer_literal))))
+  (port_item
+    (visibility_modifier)
+    (type_identifier)
+    (port_body
+      (function_signature_item
+        (identifier)
+        (parameters
+          (self_parameter
+            (self))
+          (parameter
+            (identifier)
+            (primitive_type)))
+        (primitive_type)
+        (contract_clause
+          (binary_expression
+            (identifier)
+            (integer_literal)))
+        (contract_clause
+          (binary_expression
+            (identifier)
+            (integer_literal))))))
+  (service_item
+    (visibility_modifier)
+    (type_identifier)
+    (service_body
+      (service_field
+        (field_identifier)
+        (reference_type
+          (type_identifier)))
+      (service_field
+        (visibility_modifier)
+        (field_identifier)
+        (primitive_type))))
+  (mock_item
+    (visibility_modifier)
+    (type_identifier)
+    (type_identifier)
+    (mock_body
+      (field_declaration
+        (visibility_modifier)
+        (field_identifier)
+        (primitive_type))
+      (function_item
+        (visibility_modifier)
+        (identifier)
+        (parameters
+          (self_parameter
+            (self))
+          (parameter
+            (identifier)
+            (primitive_type)))
+        (primitive_type)
+        (block
+          (expression_statement
+            (assignment_expression
+              (field_expression
+                (self)
+                (field_identifier))
+              (integer_literal)))
+          (field_expression
+            (self)
+            (field_identifier)))))))

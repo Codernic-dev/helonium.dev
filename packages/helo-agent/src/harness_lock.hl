@@ -1,0 +1,91 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium AI-Agent Package: Anti-Early-Victory Lock & Pre-Flight Smoke Board.
+
+#[capabilities(pure)]
+pub fn is_trusted_oracle(oracle_id: str) -> bool {
+    oracle_id == "helo-oracle"
+        || oracle_id == "helo-test"
+        || oracle_id == "compilegate"
+        || oracle_id == "aic-verify"
+}
+
+pub struct FeatureBoard {
+    pub smoke_passed: bool,
+    pub statuses: Map<str, str>,
+    pub oracle_signers: Map<str, str>,
+    pub total_features: i64,
+    pub verified_count: i64,
+}
+
+impl FeatureBoard {
+    #[capabilities(pure)]
+    pub fn new() -> FeatureBoard {
+        FeatureBoard {
+            smoke_passed: false,
+            statuses: Map::new(),
+            oracle_signers: Map::new(),
+            total_features: 0,
+            verified_count: 0,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn record_preflight_smoke(&mut self, passed: bool) {
+        self.smoke_passed = passed;
+    }
+
+    #[capabilities(pure)]
+    pub fn register_feature(&mut self, feature_id: str) -> bool
+        requires feature_id.len() > 0
+    {
+        if self.statuses.contains_key(feature_id) {
+            return false;
+        }
+        self.statuses.insert(feature_id, "PENDING");
+        self.total_features = self.total_features + 1;
+        true
+    }
+
+    #[capabilities(pure)]
+    pub fn status_of(&self, feature_id: str) -> str {
+        match self.statuses.get(feature_id) {
+            Option::Some(v) => v,
+            _ => "UNKNOWN",
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn mark_coded(&mut self, feature_id: str) -> bool
+        requires feature_id.len() > 0
+    {
+        if !self.smoke_passed {
+            return false;
+        }
+        if self.status_of(feature_id) != "PENDING" {
+            return false;
+        }
+        self.statuses.insert(feature_id, "CODED");
+        true
+    }
+
+    #[capabilities(pure)]
+    pub fn mark_verified_by_oracle(&mut self, feature_id: str, oracle_id: str, passed: bool) -> bool
+        requires feature_id.len() > 0 && oracle_id.len() > 0
+    {
+        if !self.smoke_passed || !passed || !is_trusted_oracle(oracle_id) {
+            return false;
+        }
+        if self.status_of(feature_id) != "CODED" {
+            return false;
+        }
+        self.statuses.insert(feature_id, "VERIFIED");
+        self.oracle_signers.insert(feature_id, oracle_id);
+        self.verified_count = self.verified_count + 1;
+        true
+    }
+
+    #[capabilities(pure)]
+    pub fn all_verified(&self) -> bool {
+        self.total_features > 0 && self.verified_count == self.total_features
+    }
+}

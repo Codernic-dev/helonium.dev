@@ -1,0 +1,87 @@
+{
+  "name": "helonium-language-support",
+  "displayName": "Helonium Language Support",
+  "description": "Full v2.0 syntax highlighting, LSP diagnostics (Compiler + Pirsig/Argon Oracles + typed holes ??), hover, navigation, snippets, and formatting for Helonium (.hl).",
+  "version": "2.0.0",
+  "publisher": "codernic",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Codernic-dev/helonium.dev.git"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters",
+    "Snippets"
+  ],
+  "activationEvents": [
+    "onLanguage:helonium",
+    "workspaceContains:**/*.hl"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "helonium",
+        "aliases": [
+          "Helonium",
+          "hl"
+        ],
+        "extensions": [
+          ".hl"
+        ],
+        "icon": {
+          "light": "./icons/helonium.svg",
+          "dark": "./icons/helonium.svg"
+        },
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "helonium",
+        "scopeName": "source.helonium",
+        "path": "./syntaxes/helonium.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "helonium",
+        "path": "./snippets/helonium.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "helonium.oracleAudit",
+        "title": "Helonium: Run Oracle Audit (helo oracle)"
+      },
+      {
+        "command": "helonium.runTests",
+        "title": "Helonium: Run Tests (helo test)"
+      },
+      {
+        "command": "helonium.formatDocument",
+        "title": "Helonium: Format Document (helo fmt)"
+      }
+    ],
+    "configuration": {
+      "title": "Helonium",
+      "properties": {
+        "helonium.executablePath": {
+          "type": "string",
+          "default": "helo",
+          "description": "Path to the `helo` compiler & LSP binary."
+        },
+        "helonium.enableLsp": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable live JSON-RPC Language Server diagnostics, hover, go-to-definition, completions, and formatting via `helo lsp`."
+        }
+      }
+    }
+  }
+}

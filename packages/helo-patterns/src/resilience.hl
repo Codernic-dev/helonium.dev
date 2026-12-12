@@ -1,0 +1,116 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Patterns Package: CircuitBreaker, TokenBucket & Backoff.
+
+#[derive(Copy)]
+pub enum CircuitState {
+    Closed,
+    Open,
+    HalfOpen,
+}
+
+pub struct CircuitBreaker {
+    failures: i64,
+    threshold: i64,
+    opened_at_ms: i64,
+    cooldown_ms: i64,
+    is_open: bool,
+    half_open: bool,
+}
+
+impl CircuitBreaker {
+    #[capabilities(pure)]
+    pub fn new(threshold: i64, cooldown_ms: i64) -> CircuitBreaker
+        requires threshold > 0 && cooldown_ms >= 0
+    {
+        CircuitBreaker {
+            failures: 0, threshold: threshold, opened_at_ms: 0,
+            cooldown_ms: cooldown_ms, is_open: false, half_open: false,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn state(&self, now_ms: i64) -> CircuitState {
+        if !self.is_open { return CircuitState::Closed; }
+        if self.half_open || now_ms - self.opened_at_ms >= self.cooldown_ms {
+            return CircuitState::HalfOpen;
+        }
+        CircuitState::Open
+    }
+
+    #[capabilities(pure)]
+    pub fn allow_request(&mut self, now_ms: i64) -> bool {
+        if !self.is_open { return true; }
+        if now_ms - self.opened_at_ms >= self.cooldown_ms {
+            self.half_open = true;
+            return true;
+        }
+        false
+    }
+
+    #[capabilities(pure)]
+    pub fn record_success(&mut self) {
+        self.failures = 0;
+        self.is_open = false;
+        self.half_open = false;
+    }
+
+    #[capabilities(pure)]
+    pub fn record_failure(&mut self, now_ms: i64) {
+        self.failures += 1;
+        if self.failures >= self.threshold || self.half_open {
+            self.is_open = true;
+            self.half_open = false;
+            self.opened_at_ms = now_ms;
+        }
+    }
+}
+
+pub struct TokenBucket {
+    tokens: f64,
+    capacity: f64,
+    rate_per_ms: f64,
+    last_ms: i64,
+}
+
+impl TokenBucket {
+    #[capabilities(pure)]
+    pub fn new(capacity: f64, refill_per_sec: f64, now_ms: i64) -> TokenBucket
+        requires capacity > 0.0 && refill_per_sec >= 0.0
+    {
+        TokenBucket {
+            tokens: capacity, capacity: capacity,
+            rate_per_ms: refill_per_sec / 1000.0, last_ms: now_ms,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn try_consume(&mut self, now_ms: i64, cost: f64) -> bool
+        requires cost >= 0.0
+    {
+        if now_ms > self.last_ms {
+            let dt = (now_ms - self.last_ms).to_f64();
+            let replenished = self.tokens + dt * self.rate_per_ms;
+            self.tokens = replenished.min(self.capacity);
+            self.last_ms = now_ms;
+        }
+        if self.tokens >= cost {
+            self.tokens = self.tokens - cost;
+            return true;
+        }
+        false
+    }
+}
+
+#[capabilities(pure)]
+pub fn retry_backoff_ms(attempt: i64, base_ms: i64, max_ms: i64) -> i64
+    requires attempt >= 0 && base_ms > 0 && max_ms >= base_ms
+    ensures result >= base_ms && result <= max_ms
+{
+    let mut d = base_ms;
+    let mut i = 0;
+    while i < attempt && d < max_ms {
+        d = d * 2;
+        i += 1;
+    }
+    if d > max_ms { max_ms } else { d }
+}

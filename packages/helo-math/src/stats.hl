@@ -1,0 +1,72 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Pure Math Package: Statistics & Vector Norms.
+
+#[capabilities(pure)]
+pub fn mean(xs: &Vec<f64>) -> f64
+    requires xs.len() > 0
+{
+    let n = xs.len();
+    let mut sum = 0.0;
+    let mut i = 0;
+    while i < n {
+        sum += xs.get(i);
+        i += 1;
+    }
+    sum / n.to_f64()
+}
+
+#[capabilities(pure)]
+pub fn variance(xs: &Vec<f64>) -> f64
+    requires xs.len() > 0
+    ensures result >= 0.0
+{
+    let m = mean(xs);
+    let n = xs.len();
+    let mut acc = 0.0;
+    let mut i = 0;
+    while i < n {
+        let d = xs.get(i) - m;
+        acc += d * d;
+        i += 1;
+    }
+    acc / n.to_f64()
+}
+
+#[capabilities(pure)]
+pub fn std_dev(xs: &Vec<f64>) -> f64
+    requires xs.len() > 0
+    ensures result >= 0.0
+{
+    variance(xs).sqrt()
+}
+
+#[capabilities(pure)]
+pub fn l2_norm(xs: &Vec<f64>) -> f64
+    ensures result >= 0.0
+{
+    let mut acc = 0.0;
+    let mut i = 0;
+    while i < xs.len() {
+        let v = xs.get(i);
+        acc += v * v;
+        i += 1;
+    }
+    acc.sqrt()
+}
+
+#[capabilities(pure)]
+pub fn cosine_sim_f64(a: &Vec<f64>, b: &Vec<f64>) -> f64
+    requires a.len() == b.len()
+{
+    let mut dot = 0.0;
+    let mut i = 0;
+    while i < a.len() {
+        dot += a.get(i) * b.get(i);
+        i += 1;
+    }
+    let denom = l2_norm(a) * l2_norm(b);
+    if denom < 0.000000000001 {
+        return 0.0;
+    }
+    dot / denom
+}

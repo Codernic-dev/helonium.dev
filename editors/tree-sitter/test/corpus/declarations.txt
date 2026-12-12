@@ -1,0 +1,124 @@
+================================================================================
+Structs, enums, impls, modules, use, and extern declarations
+================================================================================
+
+use ports::io_port::CompilerIoPort;
+use domain::emit::*;
+pub mod core;
+
+#[derive(Copy, Json)]
+#[repr(C)]
+pub struct Vec2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+enum Status {
+    Idle,
+    Active(i32),
+}
+
+impl Vec2 {
+    #[pure]
+    pub fn dot(&self, other: &Vec2) -> f32 {
+        self.x * other.x + self.y * other.y
+    }
+}
+
+extern "C" {
+    fn malloc(size: usize) -> usize;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (use_declaration
+    (use_path
+      (identifier)
+      (use_path
+        (identifier)
+        (identifier))))
+  (use_declaration
+    (use_path
+      (identifier)
+      (use_path
+        (identifier)
+        (use_wildcard))))
+  (mod_declaration
+    (visibility_modifier)
+    (identifier))
+  (struct_item
+    (attribute_item
+      (attribute
+        (identifier)
+        (attribute_arguments
+          (identifier)
+          (identifier))))
+    (attribute_item
+      (attribute
+        (identifier)
+        (attribute_arguments
+          (identifier))))
+    (visibility_modifier)
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (visibility_modifier)
+        (field_identifier)
+        (primitive_type))
+      (field_declaration
+        (visibility_modifier)
+        (field_identifier)
+        (primitive_type))))
+  (enum_item
+    (type_identifier)
+    (enum_variant_list
+      (enum_variant
+        (identifier))
+      (enum_variant
+        (identifier)
+        (primitive_type))))
+  (impl_item
+    (type_identifier)
+    (impl_body
+      (function_item
+        (attribute_item
+          (attribute
+            (identifier)))
+        (visibility_modifier)
+        (identifier)
+        (parameters
+          (self_parameter
+            (self))
+          (parameter
+            (identifier)
+            (reference_type
+              (type_identifier))))
+        (primitive_type)
+        (block
+          (binary_expression
+            (binary_expression
+              (field_expression
+                (self)
+                (field_identifier))
+              (field_expression
+                (identifier)
+                (field_identifier)))
+            (binary_expression
+              (field_expression
+                (self)
+                (field_identifier))
+              (field_expression
+                (identifier)
+                (field_identifier))))))))
+  (extern_declaration
+    (string_literal
+      (string_content))
+    (extern_block
+      (function_signature_item
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (primitive_type)))
+        (primitive_type)))))

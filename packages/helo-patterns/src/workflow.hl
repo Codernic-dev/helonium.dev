@@ -1,0 +1,89 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Patterns Package: Deterministic State Machine & Event Queue.
+
+pub struct CheckpointLog {
+    states: Vec<str>,
+    notes: Vec<str>,
+    completed: bool,
+}
+
+impl CheckpointLog {
+    #[capabilities(pure)]
+    pub fn new(initial: str) -> CheckpointLog {
+        let mut states: Vec<str> = Vec::new();
+        let mut notes: Vec<str> = Vec::new();
+        states.push(initial);
+        notes.push("init");
+        CheckpointLog { states: states, notes: notes, completed: false }
+    }
+
+    #[capabilities(pure)]
+    pub fn transition(&mut self, next_state: str, note: str, is_terminal: bool) -> bool {
+        if self.completed {
+            return false;
+        }
+        self.states.push(next_state);
+        self.notes.push(note);
+        if is_terminal {
+            self.completed = true;
+        }
+        true
+    }
+
+    #[capabilities(pure)]
+    pub fn current(&self) -> str {
+        self.states.get(self.states.len() - 1)
+    }
+
+    #[capabilities(pure)]
+    pub fn last_note(&self) -> str {
+        self.notes.get(self.notes.len() - 1)
+    }
+
+    #[capabilities(pure)]
+    pub fn len(&self) -> i64 ensures result >= 1 { self.states.len() }
+
+    #[capabilities(pure)]
+    pub fn has_completed(&self) -> bool { self.completed }
+}
+
+pub struct EventQueue {
+    topics: Vec<str>,
+    payloads: Vec<str>,
+    head: i64,
+}
+
+impl EventQueue {
+    #[capabilities(pure)]
+    pub fn new() -> EventQueue {
+        EventQueue { topics: Vec::new(), payloads: Vec::new(), head: 0 }
+    }
+
+    #[capabilities(pure)]
+    pub fn publish(&mut self, topic: str, payload: str) {
+        self.topics.push(topic);
+        self.payloads.push(payload);
+    }
+
+    #[capabilities(pure)]
+    pub fn len(&self) -> i64 ensures result >= 0 { self.topics.len() - self.head }
+
+    #[capabilities(pure)]
+    pub fn pop_payload(&mut self) -> Option<str> {
+        if self.head >= self.payloads.len() {
+            return Option::None;
+        }
+        let p = self.payloads.get(self.head);
+        self.head += 1;
+        Option::Some(p)
+    }
+
+    #[capabilities(pure)]
+    pub fn peek_topic(&self) -> Option<str> {
+        if self.head >= self.topics.len() {
+            Option::None
+        } else {
+            Option::Some(self.topics.get(self.head))
+        }
+    }
+}

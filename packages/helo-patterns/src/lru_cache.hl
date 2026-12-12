@@ -1,0 +1,73 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Official Helonium Patterns Package: Deterministic Bounded LRU Cache.
+
+pub struct LruCache {
+    vals: Map<str, str>,
+    stamps: Map<str, i64>,
+    keys: Vec<str>,
+    cap: i64,
+    clock: i64,
+}
+
+impl LruCache {
+    #[capabilities(pure)]
+    pub fn new(cap: i64) -> LruCache
+        requires cap > 0
+    {
+        LruCache {
+            vals: Map::new(), stamps: Map::new(),
+            keys: Vec::new(), cap: cap, clock: 0,
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn len(&self) -> i64 ensures result >= 0 { self.vals.len() }
+
+    #[capabilities(pure)]
+    pub fn capacity(&self) -> i64 ensures result > 0 { self.cap }
+
+    #[capabilities(pure)]
+    fn evict_lru(&mut self) {
+        let mut best_key = "";
+        let mut best_stamp = self.clock + 1;
+        let mut i = 0;
+        while i < self.keys.len() {
+            let k = self.keys.get(i);
+            let st = self.stamps.get(k);
+            if st.is_some() {
+                let t = st.unwrap_or(self.clock);
+                if t < best_stamp {
+                    best_stamp = t;
+                    best_key = k;
+                }
+            }
+            i += 1;
+        }
+        if best_key != "" {
+            self.vals.remove(best_key);
+            self.stamps.remove(best_key);
+        }
+    }
+
+    #[capabilities(pure)]
+    pub fn get(&mut self, key: str) -> Option<str> {
+        let v = self.vals.get(key);
+        if v.is_some() {
+            self.clock += 1;
+            self.stamps.insert(key, self.clock);
+        }
+        v
+    }
+
+    #[capabilities(pure)]
+    pub fn put(&mut self, key: str, val: str) {
+        let is_new = !self.vals.contains_key(key);
+        if is_new && self.vals.len() >= self.cap {
+            self.evict_lru();
+        }
+        self.clock += 1;
+        if is_new { self.keys.push(key); }
+        self.vals.insert(key, val);
+        self.stamps.insert(key, self.clock);
+    }
+}

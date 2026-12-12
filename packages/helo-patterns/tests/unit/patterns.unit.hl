@@ -1,0 +1,95 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Hermetic unit tests for `helo-patterns`.
+
+use ring_buffer::RingBufferI64;
+use pool::SlotPool;
+use lru_cache::LruCache;
+use resilience::*;
+use workflow::*;
+use evaluator_loop::EvalLoop;
+
+#[test]
+fn test_ring_buffer_pool_and_lru() {
+    let mut rb = RingBufferI64::new(2);
+    assert_eq(rb.is_empty(), true);
+    assert_eq(rb.push(10), true);
+    assert_eq(rb.push(20), true);
+    assert_eq(rb.is_full(), true);
+    assert_eq(rb.push(30), false);
+    assert_eq(rb.peek().unwrap_or(0), 10);
+    assert_eq(rb.pop().unwrap_or(0), 10);
+    assert_eq(rb.len(), 1);
+
+    let mut pool = SlotPool::new();
+    let h1 = pool.alloc();
+    let h2 = pool.alloc();
+    assert_eq(pool.live_count(), 2);
+    assert_eq(pool.free(h1), true);
+    assert_eq(pool.is_alive(h1), false);
+    let h3 = pool.alloc();
+    assert_eq(h3.idx, h1.idx);
+    assert_eq(pool.is_alive(h1), false);
+    assert_eq(pool.is_alive(h2) && pool.is_alive(h3), true);
+
+    let mut lru = LruCache::new(2);
+    assert_eq(lru.capacity(), 2);
+    lru.put("a", "1");
+    lru.put("b", "2");
+    assert_eq(lru.get("a").unwrap_or(""), "1");
+    lru.put("c", "3");
+    assert_eq(lru.len(), 2);
+    assert_eq(lru.get("b").is_none(), true);
+    assert_eq(lru.get("c").unwrap_or(""), "3");
+}
+
+#[test]
+fn test_resilience_and_workflows() {
+    let mut cb = CircuitBreaker::new(2, 100);
+    assert_eq(cb.allow_request(0), true);
+    cb.record_failure(10);
+    cb.record_failure(20);
+    assert_eq(cb.allow_request(50), false);
+    assert_eq(cb.allow_request(130), true);
+    let st = cb.state(130);
+    let is_half = match st { CircuitState::HalfOpen => true, _ => false };
+    assert_eq(is_half, true);
+    cb.record_success();
+    assert_eq(cb.allow_request(140), true);
+
+    let mut tb = TokenBucket::new(2.0, 10.0, 0);
+    assert_eq(tb.try_consume(0, 2.0), true);
+    assert_eq(tb.try_consume(10, 1.0), false);
+    assert_eq(tb.try_consume(200, 1.0), true);
+    assert_eq(retry_backoff_ms(3, 50, 300), 300);
+
+    let mut log = CheckpointLog::new("queued");
+    assert_eq(log.transition("verified", "pass", true), true);
+    assert_eq(log.transition("extra", "nope", false), false);
+    assert_eq(log.current(), "verified");
+    assert_eq(log.last_note(), "pass");
+    assert_eq(log.len(), 2);
+    assert_eq(log.has_completed(), true);
+
+    let mut eq = EventQueue::new();
+    eq.publish("tx.ok", "42");
+    assert_eq(eq.len(), 1);
+    assert_eq(eq.peek_topic().unwrap_or(""), "tx.ok");
+    assert_eq(eq.pop_payload().unwrap_or(""), "42");
+}
+
+#[test]
+fn test_evaluator_loop() {
+    let mut loop_ok = EvalLoop::new(3, 0.90);
+    assert_eq(loop_ok.can_continue(), true);
+    assert_eq(loop_ok.record_iteration(0.75), "CONTINUE");
+    assert_eq(loop_ok.remaining_iters(), 2);
+    assert_eq(loop_ok.record_iteration(0.95), "CONVERGED");
+    assert_eq(loop_ok.can_continue(), false);
+    assert_eq((loop_ok.best_score - 0.95).abs() < 0.0001, true);
+
+    let mut loop_exp = EvalLoop::new(2, 0.95);
+    assert_eq(loop_exp.record_iteration(0.60), "CONTINUE");
+    assert_eq(loop_exp.record_iteration(0.80), "EXHAUSTED");
+    assert_eq(loop_exp.exhausted, true);
+    assert_eq(loop_exp.record_iteration(0.99), "EXHAUSTED");
+}
