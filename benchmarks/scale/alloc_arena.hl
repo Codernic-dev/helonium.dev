@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[capabilities(time, stdio)]
+fn run_churn(iters: i64) -> i64 {
+    let mut i: i64 = 0;
+    let mut acc: i64 = 0;
+    while i < iters {
+        let mut v: Vec<i64> = Vec::new();
+        v.push(i);
+        v.push(i + 1);
+        v.push(i + 2);
+        v.push(i + 3);
+        let s = "item_" + to_str(i);
+        acc = acc + v.get(0) + v.get(3) + s.len();
+        i = i + 1;
+    }
+    acc
+}
+
+#[capabilities(time, stdio)]
+fn main() -> i64 {
+    let t0 = time::monotonic_ns();
+    let checksum = run_churn(200000);
+    let dt_ns = time::monotonic_ns() - t0;
+    assert_eq(checksum > 0, true);
+    println(dt_ns);
+    0
+}

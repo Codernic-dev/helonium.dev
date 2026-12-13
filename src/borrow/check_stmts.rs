@@ -9,13 +9,17 @@ use super::state::{BorrowChecker, MoveState};
 
 impl<'a> BorrowChecker<'a> {
     pub(super) fn check_block(&mut self, blk: &Block) -> bool {
+        self.check_block_with_hold(blk, None)
+    }
+
+    pub(super) fn check_block_with_hold(&mut self, blk: &Block, hold_until: Option<u32>) -> bool {
         for &sid in &blk.stmts {
             if self.check_stmt(sid) {
                 return true;
             }
         }
         if let Some(tail) = blk.tail {
-            let t_end = self.step_of(tail);
+            let t_end = self.step_of(tail).max(hold_until.unwrap_or(0));
             self.check_value_expr(tail, t_end);
             self.ctx.checked.meta(tail).ty == TypeId::NEVER
         } else {
@@ -43,10 +47,15 @@ impl<'a> BorrowChecker<'a> {
                 if let Some(e) = opt_e {
                     let s = self.step_of(e);
                     self.check_value_expr(e, s);
+                    self.check_return_escape(e, self.ctx.ast.expr_span(e));
                 }
                 true
             }
-            Stmt::Break | Stmt::Continue => true,
+            Stmt::Break => true,
+            Stmt::Continue => {
+                self.check_loop_continue_moves();
+                true
+            }
             Stmt::Expr(e) => {
                 let s = self.step_of(e);
                 self.check_value_expr(e, s);
@@ -69,6 +78,7 @@ impl<'a> BorrowChecker<'a> {
         self.check_value_expr(init, hold_until);
         if let Some(lid) = bound_lid {
             self.states[lid.0 as usize] = MoveState::Valid;
+            self.record_let_origin(lid, init);
         }
     }
 
@@ -87,16 +97,24 @@ impl<'a> BorrowChecker<'a> {
         };
 
         self.check_value_expr(value, hold_until);
+        let val_has_ref = self.ty_contains_ref(self.ctx.checked.meta(value).ty);
         let assign_step = self.step_of(target).max(val_end);
-        self.expire_loans(assign_step);
+        self.expire_loans(if val_has_ref { assign_step } else { assign_step + 1 });
         self.check_assignment(target, op);
+        if let Expr::Var(_) = self.ctx.ast.expr(target) {
+            if let Some(lid) = self.ctx.checked.meta(target).local {
+                self.record_let_origin(lid, value);
+            }
+        }
     }
 
     fn check_while_stmt(&mut self, cond: ExprId, body: &Block) {
         let c_end = self.step_of(cond);
         self.check_value_expr(cond, c_end);
         let saved = self.states.clone();
+        self.loop_saved.push((body.span.start, saved.clone()));
         let _ = self.check_block(body);
+        self.loop_saved.pop();
         for (i, (&saved_st, &cur_st)) in saved.iter().zip(&self.states).enumerate() {
             if let (MoveState::Valid, MoveState::Moved(mv_sp)) = (saved_st, cur_st) {
                 if self.ctx.checked.locals[i].span.start < body.span.start {
@@ -121,7 +139,9 @@ impl<'a> BorrowChecker<'a> {
 
     fn check_loop_stmt(&mut self, body: &Block) -> bool {
         let saved = self.states.clone();
+        self.loop_saved.push((body.span.start, saved.clone()));
         let diverged = self.check_block(body);
+        self.loop_saved.pop();
         if !diverged {
             for (i, (&saved_st, &cur_st)) in saved.iter().zip(&self.states).enumerate() {
                 if let (MoveState::Valid, MoveState::Moved(mv_sp)) = (saved_st, cur_st) {

@@ -29,7 +29,7 @@ pub fn run_cli(args: &[String]) -> ExitCode {
 
 pub fn print_help() {
     println!(
-        "\x1b[1;36mhelo-migrate v2.0.0\x1b[0m — Rust-to-Helonium Migration Engine
+        "\x1b[1;36mhelo-migrate v2.1.0\x1b[0m — Rust-to-Helonium Migration Engine
 Full `syn` Rust AST frontend + Clean-Architecture IoC remodeler + 200/40 structural slicer + Oracle repair loop.
 
 \x1b[1mUSAGE:\x1b[0m

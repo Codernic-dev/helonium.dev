@@ -10,7 +10,7 @@ export default defineConfig({
   outDir: '../site/wiki',
   appearance: 'dark',
   title: 'Helonium Wiki',
-  description: 'Capability-Safe & AI-Native Systems Language (v2.0.0)',
+  description: 'Capability-Safe & AI-Native Systems Language (v2.1.0)',
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
     ['link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/favicon-32x32.png' }],

@@ -2,18 +2,27 @@ use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn emit_git_sha() {
-    println!("cargo:rerun-if-changed=.git/HEAD");
-    let sha = Command::new("git")
-        .args(["rev-parse", "--short=12", "HEAD"])
+fn git_out(args: &[&str], fallback: &str) -> String {
+    Command::new("git")
+        .args(args)
         .output()
         .ok()
         .filter(|o| o.status.success())
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "source".to_string());
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+fn emit_git_sha() {
+    println!("cargo:rerun-if-changed=.git/HEAD");
+    println!("cargo:rerun-if-changed=.git/logs/HEAD");
+    let sha = git_out(&["rev-parse", "--short=12", "HEAD"], "source");
+    let rev = git_out(&["rev-list", "--count", "HEAD"], "0");
+    let date = git_out(&["show", "-s", "--format=%cs", "HEAD"], "");
     println!("cargo:rustc-env=HELO_GIT_SHA={sha}");
+    println!("cargo:rustc-env=HELO_GIT_REV=rev.{rev}");
+    println!("cargo:rustc-env=HELO_GIT_DATE={date}");
 }
 
 fn compile_metal_shims(out_dir: &std::path::Path) {

@@ -53,7 +53,7 @@ printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"
 | `helo_test` | `helo test <path> --json` (subprocess isolated) | Runs `--all`, `--unit`, `--integ`, or `--e2e` tests in subprocess isolation so test stdout never corrupts JSON-RPC (blocked in `--read-only`) |
 | `helo_inspect` | `inspect::inspect_path_json` | Exports modules, hexagonal `port`/`service`/`inject` graph, `O403` contract proof status, and typed holes |
 | `helo_ui_verify` | `check_project_mode(..., Audit)` + `verify_out_dir_antidrift` | Validates Helonium UI layers, design tokens, accessibility, and BLAKE3 generated-output hashes (`O001`–`O708`) |
-| `helo_attestation` | `audit_project` + `blake3::hash_hex` | Emits a BLAKE3-sealed attestation JSON binding `compiler_version`, `compiler_git_sha`, project `git_commit`, `oracle`, and compliance profiles |
+| `helo_attestation` | `audit_project` + `blake3::hash_hex` | Emits a BLAKE3-sealed attestation JSON binding `compiler_version`, `compiler_revision`, `compiler_git_sha`, project `git_commit`, `oracle`, and compliance profiles |
 
 ## Example Autonomous Agent Loop
 
@@ -75,7 +75,7 @@ Every MCP tool accepts JSON objects validated against these exact `inputSchema` 
 | `helo_test` | `{"path": {"type": "string"}, "tier": {"type": "string", "enum": ["all", "unit", "integ", "e2e"]}}` | Blocked (`--read-only`) | Raw subprocess `helo test <path> --<tier> --json` summary |
 | `helo_inspect` | `{"path": {"type": "string"}}` | Yes | `modules[]`, hexagonal `ports[]`/`services[]`, `O403` proofs, typed holes |
 | `helo_ui_verify` | `{"path": {"type": "string"}}` | Yes | `ok`, `diagnostics[]` (`O701`–`O708` + BLAKE3 anti-drift) |
-| `helo_attestation` | `{"path": {"type": "string"}}` | Yes | `ok`, `compiler_version`, `compiler_git_sha`, `git_commit`, `target`, `attestation_blake3`, `oracle`, `compliance` |
+| `helo_attestation` | `{"path": {"type": "string"}}` | Yes | `ok`, `compiler_version`, `compiler_revision`, `compiler_git_sha`, `git_commit`, `target`, `attestation_blake3`, `oracle`, `compliance` |
 
 Example Claude Code / Cursor JSON-RPC session with `helo_fix` confirmation and `helo_attestation`:
 

@@ -73,6 +73,10 @@ impl<'a> LivenessPass<'a> {
                 for &a in args {
                     self.visit_expr(a);
                 }
+                if let Some(crate::sema::CallKind::ClosureCall { local_id }) = self.checked.meta(eid).call {
+                    self.step += 1;
+                    self.last_use[local_id.0 as usize] = self.step;
+                }
             }
             Expr::MethodCall { receiver, args, .. } => {
                 self.visit_expr(*receiver);

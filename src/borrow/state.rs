@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::ast::{Ast, ExprId};
 use crate::intern::Interner;
-use crate::sema::{CheckedFn, GlobalEnv, LocalId, Ty, TypeId};
+use crate::sema::{CheckedFn, ClosureTable, GlobalEnv, LocalId, Ty, TypeId};
 use crate::span::{Diagnostic, Span};
 
 #[derive(Copy, Clone, Debug)]
@@ -36,6 +36,7 @@ pub(super) struct BorrowContext<'a> {
     pub(super) env: &'a GlobalEnv,
     pub(super) interner: &'a Interner,
     pub(super) checked: &'a CheckedFn,
+    pub(super) closures: &'a ClosureTable,
 }
 
 #[derive(Default)]
@@ -50,6 +51,8 @@ pub(super) struct BorrowChecker<'a> {
     pub(super) live: LivenessData,
     pub(super) states: Vec<MoveState>,
     pub(super) loans: Vec<Loan>,
+    pub(super) ref_origins: Vec<Option<Span>>,
+    pub(super) loop_saved: Vec<(u32, Vec<MoveState>)>,
     pub(super) diags: &'a mut Vec<Diagnostic>,
 }
 
@@ -74,7 +77,11 @@ impl<'a> BorrowChecker<'a> {
 
     pub(super) fn ty_contains_ref(&self, ty: TypeId) -> bool {
         match *self.ctx.env.ty(ty) {
-            Ty::Ref { .. } | Ty::DynPort { .. } | Ty::Slice { .. } => true,
+            Ty::Ref { .. }
+            | Ty::DynPort { .. }
+            | Ty::Slice { .. }
+            | Ty::Fn { .. }
+            | Ty::ClosureAny => true,
             Ty::Struct(sid) => self.ctx.env.structs[sid.0 as usize]
                 .fields
                 .iter()

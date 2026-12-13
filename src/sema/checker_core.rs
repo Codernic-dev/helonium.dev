@@ -46,7 +46,7 @@ pub(super) fn check_one_fn(
     check_fn_contracts_and_body(&mut checker, fdecl);
     let closures = super::closure_types::take_fn_closures();
     if !checker.diags.is_empty() { return Err(checker.diags); }
-    borrow::check_fn(fdecl, ast, env, interner, &checker.out, &mut checker.diags);
+    borrow::check_fn(fdecl, ast, env, interner, &checker.out, &closures, &mut checker.diags);
     if checker.diags.is_empty() { Ok((checker.out, closures)) } else { Err(checker.diags) }
 }
 

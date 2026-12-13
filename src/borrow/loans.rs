@@ -94,11 +94,8 @@ impl<'a> BorrowChecker<'a> {
             ));
             return;
         }
-        self.loans.push(Loan {
-            target: root_ref,
-            mutable,
-            span: sp,
-            expires_at: hold_until,
-        });
+        let conflicts = if mutable { self.validate_mutable_borrow_conflicts(root_ref, sp) } else { self.validate_shared_borrow_conflicts(root_ref, sp) };
+        if conflicts { return; }
+        self.loans.push(Loan { target: root_ref, mutable, span: sp, expires_at: hold_until });
     }
 }

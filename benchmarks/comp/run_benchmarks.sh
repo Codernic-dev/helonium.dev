@@ -57,27 +57,44 @@ measure_target() {
   local bytes
   bytes=$(stat -c%s "$out_bin")
   "$out_bin" >/dev/null # 1 warmup run (excluded from stats)
-  local exec_rows=""
+  local tmp_dir num_lines=0
+  tmp_dir=$(mktemp -d)
   for _ in $(seq 1 "$EXEC_ITERS"); do
-    local out row c0
+    local out idx=0 line
     out=$("$out_bin")
-    row=$(echo "$out" | awk '{ printf "%s%.3f", (NR>1?",":""), $1/1000000 }')
-    c0=$(echo "$out" | head -n1 | tr -dc '0-9')
-    exec_rows="${exec_rows}${c0} ${row}\n"
+    while IFS= read -r line; do
+      [[ -z "$line" ]] && continue
+      idx=$((idx + 1))
+      echo "$line" >> "$tmp_dir/l_${idx}"
+    done <<< "$out"
+    num_lines="$idx"
   done
-  local sorted_rows med_idx p95_idx med_ms p95_ms p95_first
-  sorted_rows=$(printf "$exec_rows" | grep -v '^ *$' | sort -k1,1n)
+  local med_idx p95_idx k sub_name
   med_idx=$(( (EXEC_ITERS + 1) / 2 ))
   p95_idx=$(( (EXEC_ITERS * 95 + 99) / 100 ))
   [[ "$p95_idx" -gt "$EXEC_ITERS" ]] && p95_idx="$EXEC_ITERS"
-  med_ms=$(echo "$sorted_rows" | sed -n "${med_idx}p" | awk '{print $2}')
-  p95_ms=$(echo "$sorted_rows" | sed -n "${p95_idx}p" | awk '{print $2}')
-  p95_first=$(echo "$p95_ms" | cut -d, -f1)
-  printf "| %-8s | %-12s | %7s ms (p95 %6s) | %7s ms | %10s B | %s ms (p95 %s) |\n" \
-    "$name" "$lang" "$c_med" "$c_p95" "$warm_ms" "$bytes" "$med_ms" "$p95_first"
-  echo "$name,$lang,$COMPILE_ITERS,$c_med,$c_p95,$warm_ms,$bytes,$EXEC_ITERS,\"$med_ms\",$p95_first" >> "$CSV_OUT"
-  [[ -n "$JSON_ROWS" ]] && JSON_ROWS="${JSON_ROWS},"
-  JSON_ROWS="${JSON_ROWS}{\"benchmark\":\"$name\",\"toolchain\":\"$lang\",\"compile_iters\":$COMPILE_ITERS,\"compile_cold_median_ms\":$c_med,\"compile_cold_p95_ms\":$c_p95,\"compile_warm_ms\":$warm_ms,\"binary_bytes\":$bytes,\"exec_iters\":$EXEC_ITERS,\"exec_median_ms\":\"$med_ms\",\"exec_p95_ms\":$p95_first}"
+  for k in $(seq 1 "$num_lines"); do
+    local sorted med_ns p95_ns med_ms p95_ms
+    sorted=$(sort -n "$tmp_dir/l_${k}")
+    med_ns=$(echo "$sorted" | sed -n "${med_idx}p" | tr -dc '0-9')
+    p95_ns=$(echo "$sorted" | sed -n "${p95_idx}p" | tr -dc '0-9')
+    med_ms=$(awk -v n="$med_ns" 'BEGIN { printf "%.3f", n/1000000 }')
+    p95_ms=$(awk -v n="$p95_ns" 'BEGIN { printf "%.3f", n/1000000 }')
+    sub_name="$name"
+    if [[ "$num_lines" -eq 3 ]]; then
+      case "$k" in
+        1) sub_name="${name}_256x1024" ;;
+        2) sub_name="${name}_1024x2048" ;;
+        3) sub_name="${name}_2048x4096" ;;
+      esac
+    fi
+    printf "| %-18s | %-12s | %7s ms (p95 %6s) | %7s ms | %10s B | %7s ms (p95 %7s) |\n" \
+      "$sub_name" "$lang" "$c_med" "$c_p95" "$warm_ms" "$bytes" "$med_ms" "$p95_ms"
+    echo "$sub_name,$lang,$COMPILE_ITERS,$c_med,$c_p95,$warm_ms,$bytes,$EXEC_ITERS,$med_ms,$p95_ms" >> "$CSV_OUT"
+    [[ -n "$JSON_ROWS" ]] && JSON_ROWS="${JSON_ROWS},"
+    JSON_ROWS="${JSON_ROWS}{\"benchmark\":\"$sub_name\",\"toolchain\":\"$lang\",\"compile_iters\":$COMPILE_ITERS,\"compile_cold_median_ms\":$c_med,\"compile_cold_p95_ms\":$c_p95,\"compile_warm_ms\":$warm_ms,\"binary_bytes\":$bytes,\"exec_iters\":$EXEC_ITERS,\"exec_median_ms\":$med_ms,\"exec_p95_ms\":$p95_ms}"
+  done
+  rm -rf "$tmp_dir"
 }
 
 echo "| Benchmark | Toolchain | Cold CLI Compile (${COMPILE_ITERS}x) | Warm In-Proc | Binary Size | Exec Median (${EXEC_ITERS}x + 1 warmup) |"

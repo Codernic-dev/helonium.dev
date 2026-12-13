@@ -42,6 +42,10 @@ fn dispatch_plugins(op: u64, args_ptr: usize) -> Option<u64> {
     let a = |i: usize| read_arg(args_ptr, i);
     match op {
         x if x == RtOp::ExternCCall as u64 => {
+            if plugin_sandbox::is_pure_sandbox() || (crate::rt::get_allowed_rt_mask() & crate::coc::CAP_FFI) == 0 {
+                plugin_sandbox::record_trap(plugin_sandbox::PluginTrap::CapDenied(RtOp::ExternCCall as u32));
+                return Some(0);
+            }
             let sym = slice_to_str(a(0), a(1));
             let argc = (a(2) as usize).min(4);
             let mut c_args = [0u64; 4];

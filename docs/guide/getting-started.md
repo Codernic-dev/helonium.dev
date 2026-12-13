@@ -6,7 +6,7 @@ Start with a single file, then add structure, compiler checks, tests, and native
 
 ```bash
 helo --version
-# Expected: Helonium (helo) v2.0.0
+# Expected: Helonium (helo) v2.1.0 (rev.<N> · <sha>)
 ```
 
 ## 2. Step 1 — Run Your First File (`helo run`)

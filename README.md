@@ -1,4 +1,4 @@
-# Helonium (`helonium.dev`) — v2.0.0
+# Helonium (`helonium.dev`) — v2.1.0
 
 [![Verify & Build CI](https://github.com/Codernic-dev/helonium.dev/actions/workflows/pages.yml/badge.svg)](https://github.com/Codernic-dev/helonium.dev/actions/workflows/pages.yml)
 [![Website](https://img.shields.io/badge/Website-helonium.dev-06B6D4.svg)](https://helonium.dev)
@@ -7,7 +7,7 @@
 
 **Helonium** (`.hl`) is a statically typed, zero-LLVM systems and AI-native programming language built for **verifiable software** and **autonomous coding agents**.
 
-This public repository hosts the **complete Apache-2.0 source code of Helonium v2.0.0**: the zero-LLVM compiler (`Cargo.toml`, `src/`), companion migration tool (`tools/helo-migrate/`), self-hosting bootstrap (`selfhost/`), test suite (`tests/`), seven official `packages/helo-*` libraries, editor/Tree-sitter/LSP integrations (`editors/`), release scripts (`scripts/`), and the [helonium.dev](https://helonium.dev) website & technical wiki (`site/`, `docs/`).
+This public repository hosts the **complete Apache-2.0 source code of Helonium v2.1.0**: the zero-LLVM compiler (`Cargo.toml`, `src/`), companion migration tool (`tools/helo-migrate/`), self-hosting bootstrap (`selfhost/`), test suite (`tests/`), seven official `packages/helo-*` libraries, editor/Tree-sitter/LSP integrations (`editors/`), release scripts (`scripts/`), and the [helonium.dev](https://helonium.dev) website & technical wiki (`site/`, `docs/`).
 
 ---
 
@@ -26,18 +26,18 @@ cargo test --manifest-path tools/helo-migrate/Cargo.toml --no-fail-fast
 Or build the redistributable bundle directly:
 
 ```bash
-./scripts/package-release.sh --version 2.0.0
+./scripts/package-release.sh --version 2.1.0
 ```
 
 ## Install Prebuilt Multi-OS Binaries (Linux, macOS & Windows)
 
-Prebuilt archives + unified `SHA256SUMS.txt` are published on [GitHub Releases v2.0.0](https://github.com/Codernic-dev/helonium.dev/releases/tag/v2.0.0) (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc`):
+Prebuilt archives + unified `SHA256SUMS.txt` are published on [GitHub Releases v2.1.0](https://github.com/Codernic-dev/helonium.dev/releases/tag/v2.1.0) (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc`; prior `v2.0.0` preserved):
 
 ```bash
 # Linux (x86_64 / ARM64) & macOS (Apple Silicon / Intel):
 curl -fsSL https://helonium.dev/install.sh | sh -s -- --modify-path
 # Or directly from GitHub Releases:
-curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/download/v2.0.0/install.sh | sh -s -- --modify-path
+curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.sh | sh -s -- --modify-path
 ```
 
 ```powershell
@@ -47,7 +47,7 @@ irm https://helonium.dev/install.ps1 | iex
 
 ---
 
-## Core Guarantees (v2.0.0)
+## Core Guarantees (v2.1.0)
 
 - **Hard Compiler Oracles (`O001`–`O708`)**: Non-negotiable security & anti-cheat checks (`O101`, `O201`–`O203`, `O403`, `O501`–`O504`), plus project-configurable budgets (`O001`–`O004` via `helo.toml`), recursive `#[budget]` governance (`O601`–`O602`), and Helonium UI rules (`O701`–`O708`).
 - **Deterministic RAII & IR Optimizer**: Zero-LLVM native ARM64, x86_64, WASM32, Metal 3, CUDA PTX, WGSL, and SPIR-V codegen (`345,271 lines/s` in `helo bench loc`; `4,643 bytes` minimal ELF on `examples/showcase.hl`; see [Comparative AOT Benchmarks](https://helonium.dev/wiki/guide/benchmarks)).

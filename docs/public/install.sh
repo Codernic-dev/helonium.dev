@@ -12,7 +12,7 @@ TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
 
 usage() {
   cat <<'EOF'
-Helonium v2.0 Cross-Platform Installer (macOS / Linux)
+Helonium v2.1 Cross-Platform Installer (macOS / Linux)
 
 Usage:
   install.sh [options]
@@ -157,8 +157,8 @@ if [[ "$FROM_SOURCE" -eq 1 ]]; then
     echo "--from-source must be run from the Helonium repository root" >&2
     exit 1
   fi
-  ./scripts/package-release.sh --version "2.0.0" --target "$TARGET" --out-dir "$TMP_WORK"
-  ARCHIVE="$TMP_WORK/helonium-2.0.0-${TARGET}.tar.gz"
+  ./scripts/package-release.sh --version "2.1.0" --target "$TARGET" --out-dir "$TMP_WORK"
+  ARCHIVE="$TMP_WORK/helonium-2.1.0-${TARGET}.tar.gz"
 elif [[ -n "$FROM_LOCAL" ]]; then
   [[ -f "$FROM_LOCAL" ]] || { echo "Local archive not found: $FROM_LOCAL" >&2; exit 1; }
   ARCHIVE="$FROM_LOCAL"

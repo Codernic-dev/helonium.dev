@@ -1,7 +1,7 @@
 {
   "name": "helonium",
   "displayName": "Helonium",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Full language recognition, authoring rules, Oracle compliance, LSP, Tree-sitter, and AI workflow support for Helonium (.hl).",
   "author": "Helonium Contributors",
   "suggestedPrompts": [

@@ -27,6 +27,7 @@ pub mod plugin_abi;
 pub mod plugin_capsule;
 pub mod plugin_capsule_v3;
 pub mod plugin_os_sandbox;
+pub mod plugin_os_worker;
 pub mod plugin_rt;
 pub mod plugin_sandbox;
 pub mod receipt;

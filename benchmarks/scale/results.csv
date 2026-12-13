@@ -1,0 +1,11 @@
+benchmark,kind,iters,median_ms,p95_ms,peak_rss_kb,binary_bytes
+saas_backend_292loc,cli_check,15,3.092,3.520,11080,0
+saas_backend_292loc,cli_build,15,10.320,12.107,37376,15738104
+project_100mod_14951loc,cli_check,15,49.489,51.127,19252,0
+project_100mod_14951loc,cli_build,15,56.547,58.565,22060,260030
+alloc_arena,cli_build,15,7.775,8.191,0,15738104
+alloc_arena,runtime_exec,15,28.680,29.506,32340,15738104
+db_kv_10k,cli_build,15,6.995,8.894,0,15738104
+db_kv_10k,runtime_exec,15,4.163,5.096,11504,15738104
+http_loopback,cli_build,15,7.030,10.483,0,15738104
+http_loopback,runtime_exec,15,15.034,17.393,11740,15738104

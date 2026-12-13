@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use helonium::coc::{CAP_FFI, CAP_GPU, CAP_NET};
+use helonium::rt::ops::RtOp;
+use helonium::rt::ops_caps::is_op_allowed_by_mask;
+use helonium::rt::plugin_sandbox::{PluginTrap, SandboxGuard};
+use helonium::{build_plugin_capsule_signed, run_project_jit};
+
+fn host_tmp(tag: &str) -> PathBuf {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target/helo_v29_hostile_tmp").join(format!("{}_{}", tag, std::process::id()));
+    let _ = fs::remove_dir_all(&p);
+    fs::create_dir_all(p.join("src/ports")).unwrap();
+    fs::create_dir_all(p.join("src/adapters")).unwrap();
+    fs::write(p.join("codernic-manifest.json"), r#"{"schema":"https://codernic.dev/schemas/manifest-v2.json","name":"v29_sec","version":"2.1.0","package_type":"application"}"#).unwrap();
+    fs::write(p.join("src/ports/t.hl"), "pub port Tool { fn f(&self, x: i64) -> i64; }\n").unwrap();
+    fs::write(p.join("src/adapters/t.hl"), "use ports::t::Tool;\npub struct D {}\nimpl Tool for D { pub fn f(&self, x: i64) -> i64 { x } }\n").unwrap();
+    p
+}
+
+#[test]
+fn ops_caps_is_default_deny_and_blocks_ffi_in_pure_sandbox() {
+    assert!(is_op_allowed_by_mask(RtOp::StrConcat as u32, 0));
+    assert!(is_op_allowed_by_mask(RtOp::BytesBlake3 as u32, 0));
+    assert!(!is_op_allowed_by_mask(RtOp::HttpSsePipePost as u32, 0));
+    assert!(is_op_allowed_by_mask(RtOp::HttpSsePipePost as u32, CAP_NET));
+    assert!(!is_op_allowed_by_mask(RtOp::SimdGpuAllocF32 as u32, 0));
+    assert!(is_op_allowed_by_mask(RtOp::SimdGpuAllocF32 as u32, CAP_GPU));
+    assert!(!is_op_allowed_by_mask(RtOp::ExternCCall as u32, 0));
+    assert!(is_op_allowed_by_mask(RtOp::ExternCCall as u32, CAP_FFI));
+    assert!(!is_op_allowed_by_mask(9999, 0));
+    assert!(!is_op_allowed_by_mask(9999, CAP_NET | CAP_FFI));
+    let guard = SandboxGuard::enter(0, 1000, 65536, "ffi_test".into(), 0, 0, 0);
+    assert_eq!(helonium::rt::dispatch_op(RtOp::ExternCCall as u64, 0, 0), 0);
+    assert_eq!(guard.finish().trapped, Some(PluginTrap::CapDenied(RtOp::ExternCCall as u32)));
+}
+
+#[test]
+fn isolated_worker_seccomp_rlimit_as_kills_oom_and_hang_plugins() {
+    std::env::set_var("HELO_SANDBOX_WORKER_BIN", env!("CARGO_BIN_EXE_helo"));
+    let dir: PathBuf = host_tmp("worker_hostile");
+    let oom_hl = dir.join("oom.hl");
+    let hang_hl = dir.join("hang.hl");
+    fs::write(&oom_hl, "#[capabilities(pure)]\nfn main() -> i64 { let mut b = Bytes::with_capacity(262144); let mut i = 0; while i < 262144 { b.push(1); i += 1; } plugin::ret_bytes(b); 0 }\n").unwrap();
+    fs::write(&hang_hl, "#[capabilities(pure)]\nfn main() -> i64 { while true {} 0 }\n").unwrap();
+    let main_src = format!(
+        "use adapters::t::D;\nuse ports::t::Tool;\nfn main() {{\n    let _d = D {{}};\n    let inp = Bytes::new();\n    let po = Plugin::<Tool>::load(\"{}\");\n    assert_eq(po.call_isolated(\"oom\", &inp, 1000000, 4096).len(), 0);\n    assert_eq(po.last_trap().contains(\"OutOfMemory\"), true);\n    let ph = Plugin::<Tool>::load(\"{}\");\n    assert_eq(ph.call_isolated(\"hang\", &inp, 1000, 65536).len(), 0);\n    assert_eq(ph.last_trap().contains(\"OutOfFuel\") || ph.last_trap().contains(\"Killed\"), true);\n}}\n",
+        dir.join("oom.hplug").display(), dir.join("hang.hplug").display()
+    );
+    fs::write(dir.join("src/main.hl"), main_src).unwrap();
+    fs::write(dir.join("oom.hplug"), build_plugin_capsule_signed(&oom_hl, Some(&dir), Some("Tool"), None).unwrap().0).unwrap();
+    fs::write(dir.join("hang.hplug"), build_plugin_capsule_signed(&hang_hl, Some(&dir), Some("Tool"), None).unwrap().0).unwrap();
+    let res = run_project_jit(&dir, vec![]).expect("isolated test run");
+    assert_eq!(res.1, 0);
+    let _ = fs::remove_dir_all(&dir as &Path);
+}

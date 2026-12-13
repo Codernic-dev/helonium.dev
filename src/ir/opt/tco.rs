@@ -145,7 +145,11 @@ pub fn run_tail_call_opt(f: &mut IrFunc) {
         apply_direct_tail_calls(f, &direct);
     }
     if let Some((op, accum)) = find_accum_tail_sites(f) {
+        let peel = super::tco_peel::is_identity_le1_base(f);
         apply_accum_tail_calls(f, op, &accum);
+        if peel {
+            super::tco_peel::peel_le1_identity_calls(f);
+        }
     }
 }
 

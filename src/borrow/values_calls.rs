@@ -23,11 +23,16 @@ impl<'a> BorrowChecker<'a> {
                 } else {
                     self.step_of(eid)
                 };
-                self.check_args_values(args, call_end);
+                self.check_args_values(args, self.step_of(eid), call_end);
+                if let Some(CallKind::ClosureCall { local_id }) = self.ctx.checked.meta(eid).call {
+                    self.expire_loans(self.step_of(eid));
+                    self.check_closure_callee_valid(local_id, sp);
+                }
             }
             Expr::StructInit { fields, .. } => {
+                let keep = self.ty_contains_ref(self.ctx.checked.meta(eid).ty);
                 for (_, fe, _) in fields {
-                    let fs = self.step_of(*fe);
+                    let fs = if keep { self.step_of(*fe).max(borrow_hold_until) } else { self.step_of(*fe) };
                     self.check_value_expr(*fe, fs);
                 }
             }
@@ -53,8 +58,9 @@ impl<'a> BorrowChecker<'a> {
         } else {
             self.step_of(eid)
         };
+        self.check_args_values(args, self.step_of(eid), call_end);
+        self.expire_loans(self.step_of(eid));
         self.dispatch_method_receiver_borrow(eid, receiver, call_end);
-        self.check_args_values(args, call_end);
     }
 
     fn dispatch_method_receiver_borrow(
@@ -128,9 +134,25 @@ impl<'a> BorrowChecker<'a> {
         true
     }
 
-    fn check_args_values(&mut self, args: &[ExprId], call_end: u32) {
+    fn is_mut_borrow_arg(&self, arg: ExprId) -> bool {
+        if matches!(self.ctx.ast.expr(arg), Expr::Borrow { mutable: true, .. }) {
+            return true;
+        }
+        matches!(
+            *self.ctx.env.ty(self.ctx.checked.meta(arg).ty),
+            Ty::Ref { mutable: true, .. } | Ty::Slice { mutable: true, .. } | Ty::DynPort { mutable: true, .. }
+        )
+    }
+
+    fn check_args_values(&mut self, args: &[ExprId], call_step: u32, call_end: u32) {
         for &a in args {
-            if !self.try_reborrow_mut_arg(a, call_end) {
+            if !self.is_mut_borrow_arg(a) && !self.try_reborrow_mut_arg(a, call_end) {
+                self.check_value_expr(a, call_end);
+            }
+        }
+        self.expire_loans(call_step);
+        for &a in args {
+            if self.is_mut_borrow_arg(a) && !self.try_reborrow_mut_arg(a, call_end) {
                 self.check_value_expr(a, call_end);
             }
         }

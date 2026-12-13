@@ -10,6 +10,7 @@ pub mod licm;
 pub mod mem2reg;
 pub mod regalloc;
 pub mod tco;
+mod tco_peel;
 pub mod unroll;
 
 use crate::ir::IrModule;

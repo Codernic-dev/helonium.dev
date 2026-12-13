@@ -171,7 +171,20 @@ impl<'a> BorrowChecker<'a> {
                 )
                 .with_secondary(mv_sp, "reference moved here"),
             );
-        } else if !self.ctx.env.is_copy(field_ty) {
+            return;
+        }
+        if let Some(loan) = self.loans.iter().find(|l| l.target == root_ref && l.mutable).copied() {
+            self.diags.push(
+                Diagnostic::error(
+                    "E0503",
+                    sp,
+                    format!("cannot read `{}` while it is mutably borrowed", self.local_name(root_ref)),
+                )
+                .with_secondary(loan.span, "mutable borrow occurs here"),
+            );
+            return;
+        }
+        if !self.ctx.env.is_copy(field_ty) {
             self.diags.push(
                 Diagnostic::error(
                     "E0507",

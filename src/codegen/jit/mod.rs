@@ -3,8 +3,9 @@
 pub mod ffi;
 pub mod stitching;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{OnceLock, RwLock, RwLockWriteGuard};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 pub use ffi::{MappedJitModule, JIT_GUARD_PAGE};
 pub use stitching::{
@@ -13,6 +14,11 @@ pub use stitching::{
 
 static HOST_ARENA_RWLOCK: OnceLock<RwLock<()>> = OnceLock::new();
 static HOST_ACTIVE_EXECS: AtomicUsize = AtomicUsize::new(0);
+static NEXT_JIT_EPOCH: AtomicU64 = AtomicU64::new(1 << 32);
+
+thread_local! {
+    static HOST_EXEC_DEPTH: Cell<usize> = const { Cell::new(0) };
+}
 
 fn arena_rwlock() -> &'static RwLock<()> {
     HOST_ARENA_RWLOCK.get_or_init(|| RwLock::new(()))
@@ -23,10 +29,49 @@ pub fn lock_host_exec() -> RwLockWriteGuard<'static, ()> {
     arena_rwlock().write().unwrap_or_else(|e| e.into_inner())
 }
 
-fn try_reclaim_ephemeral_arenas() {
-    if crate::rt::plugin_sandbox::current_epoch() != 0 {
-        return;
+/// Returns current active outermost+nested host JIT execution count.
+pub fn active_host_execs() -> usize {
+    HOST_ACTIVE_EXECS.load(Ordering::Acquire)
+}
+
+struct HostExecGuard {
+    _read_guard: Option<RwLockReadGuard<'static, ()>>,
+    prev_depth: usize,
+    jit_epoch: u64,
+    prev_epoch: u64,
+}
+
+impl HostExecGuard {
+    fn enter() -> Self {
+        let prev_depth = HOST_EXEC_DEPTH.with(|d| { let p = d.get(); d.set(p + 1); p });
+        let _read_guard = if prev_depth == 0 {
+            Some(arena_rwlock().read().unwrap_or_else(|e| e.into_inner()))
+        } else { None };
+        let jit_epoch = if prev_depth == 0 { NEXT_JIT_EPOCH.fetch_add(1, Ordering::Relaxed) } else { 0 };
+        let prev_epoch = if prev_depth == 0 { crate::rt::store::set_jit_epoch(jit_epoch) } else { 0 };
+        HOST_ACTIVE_EXECS.fetch_add(1, Ordering::AcqRel);
+        Self { _read_guard, prev_depth, jit_epoch, prev_epoch }
     }
+}
+
+impl Drop for HostExecGuard {
+    fn drop(&mut self) {
+        if self.prev_depth == 0 {
+            crate::rt::store::set_jit_epoch(self.prev_epoch);
+            if self.jit_epoch != 0 && crate::rt::plugin_sandbox::current_epoch() == 0 {
+                crate::rt::store::reclaim_str_and_vec_epoch(self.jit_epoch);
+                crate::rt::bytes_store::reclaim_epoch(self.jit_epoch);
+            }
+        }
+        HOST_EXEC_DEPTH.with(|d| d.set(self.prev_depth));
+        let rem = HOST_ACTIVE_EXECS.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
+        drop(self._read_guard.take());
+        if rem == 0 { try_reclaim_ephemeral_arenas(); }
+    }
+}
+
+fn try_reclaim_ephemeral_arenas() {
+    if crate::rt::plugin_sandbox::current_epoch() != 0 { return; }
     if let Ok(_w) = arena_rwlock().try_write() {
         if HOST_ACTIVE_EXECS.load(Ordering::Acquire) == 0 {
             crate::rt::store::reset_str_and_vec_arenas();
@@ -36,17 +81,27 @@ fn try_reclaim_ephemeral_arenas() {
     }
 }
 
-/// Executes a hosted JIT blob concurrently while reclaiming arenas only when idle.
+/// Executes a hosted JIT blob concurrently with reentrancy & panic safety.
 pub fn execute_hosted_module(blob: &[u8]) -> Result<i32, String> {
-    let res = {
-        let _read = arena_rwlock().read().unwrap_or_else(|e| e.into_inner());
-        HOST_ACTIVE_EXECS.fetch_add(1, Ordering::AcqRel);
-        let r = ffi::execute_hosted_module(blob);
-        HOST_ACTIVE_EXECS.fetch_sub(1, Ordering::AcqRel);
-        r
-    };
-    if HOST_ACTIVE_EXECS.load(Ordering::Acquire) == 0 {
-        try_reclaim_ephemeral_arenas();
+    let _guard = HostExecGuard::enter();
+    ffi::execute_hosted_module(blob)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn host_exec_guard_recovers_from_panic_and_allows_nested_reentry() {
+        let before = active_host_execs();
+        let res = std::panic::catch_unwind(|| {
+            let _outer = HostExecGuard::enter();
+            assert_eq!(HOST_EXEC_DEPTH.with(|d| d.get()), 1);
+            let _inner = HostExecGuard::enter();
+            assert_eq!(HOST_EXEC_DEPTH.with(|d| d.get()), 2);
+            panic!("simulated panic during hosted JIT execution");
+        });
+        assert!(res.is_err());
+        assert_eq!(HOST_EXEC_DEPTH.with(|d| d.get()), 0);
+        assert_eq!(active_host_execs(), before);
     }
-    res
 }

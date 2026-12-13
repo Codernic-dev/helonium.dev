@@ -50,7 +50,7 @@ pub fn alloc_bytes_buf(buf: Vec<u8>) -> u64 {
     if !crate::rt::plugin_sandbox::charge_memory(buf.len()) {
         return 0;
     }
-    let epoch = crate::rt::plugin_sandbox::current_epoch();
+    let epoch = crate::rt::store::active_alloc_epoch();
     let shard_idx = NEXT_SHARD.fetch_add(1, Ordering::Relaxed) & (SHARD_COUNT - 1);
     let mut g = shards()[shard_idx].lock();
     let idx = if let Some(free_idx) = g.free.pop() {

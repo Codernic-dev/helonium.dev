@@ -4,6 +4,7 @@ mod assignments;
 mod check_fn;
 mod check_stmts;
 mod consumption;
+mod escape;
 mod liveness;
 mod liveness_expr;
 mod loans;

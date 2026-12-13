@@ -24,7 +24,7 @@ extern "C" fn raw_trampoline(entry: usize, buf: *mut u64) -> i32 {
         if _setjmp(buf) == 0 {
             let f: extern "C" fn() -> i64 = std::mem::transmute(entry);
             f() as i32
-        } else { 0 }
+        } else { i32::MIN }
     }
 }
 

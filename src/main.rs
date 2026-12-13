@@ -28,13 +28,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if args[0] == "-V" || args[0] == "--version" || args[0] == "version" {
-        let ver = env!("CARGO_PKG_VERSION");
-        let sha = option_env!("HELO_GIT_SHA").unwrap_or("source");
-        if args.iter().any(|a| a == "--json") {
-            println!("{{\"name\":\"helo\",\"version\":\"{ver}\",\"git_sha\":\"{sha}\"}}");
-        } else {
-            println!("Helonium (helo) v{ver} ({sha})");
-        }
+        println!("{}", helonium::mcp::attest::format_cli_version(args.iter().any(|a| a == "--json")));
         return ExitCode::SUCCESS;
     }
     match args[0].as_str() {

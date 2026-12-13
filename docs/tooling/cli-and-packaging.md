@@ -1,4 +1,4 @@
-# Helonium CLI & Packaging (v2.0)
+# Helonium CLI & Packaging (v2.1)
 
 The unified `helo` binary handles script execution (`run`), compilation (`build`), static checking (`check`, `oracle`), testing (`test`), formatting (`fmt`), UI compilation (`ui`), SDK generation (`sdk`), and IDE LSP (`lsp`).
 
@@ -15,7 +15,7 @@ helo fmt    [path] [--check]                               # Canonical determini
 helo ast    <file.hl> [--json | --from-json]               # Canonical AST JSON round-trip
 helo lsp                                                   # Zero-dep JSON-RPC 2.0 Language Server
 helo mcp [--read-only]                                    # Model Context Protocol (MCP) Agent Gateway
-helo version [--json]                                      # Compiler version & baked git commit SHA
+helo version [--json]                                      # Compiler version, git revision & commit SHA
 helo oracle [path] [--compliance[=eu-ai-act,iso42001,nist]] [--json]
 helo init   <dir>  [--lib | --app]                         # Scaffold clean-architecture project
 helo pack   [path] [--cpk | --caf] [-o out]                # Deterministic BLAKE3 bundle

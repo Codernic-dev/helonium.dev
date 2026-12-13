@@ -131,6 +131,8 @@ impl<'a> BorrowChecker<'a> {
                 )
                 .with_help("change the reference type to `&mut`"),
             );
+            return;
         }
+        let _ = self.validate_assign_not_borrowed(root_ref, sp);
     }
 }

@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[capabilities(net)]
+fn client_loop(base: str, n: i64) -> i64 {
+    let mut i: i64 = 0;
+    let mut ok: i64 = 0;
+    while i < n {
+        let resp = http::post_json(base + "/ping", "{\"v\":1}");
+        if resp.status() == 200 {
+            ok = ok + 1;
+        }
+        i = i + 1;
+    }
+    ok
+}
+
+#[capabilities(net, sys, time, stdio)]
+fn main() -> i64 {
+    let srv = Server::bind("127.0.0.1:0");
+    let base = "http://" + srv.local_addr();
+    let total: i64 = 1000;
+    let t0 = time::monotonic_ns();
+    let cli = spawn(client_loop(base, total));
+    let mut i: i64 = 0;
+    while i < total {
+        let req = srv.accept();
+        req.respond_json(200, "{\"ok\":true}");
+        i = i + 1;
+    }
+    let hits = cli.await();
+    let dt_ns = time::monotonic_ns() - t0;
+    srv.close();
+    assert_eq(hits, total);
+    println(dt_ns);
+    0
+}
