@@ -16,13 +16,7 @@ fn emit_git_sha() {
     println!("cargo:rustc-env=HELO_GIT_SHA={sha}");
 }
 
-fn main() {
-    emit_git_sha();
-    println!("cargo:rerun-if-changed=src/rt/gpu/metal_shim.m");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
-        return;
-    }
-    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR missing"));
+fn compile_metal_shims(out_dir: &std::path::Path) {
     let shims = [
         ("src/rt/gpu/metal_shim.m", out_dir.join("metal_shim.o")),
         ("src/rt/gpu/metal_pool_shim.m", out_dir.join("metal_pool_shim.o")),
@@ -34,19 +28,30 @@ fn main() {
     let lib_path = out_dir.join("libhelo_metal_shim.a");
     println!("cargo:rerun-if-changed=src/rt/gpu/metal_pool_internal.h");
     for (src, _) in &shims { println!("cargo:rerun-if-changed={src}"); }
+    let arch = if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") { "x86_64" } else { "arm64" };
     let mut ar_cmd = Command::new("ar");
     ar_cmd.args(["rcs"]).arg(&lib_path);
     for (src, dst) in &shims {
-        let st = Command::new("clang").args(["-O3", "-fobjc-arc", "-c", src, "-o"]).arg(dst).status().expect("clang failed");
-        assert!(st.success(), "clang failed compiling {src}");
+        let ok = matches!(Command::new("clang").args(["-arch", arch, "-O3", "-fobjc-arc", "-c", src, "-o"]).arg(dst).status(), Ok(s) if s.success());
+        assert!(ok, "clang failed compiling {src}");
         ar_cmd.arg(dst);
     }
-    let status_ar = ar_cmd.status().expect("failed to execute ar for libhelo_metal_shim.a");
-    assert!(status_ar.success(), "ar failed archiving libhelo_metal_shim.a");
-
+    let ar_ok = matches!(ar_cmd.status(), Ok(s) if s.success());
+    assert!(ar_ok, "ar failed archiving libhelo_metal_shim.a");
     println!("cargo:rustc-link-search=native={}", out_dir.display());
     println!("cargo:rustc-link-lib=static=helo_metal_shim");
     println!("cargo:rustc-link-lib=framework=Metal");
     println!("cargo:rustc-link-lib=framework=MetalPerformanceShaders");
     println!("cargo:rustc-link-lib=framework=Foundation");
+}
+
+fn main() {
+    emit_git_sha();
+    println!("cargo:rerun-if-changed=src/rt/gpu/metal_shim.m");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    if let Ok(out) = env::var("OUT_DIR") {
+        compile_metal_shims(&PathBuf::from(out));
+    }
 }
