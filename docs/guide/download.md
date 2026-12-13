@@ -2,17 +2,25 @@
 
 Helonium v2.0.0 distributes **zero-dependency, stripped compiler bundles** containing `helo`, `helo-host`, `helo-migrate`, all 7 official packages, and editor integrations (Tree-sitter, VS Code, Zed, Neovim, AI skills).
 
-> **Current Prebuilt Availability (`v2.0.0`)**
-> - **Linux x86_64**: Prebuilt `.tar.gz` + `SHA256SUMS.txt` available now on [GitHub Releases v2.0.0](https://github.com/Codernic-dev/helonium.dev/releases/tag/v2.0.0).
-> - **macOS, Linux ARM64 & Windows**: Build directly from source using Cargo (takes seconds—zero LLVM or C toolchain dependencies required).
+> **Prebuilt Multi-OS Availability (`v2.0.0`)**
+> Prebuilt archives + unified `SHA256SUMS.txt` are published on [GitHub Releases v2.0.0](https://github.com/Codernic-dev/helonium.dev/releases/tag/v2.0.0) for all 5 targets:
+> - **Linux**: `x86_64-unknown-linux-gnu` & `aarch64-unknown-linux-gnu`
+> - **macOS**: `aarch64-apple-darwin` (Apple Silicon) & `x86_64-apple-darwin` (Intel)
+> - **Windows**: `x86_64-pc-windows-msvc` (`.zip`)
 
 ---
 
-## 1. Quick Install (Linux x86_64)
+## 1. Quick Install (Linux, macOS & Windows)
 
-```bash
+::: code-group
+```bash [Linux & macOS (x86_64 / ARM64)]
 curl -fsSL https://helonium.dev/install.sh | sh -s -- --modify-path
 ```
+
+```powershell [Windows (PowerShell)]
+irm https://helonium.dev/install.ps1 | iex
+```
+:::
 
 Or pull directly from GitHub Releases:
 
@@ -20,7 +28,7 @@ Or pull directly from GitHub Releases:
 curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/download/v2.0.0/install.sh | sh -s -- --modify-path
 ```
 
-This downloads `helonium-2.0.0-x86_64-unknown-linux-gnu.tar.gz`, verifies its SHA-256 checksum against `SHA256SUMS.txt`, extracts binaries into `~/.helonium/bin`, and installs editor integrations.
+This auto-detects your OS/architecture (`x86_64` or `aarch64`), verifies the archive's SHA-256 checksum against `SHA256SUMS.txt`, extracts binaries into `~/.helonium/bin`, and installs editor integrations.
 
 Pass `--no-editors` if you only want the compiler CLI without IDE configs.
 

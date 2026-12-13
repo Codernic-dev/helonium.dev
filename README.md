@@ -29,33 +29,30 @@ Or build the redistributable bundle directly:
 ./scripts/package-release.sh --version 2.0.0
 ```
 
-## Install Prebuilt Binary (Linux x86_64)
+## Install Prebuilt Multi-OS Binaries (Linux, macOS & Windows)
+
+Prebuilt archives + unified `SHA256SUMS.txt` are published on [GitHub Releases v2.0.0](https://github.com/Codernic-dev/helonium.dev/releases/tag/v2.0.0) (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc`):
 
 ```bash
-# Linux x86_64 (prebuilt v2.0.0 release binary):
+# Linux (x86_64 / ARM64) & macOS (Apple Silicon / Intel):
 curl -fsSL https://helonium.dev/install.sh | sh -s -- --modify-path
 # Or directly from GitHub Releases:
 curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/download/v2.0.0/install.sh | sh -s -- --modify-path
 ```
 
-```bash
-# macOS & Linux ARM64 (zero-LLVM Cargo build from source):
-git clone https://github.com/Codernic-dev/helonium.dev && cd helonium.dev && ./scripts/install.sh --from-source --modify-path
-```
-
 ```powershell
-# Windows (PowerShell build from source):
-git clone https://github.com/Codernic-dev/helonium.dev; cd helonium.dev; .\scripts\package-release.ps1
+# Windows x86_64 (PowerShell):
+irm https://helonium.dev/install.ps1 | iex
 ```
 
 ---
 
 ## Core Guarantees (v2.0.0)
 
-- **Hard Compiler Oracles (`O001`–`O708`, configurable in `helo.toml`)**: Enforces `<= 200` lines/file (`1..=400` configurable) and `<= 40` lines/fn (`1..=90` configurable), zero suppressions (`O101`), zero stubs (`O201`–`O203`), static 11-bit capabilities (`O502`), unprintable `Secret<str>` (`O503`), recursive `#[budget]` governance (`O601`–`O602`), and Helonium UI rules (`O701`–`O708`).
-- **Deterministic RAII & IR Optimizer**: Zero-LLVM native ARM64, x86_64, WASM32, Metal 3, CUDA PTX, WGSL, and SPIR-V codegen (`345,271 lines/s` in `helo bench loc`; `4,643 bytes` release binary on `examples/showcase.hl`).
-- **Hexagonal IoC, Contracts & SMT**: First-class `port`, `service`, `inject`, `mock`, `requires`/`ensures`, `O403` interval & `QF_UFLIA` collection SMT proofs, `Send` `DynPort` boxing, and isolated `helo test --mutate`.
-- **Fullstack & AI Runtime**: Built-in TLS/HTTP/1.1/SSE/WebSocket (`epoll` reactor), PostgreSQL pools & RLS transactions, `AES-256-GCM` & `Argon2id`, `zip::`/`doc::` PDF/DOCX, Apple AMX & Metal 3 ternary kernels (`12.13x` vs scalar reference on `256x1024`), and BLAKE3 execution traces.
+- **Hard Compiler Oracles (`O001`–`O708`)**: Non-negotiable security & anti-cheat checks (`O101`, `O201`–`O203`, `O403`, `O501`–`O504`), plus project-configurable budgets (`O001`–`O004` via `helo.toml`), recursive `#[budget]` governance (`O601`–`O602`), and Helonium UI rules (`O701`–`O708`).
+- **Deterministic RAII & IR Optimizer**: Zero-LLVM native ARM64, x86_64, WASM32, Metal 3, CUDA PTX, WGSL, and SPIR-V codegen (`345,271 lines/s` in `helo bench loc`; `4,643 bytes` minimal ELF on `examples/showcase.hl`; see [Comparative AOT Benchmarks](https://helonium.dev/wiki/guide/benchmarks)).
+- **Helonium Agent Gateway (`helo mcp`)**: Native MCP server (`--read-only`, preview-first `helo_fix`, subprocess-isolated `helo_test`, BLAKE3-sealed `helo_attestation`) for Claude Code, Cursor, Codex, and Antigravity.
+- **Hexagonal IoC, Contracts & Fullstack SaaS Reference**: First-class `port`, `service`, `inject`, `mock`, `requires`/`ensures`, `O403` interval & `QF_UFLIA` collection SMT proofs, and end-to-end [`examples/saas_platform`](examples/saas_platform).
 - **Compliance Attestations**: `helo oracle --compliance=eu-ai-act,iso42001,nist --json` with BLAKE3 compliance seals.
 
 ---
