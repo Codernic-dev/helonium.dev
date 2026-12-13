@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::stepper::AgentStepperService;
+use domain::stepper::run_steps;
+use domain::stepper::run_steps_with_cost;
+use ports::stepper_port::StepPolicyPort;
+
+struct TestStepPolicy {
+    pub base_cost: i64,
+    pub increment: i64,
+    pub calls: i64,
+}
+
+impl StepPolicyPort for TestStepPolicy {
+    pub fn step_cost(&mut self, _current_depth: i64, _remaining_budget: i64) -> i64 {
+        let cost = self.base_cost + self.calls * self.increment;
+        self.calls += 1;
+        if cost < 0 {
+            0
+        } else {
+            cost
+        }
+    }
+}
+
+#[test]
+fn test_run_steps_zero_and_negative_bounds() {
+    assert_eq(run_steps(0, 0), 0);
+    assert_eq(run_steps(0, 10), 0);
+    assert_eq(run_steps(5, 0), 0);
+    assert_eq(run_steps(-4, 10), 0);
+    assert_eq(run_steps(10, -2), 0);
+    assert_eq(run_steps(-1, -1), 0);
+}
+
+#[test]
+fn test_run_steps_bounded_by_depth_and_budget() {
+    assert_eq(run_steps(3, 10), 3);
+    assert_eq(run_steps(10, 4), 4);
+    assert_eq(run_steps(6, 6), 6);
+    assert_eq(run_steps(1, 1), 1);
+}
+
+#[test]
+fn test_run_steps_with_cost_outcomes() {
+    let budget_stop = run_steps_with_cost(10, 7, 3);
+    assert_eq(budget_stop.steps_executed, 2);
+    assert_eq(budget_stop.remaining_depth, 8);
+    assert_eq(budget_stop.remaining_budget, 1);
+    assert_eq(budget_stop.stopped_on_depth, false);
+    assert_eq(budget_stop.stopped_on_budget, true);
+    let depth_stop = run_steps_with_cost(2, 10, 3);
+    assert_eq(depth_stop.steps_executed, 2);
+    assert_eq(depth_stop.remaining_depth, 0);
+    assert_eq(depth_stop.remaining_budget, 4);
+    assert_eq(depth_stop.stopped_on_depth, true);
+    assert_eq(depth_stop.stopped_on_budget, false);
+    let zero_cost = run_steps_with_cost(5, 5, 0);
+    assert_eq(zero_cost.steps_executed, 0);
+    assert_eq(zero_cost.remaining_depth, 5);
+    assert_eq(zero_cost.remaining_budget, 5);
+}
+
+#[test]
+fn test_agent_stepper_service_with_policy() {
+    let mut policy = TestStepPolicy { base_cost: 2, increment: 1, calls: 0 };
+    let mut svc = AgentStepperService::wire(&mut policy);
+    let outcome = svc.execute(5, 6);
+    assert_eq(outcome.steps_executed, 2);
+    assert_eq(outcome.remaining_depth, 3);
+    assert_eq(outcome.remaining_budget, 1);
+    assert_eq(outcome.stopped_on_budget, true);
+    assert_eq(outcome.stopped_on_depth, false);
+    assert_eq(policy.calls, 3);
+}
+
+#[test]
+fn test_agent_stepper_service_stops_at_zero_safely() {
+    let mut zero_policy = TestStepPolicy { base_cost: 0, increment: 0, calls: 0 };
+    let mut svc = AgentStepperService::wire(&mut zero_policy);
+    let outcome = svc.execute(4, 10);
+    assert_eq(outcome.steps_executed, 0);
+    assert_eq(outcome.remaining_depth, 4);
+    assert_eq(outcome.remaining_budget, 10);
+    assert_eq(outcome.stopped_on_budget, true);
+    assert_eq(zero_policy.calls, 1);
+}

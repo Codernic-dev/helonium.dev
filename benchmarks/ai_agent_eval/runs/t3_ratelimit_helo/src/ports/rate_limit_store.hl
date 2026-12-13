@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[derive(Copy)]
+pub struct StoredCounters {
+    pub failure_count: i64,
+    pub window_hits: i64,
+    pub is_half_open: bool,
+}
+
+pub port RateLimitStorePort {
+    fn load_counters(&mut self, key: str) -> StoredCounters
+        requires key.len() > 0;
+    fn save_counters(&mut self, key: str, counters: StoredCounters) -> bool
+        requires key.len() > 0 && counters.failure_count >= 0 && counters.window_hits >= 0;
+}

@@ -1,0 +1,17 @@
+use adapters::console_notifier::ConsoleNotifier;
+use adapters::memory_rate_limit_store::MemoryRateLimitStore;
+use domain::onboarding::OnboardingService;
+use domain::rate_limiter::RateLimitPolicy;
+use domain::rate_limiter_service::RateLimiterService;
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+
+    let mut store = MemoryRateLimitStore::new();
+    let mut limiter = RateLimiterService::wire(&mut store);
+    let policy = RateLimitPolicy { max_failures: 3, max_window_hits: 5 };
+    let eval = limiter.check_request("boot", policy);
+    assert_eq(eval.allowed, true);
+}

@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+use ports::account_repo::AccountRepo;
+
+pub struct InMemoryAccountRepo {
+    pub balances: Map<i64, i64>,
+}
+
+impl InMemoryAccountRepo {
+    pub fn new() -> InMemoryAccountRepo {
+        InMemoryAccountRepo {
+            balances: Map::<i64, i64>::new(),
+        }
+    }
+}
+
+impl AccountRepo for InMemoryAccountRepo {
+    pub fn get_balance(&self, id: i64) -> Result<i64, str> {
+        let found = self.balances.get(id);
+        if found.is_some() {
+            Result::<i64, str>::Ok(found.unwrap_or(0))
+        } else {
+            Result::<i64, str>::Err("account not found")
+        }
+    }
+
+    pub fn save_balance(&mut self, id: i64, bal: i64) -> Result<bool, str> {
+        if bal < 0 {
+            return Result::<bool, str>::Err("negative balance not allowed");
+        }
+        self.balances.insert(id, bal);
+        Result::<bool, str>::Ok(true)
+    }
+}

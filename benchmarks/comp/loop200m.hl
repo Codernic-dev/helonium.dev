@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+#[capabilities(pure)]
+fn run_loop(n: i64) -> i64 {
+    let mut acc: i64 = 1;
+    let mut i: i64 = 0;
+    while i < n {
+        acc = (acc * 1103515245 + 12345 + i) % 2147483647;
+        i += 1;
+    }
+    acc
+}
+
+#[capabilities(time, stdio)]
+fn main() -> i64 {
+    let t0 = time::monotonic_ns();
+    let res = run_loop(200000000);
+    let dt_ns = time::monotonic_ns() - t0;
+    assert_eq(res == 0, false);
+    println(dt_ns);
+    0
+}

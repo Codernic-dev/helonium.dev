@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port StepPolicyPort {
+    fn step_cost(&mut self, current_depth: i64, remaining_budget: i64) -> i64
+        requires current_depth > 0 && remaining_budget > 0
+        ensures result >= 0;
+}

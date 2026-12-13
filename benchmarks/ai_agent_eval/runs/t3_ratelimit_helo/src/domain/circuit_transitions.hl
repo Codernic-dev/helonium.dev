@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::rate_limiter::CircuitState;
+
+#[derive(Copy)]
+pub struct StateTransition {
+    pub next_state: CircuitState,
+    pub next_failures: i64,
+    pub next_hits: i64,
+}
+
+#[pure]
+pub fn transition_on_success(
+    state: CircuitState,
+    failure_count: i64,
+    window_hits: i64,
+) -> StateTransition
+    requires failure_count >= 0 && window_hits >= 0
+    ensures result.next_failures >= 0 && result.next_hits == window_hits
+{
+    match state {
+        CircuitState::Open => StateTransition {
+            next_state: CircuitState::Open,
+            next_failures: failure_count,
+            next_hits: window_hits,
+        },
+        CircuitState::HalfOpen => StateTransition {
+            next_state: CircuitState::Closed,
+            next_failures: 0,
+            next_hits: window_hits,
+        },
+        CircuitState::Closed => StateTransition {
+            next_state: CircuitState::Closed,
+            next_failures: 0,
+            next_hits: window_hits,
+        },
+    }
+}
+
+#[pure]
+pub fn transition_on_failure(
+    state: CircuitState,
+    failure_count: i64,
+    max_failures: i64,
+    window_hits: i64,
+) -> StateTransition
+    requires failure_count >= 0 && max_failures >= 0 && window_hits >= 0
+    ensures result.next_failures >= failure_count && result.next_hits == window_hits
+{
+    let next_failures = failure_count + 1;
+    let tripped = if next_failures < max_failures { max_failures } else { next_failures };
+    match state {
+        CircuitState::Open => StateTransition {
+            next_state: CircuitState::Open,
+            next_failures: tripped,
+            next_hits: window_hits,
+        },
+        CircuitState::HalfOpen => StateTransition {
+            next_state: CircuitState::Open,
+            next_failures: tripped,
+            next_hits: window_hits,
+        },
+        CircuitState::Closed => {
+            let next_state = if max_failures == 0 || next_failures >= max_failures {
+                CircuitState::Open
+            } else {
+                CircuitState::Closed
+            };
+            StateTransition {
+                next_state: next_state,
+                next_failures: next_failures,
+                next_hits: window_hits,
+            }
+        }
+    }
+}
+
+#[pure]
+pub fn transition_on_cooldown(
+    state: CircuitState,
+    failure_count: i64,
+    window_hits: i64,
+) -> StateTransition
+    requires failure_count >= 0 && window_hits >= 0
+    ensures result.next_failures >= 0 && result.next_hits == window_hits
+{
+    match state {
+        CircuitState::Open => StateTransition {
+            next_state: CircuitState::HalfOpen,
+            next_failures: 0,
+            next_hits: window_hits,
+        },
+        CircuitState::HalfOpen => StateTransition {
+            next_state: CircuitState::HalfOpen,
+            next_failures: failure_count,
+            next_hits: window_hits,
+        },
+        CircuitState::Closed => StateTransition {
+            next_state: CircuitState::Closed,
+            next_failures: failure_count,
+            next_hits: window_hits,
+        },
+    }
+}

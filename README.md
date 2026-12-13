@@ -1,5 +1,6 @@
 # Helonium (`helonium.dev`) — v2.0.0
 
+[![Verify & Build CI](https://github.com/Codernic-dev/helonium.dev/actions/workflows/pages.yml/badge.svg)](https://github.com/Codernic-dev/helonium.dev/actions/workflows/pages.yml)
 [![Website](https://img.shields.io/badge/Website-helonium.dev-06B6D4.svg)](https://helonium.dev)
 [![License](https://img.shields.io/badge/License-Apache--2.0%20%2B%20Open%20Core-blue.svg)](LICENSE)
 [![Trademark](https://img.shields.io/badge/Trademark-Protected-slate.svg)](TRADEMARK.md)
@@ -96,23 +97,17 @@ The **Helonium** name, `helonium.dev` domain, and official logos remain protecte
 
 ---
 
-## Repository Layout
+## Repository Layout & Direct Audit Links
 
-```text
-├── Cargo.toml             # Zero-dependency pure-std compiler crate (helo, helo-host)
-├── src/                   # Lexer, parser, sema, NLL, oracles, IR optimizer, native/WASM/GPU backends
-├── tools/helo-migrate/    # Companion Rust/Go/TS-to-Helonium migration engine
-├── selfhost/              # Self-hosted Helonium compiler & E2E bootstrap
-├── tests/                 # Full compiler, oracle, runtime, UI & backend test suite
-├── packages/              # Official Helonium packages (math, kernels, patterns, physics, compute, agent, ui)
-├── editors/               # Tree-sitter C11 grammar, TextMate, VS Code LSP, Zed, Neovim, AI skills
-├── examples/              # End-to-end sample programs (showcase.hl, fullstack_demo.hl, etc.)
-├── scripts/               # Cross-platform install & release packaging scripts
-├── site/                  # Static website & Helonium UI showcase (helonium.dev)
-├── docs/                  # Full VitePress Wiki source, benchmarks & AI spec (llms.txt)
-├── LICENSE                # Apache License 2.0
-├── COMMERCIAL.md          # Open Core & Enterprise Edition boundary
-├── TRADEMARK.md           # Trademark policy for Helonium & helonium.dev
-├── CONTRIBUTING.md        # Contribution guidelines & CLA terms
-└── SECURITY.md            # Responsible vulnerability disclosure policy
-```
+| Directory | Contents | Direct Link |
+| :--- | :--- | :--- |
+| **`src/`** | Lexer, parser, sema, NLL borrow checker, oracles, IR optimizer, native/WASM/GPU backends, runtime | [`src/`](https://github.com/Codernic-dev/helonium.dev/tree/main/src) (`src/borrow/`, `src/oracle/`, `src/ir/opt/`, `src/rt/`) |
+| **`tests/`** | Negative ownership/capability/security tests, SMT proofs, `.hplug` sandbox, UI checks | [`tests/`](https://github.com/Codernic-dev/helonium.dev/tree/main/tests) ([Security & Proofs Matrix](https://helonium.dev/wiki/guide/security-and-proofs-matrix)) |
+| **`benchmarks/`** | Fair comparative AOT benchmarks (Helonium vs Rust `-O3` / C / Go) & AI-agent evaluation suite | [`benchmarks/`](https://github.com/Codernic-dev/helonium.dev/tree/main/benchmarks) ([Benchmarks](https://helonium.dev/wiki/guide/benchmarks) · [AI Eval](https://helonium.dev/wiki/guide/ai-agent-benchmark)) |
+| **`tools/helo-migrate/`** | Companion Rust/Go/TS-to-Helonium migration engine | [`tools/helo-migrate/`](https://github.com/Codernic-dev/helonium.dev/tree/main/tools/helo-migrate) |
+| **`selfhost/`** | Self-hosted Helonium compiler & E2E bootstrap | [`selfhost/`](https://github.com/Codernic-dev/helonium.dev/tree/main/selfhost) |
+| **`packages/`** | Official Helonium packages (`helo-math`, `helo-kernels`, `helo-patterns`, `helo-physics`, `helo-compute`, `helo-agent`, `helo-ui`) | [`packages/`](https://github.com/Codernic-dev/helonium.dev/tree/main/packages) |
+| **`editors/`** | Tree-sitter C11 grammar, TextMate, VS Code LSP, Zed, Neovim, AI skills | [`editors/`](https://github.com/Codernic-dev/helonium.dev/tree/main/editors) |
+| **`examples/`** | End-to-end sample programs (`showcase.hl`, `fullstack_demo.hl`, etc.) | [`examples/`](https://github.com/Codernic-dev/helonium.dev/tree/main/examples) |
+| **`docs/` & `site/`** | Full VitePress Wiki source, `llms.txt`, and `helonium.dev` site | [`docs/`](https://github.com/Codernic-dev/helonium.dev/tree/main/docs) / [`site/`](https://github.com/Codernic-dev/helonium.dev/tree/main/site) |
+| **`scripts/`** | Cross-platform install & release packaging scripts | [`scripts/`](https://github.com/Codernic-dev/helonium.dev/tree/main/scripts) |

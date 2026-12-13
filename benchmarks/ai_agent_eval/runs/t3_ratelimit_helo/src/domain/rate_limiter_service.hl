@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::rate_limit_store::RateLimitStorePort;
+use ports::rate_limit_store::StoredCounters;
+use domain::rate_limiter::CircuitState;
+use domain::rate_limiter::Evaluation;
+use domain::rate_limiter::RateLimitPolicy;
+use domain::rate_limiter::clamp_non_neg;
+use domain::rate_limiter::derive_circuit_state;
+use domain::rate_limiter::evaluate_request;
+use domain::rate_limiter::is_half_open;
+use domain::circuit_transitions::transition_on_cooldown;
+use domain::circuit_transitions::transition_on_failure;
+use domain::circuit_transitions::transition_on_success;
+
+pub service RateLimiterService {
+    inject store: &mut RateLimitStorePort,
+}
+
+impl RateLimiterService {
+    pub fn check_request(&mut self, key: str, policy: RateLimitPolicy) -> Evaluation
+        requires key.len() > 0 && policy.max_failures >= 0 && policy.max_window_hits >= 0
+    {
+        let raw = self.store.load_counters(key);
+        let failures = clamp_non_neg(raw.failure_count);
+        let hits = clamp_non_neg(raw.window_hits);
+        let eval = evaluate_request(
+            failures,
+            policy.max_failures,
+            hits,
+            policy.max_window_hits,
+            raw.is_half_open,
+        );
+        let next_half_open = is_half_open(eval.state);
+        if eval.allowed || raw.is_half_open != next_half_open {
+            let updated = StoredCounters {
+                failure_count: failures,
+                window_hits: eval.next_window_hits,
+                is_half_open: next_half_open,
+            };
+            self.store.save_counters(key, updated);
+        }
+        eval
+    }
+
+    pub fn record_success(&mut self, key: str, max_failures: i64) -> CircuitState
+        requires key.len() > 0 && max_failures >= 0
+    {
+        let raw = self.store.load_counters(key);
+        let failures = clamp_non_neg(raw.failure_count);
+        let hits = clamp_non_neg(raw.window_hits);
+        let state = derive_circuit_state(failures, max_failures, raw.is_half_open);
+        let tr = transition_on_success(state, failures, hits);
+        let updated = StoredCounters {
+            failure_count: tr.next_failures,
+            window_hits: tr.next_hits,
+            is_half_open: is_half_open(tr.next_state),
+        };
+        self.store.save_counters(key, updated);
+        tr.next_state
+    }
+
+    pub fn record_failure(&mut self, key: str, max_failures: i64) -> CircuitState
+        requires key.len() > 0 && max_failures >= 0
+    {
+        let raw = self.store.load_counters(key);
+        let failures = clamp_non_neg(raw.failure_count);
+        let hits = clamp_non_neg(raw.window_hits);
+        let state = derive_circuit_state(failures, max_failures, raw.is_half_open);
+        let tr = transition_on_failure(state, failures, max_failures, hits);
+        let updated = StoredCounters {
+            failure_count: tr.next_failures,
+            window_hits: tr.next_hits,
+            is_half_open: is_half_open(tr.next_state),
+        };
+        self.store.save_counters(key, updated);
+        tr.next_state
+    }
+
+    pub fn trigger_cooldown_probe(&mut self, key: str, max_failures: i64) -> CircuitState
+        requires key.len() > 0 && max_failures >= 0
+    {
+        let raw = self.store.load_counters(key);
+        let failures = clamp_non_neg(raw.failure_count);
+        let hits = clamp_non_neg(raw.window_hits);
+        let state = derive_circuit_state(failures, max_failures, raw.is_half_open);
+        let tr = transition_on_cooldown(state, failures, hits);
+        let updated = StoredCounters {
+            failure_count: tr.next_failures,
+            window_hits: tr.next_hits,
+            is_half_open: is_half_open(tr.next_state),
+        };
+        self.store.save_counters(key, updated);
+        tr.next_state
+    }
+
+    pub fn reset_window(&mut self, key: str) -> bool
+        requires key.len() > 0
+    {
+        let raw = self.store.load_counters(key);
+        let failures = clamp_non_neg(raw.failure_count);
+        let updated = StoredCounters {
+            failure_count: failures,
+            window_hits: 0,
+            is_half_open: raw.is_half_open,
+        };
+        self.store.save_counters(key, updated)
+    }
+}

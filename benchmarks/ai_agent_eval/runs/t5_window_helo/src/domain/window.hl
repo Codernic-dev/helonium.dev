@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[capabilities(pure)]
+
+#[pure]
+pub fn window_checksum(data: &[u8], offset: i64, len: i64) -> Option<i64> {
+    let total = data.len();
+    if offset < 0 || len < 0 || offset > total {
+        return Option::None;
+    }
+    if len > total - offset {
+        return Option::None;
+    }
+    let mut acc: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len {
+        acc += data.get(offset + i).to_i64();
+        i += 1;
+    }
+    Option::Some(acc)
+}

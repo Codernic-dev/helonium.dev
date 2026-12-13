@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::circuit_transitions::transition_on_cooldown;
+use domain::circuit_transitions::transition_on_failure;
+use domain::circuit_transitions::transition_on_success;
+use domain::rate_limiter::BlockReason;
+use domain::rate_limiter::CircuitState;
+use domain::rate_limiter::clamp_non_neg;
+use domain::rate_limiter::derive_circuit_state;
+use domain::rate_limiter::evaluate_request;
+use domain::rate_limiter::evaluate_state;
+
+fn state_code(state: CircuitState) -> i64 {
+    match state {
+        CircuitState::Closed => 0,
+        CircuitState::HalfOpen => 1,
+        CircuitState::Open => 2,
+    }
+}
+
+fn reason_code(reason: BlockReason) -> i64 {
+    match reason {
+        BlockReason::None => 0,
+        BlockReason::CircuitOpen => 1,
+        BlockReason::RateLimitExceeded => 2,
+    }
+}
+
+#[test]
+fn test_failure_boundaries() {
+    let e0 = evaluate_request(0, 3, 0, 5, false);
+    assert_eq(e0.allowed, true);
+    assert_eq(state_code(e0.state), 0);
+    assert_eq(reason_code(e0.reason), 0);
+    assert_eq(e0.next_window_hits, 1);
+
+    let e_below = evaluate_request(2, 3, 1, 5, false);
+    assert_eq(e_below.allowed, true);
+    assert_eq(state_code(e_below.state), 0);
+    assert_eq(e_below.next_window_hits, 2);
+
+    let e_exact = evaluate_request(3, 3, 1, 5, false);
+    assert_eq(e_exact.allowed, false);
+    assert_eq(state_code(e_exact.state), 2);
+    assert_eq(reason_code(e_exact.reason), 1);
+    assert_eq(e_exact.next_window_hits, 1);
+
+    let e_above = evaluate_request(7, 3, 0, 5, false);
+    assert_eq(e_above.allowed, false);
+    assert_eq(state_code(e_above.state), 2);
+    assert_eq(reason_code(e_above.reason), 1);
+
+    let e_zero_max = evaluate_request(0, 0, 0, 5, false);
+    assert_eq(e_zero_max.allowed, false);
+    assert_eq(state_code(e_zero_max.state), 2);
+    assert_eq(reason_code(e_zero_max.reason), 1);
+}
+
+#[test]
+fn test_window_hit_boundaries() {
+    let e0 = evaluate_request(0, 3, 0, 3, false);
+    assert_eq(e0.allowed, true);
+    assert_eq(e0.next_window_hits, 1);
+
+    let e_last = evaluate_request(0, 3, 2, 3, false);
+    assert_eq(e_last.allowed, true);
+    assert_eq(state_code(e_last.state), 0);
+    assert_eq(e_last.next_window_hits, 3);
+
+    let e_limit = evaluate_request(0, 3, 3, 3, false);
+    assert_eq(e_limit.allowed, false);
+    assert_eq(state_code(e_limit.state), 0);
+    assert_eq(reason_code(e_limit.reason), 2);
+    assert_eq(e_limit.next_window_hits, 3);
+
+    let e_over = evaluate_request(1, 3, 9, 3, false);
+    assert_eq(e_over.allowed, false);
+    assert_eq(reason_code(e_over.reason), 2);
+    assert_eq(e_over.next_window_hits, 9);
+
+    let e_zero_cap = evaluate_request(0, 3, 0, 0, false);
+    assert_eq(e_zero_cap.allowed, false);
+    assert_eq(reason_code(e_zero_cap.reason), 2);
+}
+
+#[test]
+fn test_circuit_priority_and_clamp() {
+    let both = evaluate_request(3, 3, 5, 5, false);
+    assert_eq(both.allowed, false);
+    assert_eq(state_code(both.state), 2);
+    assert_eq(reason_code(both.reason), 1);
+    assert_eq(both.next_window_hits, 5);
+
+    assert_eq(clamp_non_neg(-10), 0);
+    assert_eq(clamp_non_neg(0), 0);
+    assert_eq(clamp_non_neg(42), 42);
+    assert_eq(state_code(derive_circuit_state(2, 3, true)), 1);
+}
+
+#[test]
+fn test_state_machine_transitions() {
+    let t1 = transition_on_failure(CircuitState::Closed, 1, 3, 4);
+    assert_eq(state_code(t1.next_state), 0);
+    assert_eq(t1.next_failures, 2);
+    assert_eq(t1.next_hits, 4);
+
+    let t2 = transition_on_failure(t1.next_state, t1.next_failures, 3, t1.next_hits);
+    assert_eq(state_code(t2.next_state), 2);
+    assert_eq(t2.next_failures, 3);
+
+    let open_eval = evaluate_state(CircuitState::Open, 0, 3, 0, 5);
+    assert_eq(open_eval.allowed, false);
+    assert_eq(reason_code(open_eval.reason), 1);
+
+    let t3 = transition_on_cooldown(t2.next_state, t2.next_failures, t2.next_hits);
+    assert_eq(state_code(t3.next_state), 1);
+    assert_eq(t3.next_failures, 0);
+
+    let probe_ok = evaluate_state(t3.next_state, t3.next_failures, 3, 0, 2);
+    assert_eq(probe_ok.allowed, true);
+    assert_eq(state_code(probe_ok.state), 1);
+
+    let probe_rl = evaluate_state(CircuitState::HalfOpen, 0, 3, 2, 2);
+    assert_eq(probe_rl.allowed, false);
+    assert_eq(reason_code(probe_rl.reason), 2);
+
+    let t_fail_probe = transition_on_failure(CircuitState::HalfOpen, 0, 3, 1);
+    assert_eq(state_code(t_fail_probe.next_state), 2);
+    assert_eq(t_fail_probe.next_failures, 3);
+
+    let t_recover = transition_on_success(CircuitState::HalfOpen, 2, 1);
+    assert_eq(state_code(t_recover.next_state), 0);
+    assert_eq(t_recover.next_failures, 0);
+}

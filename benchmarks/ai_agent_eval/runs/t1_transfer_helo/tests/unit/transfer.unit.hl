@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+use domain::transfer::TransferService;
+use ports::account_repo::AccountRepo;
+
+struct FakeAccountRepo {
+    balances: Map<i64, i64>,
+    fail_save_id: i64,
+}
+
+impl FakeAccountRepo {
+    fn new() -> FakeAccountRepo {
+        FakeAccountRepo {
+            balances: Map::<i64, i64>::new(),
+            fail_save_id: -1,
+        }
+    }
+}
+
+impl AccountRepo for FakeAccountRepo {
+    pub fn get_balance(&self, id: i64) -> Result<i64, str> {
+        let found = self.balances.get(id);
+        if found.is_some() {
+            Result::<i64, str>::Ok(found.unwrap_or(0))
+        } else {
+            Result::<i64, str>::Err("account not found")
+        }
+    }
+
+    pub fn save_balance(&mut self, id: i64, bal: i64) -> Result<bool, str> {
+        if id == self.fail_save_id {
+            return Result::<bool, str>::Ok(false);
+        }
+        self.balances.insert(id, bal);
+        Result::<bool, str>::Ok(true)
+    }
+}
+
+fn assert_err_msg(res: Result<bool, str>, expected: str) {
+    let matches = match res {
+        Result::Ok(_) => false,
+        Result::Err(msg) => msg == expected,
+    };
+    assert_eq(matches, true);
+}
+
+#[test]
+fn test_transfer_success() {
+    let mut repo = FakeAccountRepo::new();
+    assert_eq(repo.save_balance(1, 1000).unwrap_or(false), true);
+    assert_eq(repo.save_balance(2, 250).unwrap_or(false), true);
+    let mut svc = TransferService::wire(&mut repo);
+    let res = svc.transfer(1, 2, 400);
+    assert_eq(res.is_ok(), true);
+    assert_eq(res.unwrap_or(false), true);
+    assert_eq(repo.get_balance(1).unwrap_or(-1), 600);
+    assert_eq(repo.get_balance(2).unwrap_or(-1), 650);
+}
+
+#[test]
+fn test_transfer_rejects_non_positive_amount() {
+    let mut repo = FakeAccountRepo::new();
+    let _ = repo.save_balance(1, 500);
+    let _ = repo.save_balance(2, 200);
+    let mut svc = TransferService::wire(&mut repo);
+    assert_err_msg(svc.transfer(1, 2, 0), "amount must be positive");
+    assert_err_msg(svc.transfer(1, 2, -50), "amount must be positive");
+    assert_eq(repo.get_balance(1).unwrap_or(-1), 500);
+    assert_eq(repo.get_balance(2).unwrap_or(-1), 200);
+}
+
+#[test]
+fn test_transfer_rejects_insufficient_balance() {
+    let mut repo = FakeAccountRepo::new();
+    let _ = repo.save_balance(1, 100);
+    let _ = repo.save_balance(2, 300);
+    let mut svc = TransferService::wire(&mut repo);
+    assert_err_msg(svc.transfer(1, 2, 101), "insufficient balance");
+    assert_eq(repo.get_balance(1).unwrap_or(-1), 100);
+    assert_eq(repo.get_balance(2).unwrap_or(-1), 300);
+}
+
+#[test]
+fn test_transfer_rejects_same_account_and_missing_account() {
+    let mut repo = FakeAccountRepo::new();
+    let _ = repo.save_balance(1, 100);
+    let mut svc = TransferService::wire(&mut repo);
+    assert_err_msg(svc.transfer(1, 1, 50), "cannot transfer to same account");
+    assert_err_msg(svc.transfer(99, 1, 50), "account not found");
+    assert_err_msg(svc.transfer(1, 99, 50), "account not found");
+    assert_eq(repo.get_balance(1).unwrap_or(-1), 100);
+}
+
+#[test]
+fn test_transfer_rolls_back_when_credit_fails() {
+    let mut repo = FakeAccountRepo::new();
+    let _ = repo.save_balance(1, 500);
+    let _ = repo.save_balance(2, 100);
+    repo.fail_save_id = 2;
+    let mut svc = TransferService::wire(&mut repo);
+    assert_err_msg(svc.transfer(1, 2, 200), "failed to credit destination account");
+    assert_eq(repo.get_balance(1).unwrap_or(-1), 500);
+    assert_eq(repo.get_balance(2).unwrap_or(-1), 100);
+}

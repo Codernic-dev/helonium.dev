@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::stepper_port::StepPolicyPort;
+
+pub struct FixedStepPolicy {
+    pub cost: i64,
+    pub calls: i64,
+}
+
+impl StepPolicyPort for FixedStepPolicy {
+    pub fn step_cost(&mut self, _current_depth: i64, _remaining_budget: i64) -> i64 {
+        self.calls += 1;
+        if self.cost <= 0 {
+            0
+        } else {
+            self.cost
+        }
+    }
+}

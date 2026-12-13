@@ -1,24 +1,71 @@
 # Reproducible Benchmarks (v2.0.0)
 
-Every performance figure cited in the Helonium documentation is measured from the exact commands and binaries in the repository—never synthetic estimates. You can reproduce every number below directly from a fresh clone of [`Codernic-dev/helonium.dev`](https://github.com/Codernic-dev/helonium.dev).
+Every performance figure on this page was executed directly on real hardware using [`benchmarks/comp/`](https://github.com/Codernic-dev/helonium.dev/tree/main/benchmarks/comp) and `helo v2.0.0`. Both strengths and trade-offs vs. LLVM, GCC, and Go are reported transparently.
 
-## Test Environment (Reference Run)
+## Test Environment
 
-- **Compiler**: `helo v2.0.0` (`cargo build --release --bin helo`, zero external crates)
-- **Architecture**: Linux `x86_64`
-- **Date**: December 2026 (`v2.0.0` release binary)
+- **CPU**: AMD Ryzen 9 9950X3D (16-core / 32-thread `x86_64`)
+- **Compilers**:
+  - `helo v2.0.0` (`--release`, zero external dependencies, zero LLVM)
+  - `rustc 1.99.0-nightly` (`-C opt-level=3 -C target-cpu=native`, LLVM backend)
+  - `gcc 16.2.1` (`-O3 -march=native`)
+  - `go 1.27.5` (`-ldflags="-s -w"`)
+- **Methodology**: 5 runs per binary; internal monotonic nanosecond timers exclude process spawn overhead. Binaries are stripped (`strip`) for Rust/C/Go.
 
 ---
 
-## 1. Compiler Throughput (`helo bench loc --json`)
+## 1. Fair AOT Comparison (`Helonium` vs. `Rust -O3` vs. `GCC -O3` vs. `Go`)
 
-Measures full lexing, parsing, semantic & NLL borrow checking, IR lowering, and native `x86_64` ELF code generation across a **20,000-line benchmark program**:
+Reproduce all rows below directly from a clean clone:
+
+```bash
+./benchmarks/comp/run_benchmarks.sh
+```
+
+| Benchmark | Toolchain | Cold Compile | Stripped Binary | Median Exec Time | Notes |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| **`fib42`** (recursive) | **Helonium AOT** | **6.11 ms** | 15,734,584 B | 965.718 ms | Links full static runtime for `time::` + `println` |
+| `fib42` (recursive) | Rust (`rustc -O3`) | 34.86 ms | 356,744 B | **424.461 ms** | LLVM aggressive recursion/inlining |
+| `fib42` (recursive) | C (`gcc -O3`) | 22.04 ms | 14,512 B | 430.314 ms | Dynamically linked `libc` |
+| `fib42` (recursive) | Go (`go build`) | 39.75 ms | 1,519,608 B | 758.909 ms | Go static runtime |
+| **`loop200m`** (200M iters) | **Helonium AOT** | **7.18 ms** | 15,734,584 B | 674.997 ms | Within ~17% of LLVM `-O3` at 5.2× faster compile |
+| `loop200m` (200M iters) | Rust (`rustc -O3`) | 37.42 ms | 357,320 B | 574.426 ms | LLVM `-O3` |
+| `loop200m` (200M iters) | C (`gcc -O3`) | 21.49 ms | 14,512 B | **499.048 ms** | GCC `-O3` |
+| `loop200m` (200M iters) | Go (`go build`) | 43.82 ms | 1,519,608 B | 606.653 ms | Go 1.27 |
+
+### Multi-Size Packed Ternary MatVec (`simd::ternary_matvec` vs. Auto-Vectorized LUT `-O3`)
+
+Comparing 2-bit packed ternary matrix-vector multiplication (`matvec.hl` vs. LUT-decoded slice chunks in `matvec.rs` with `rustc -C opt-level=3 -C target-cpu=native` and `matvec.c` with `gcc -O3 -march=native`) across three matrix sizes:
+
+| Toolchain | Cold Compile | `256×1024` (400 iters) | `1024×2048` (50 iters) | `2048×4096` (20 iters) |
+| :--- | ---: | ---: | ---: | ---: |
+| **Helonium AOT (`simd::ternary_matvec`)** | **7.39 ms** | **4.316 ms** | **4.198 ms** | **6.764 ms** |
+| **Rust (`rustc -O3 -C target-cpu=native`)** | 89.13 ms | 13.237 ms | 13.250 ms | 21.179 ms |
+| **C (`gcc -O3 -march=native`)** | 68.63 ms | 24.226 ms | 23.723 ms | 37.825 ms |
+
+**Key Takeaways**:
+- Helonium's zero-LLVM compiler builds AOT binaries in **6–7 ms** (5×–12× faster than `rustc -O3` on single files, 3×–9× faster than `gcc -O3`).
+- On scalar loop workloads (`loop200m`), Helonium reaches within **~11–17%** of Go and Rust `-O3`, while LLVM/GCC remain ~2.2× faster on deep uninlined recursion (`fib42`).
+- On packed 2-bit ternary weights (`matvec`), Helonium's native SIMD intrinsic sustains a **~3.1×** speedup over `rustc -C opt-level=3 -C target-cpu=native` LUT auto-vectorization across all three tested matrix sizes.
+
+---
+
+## 2. Binary Sizes: Pure Standalone vs. Full Runtime
+
+- **Pure / Minimal Stdlib Binary (`examples/showcase.hl`)**:
+  `helo build examples/showcase.hl --release` compiles in **`0.56 ms`** to a **`4,643-byte` (`4.5 KB`)** standalone Linux `x86_64` ELF executable (`kept 6/6 fns`).
+- **Full-Runtime Binary (`benchmarks/comp/*.hl`)**:
+  When a program invokes heavy static runtime modules (such as `time::monotonic_ns` or `simd::`), `helo` statically links the self-contained runtime archive (**`15.7 MB`**) rather than relying on external shared libraries.
+
+---
+
+## 3. Built-In Compiler Throughput (`helo bench loc --json`)
 
 ```bash
 helo bench loc --json
 ```
 
-Observed output:
+Measures lexing, parsing, semantic/borrow analysis, IR lowering, and native `x86_64` codegen across **20,000 LOC** (`345,271 lines/sec` total):
 
 ```json
 {
@@ -35,64 +82,4 @@ Observed output:
 }
 ```
 
-- **Throughput**: **345,271 lines/sec** (`57.9 ms` total for 20,000 LOC end-to-end).
-
----
-
-## 2. Release AOT Binary Size (`examples/showcase.hl`)
-
-Because Helonium compiles directly to ELF / Mach-O / PE without embedding LLVM, garbage collectors, or C runtimes (and applies reachability tree-shaking), standalone executables stay tiny:
-
-```bash
-helo build examples/showcase.hl --release -o /tmp/showcase
-wc -c /tmp/showcase
-```
-
-Observed output:
-
-- **Compile time**: `0.56 ms` (`148,322 lines/s`)
-- **Executable size**: **`4,643 bytes` (`4.5 KB`)** standalone Linux `x86_64` ELF binary (`kept 6/6 fns, 121/121 B rodata`).
-
----
-
-## 3. Ternary SIMD Kernel vs. Scalar Rust (`helo bench kernels --json`)
-
-Measures unrolled SIMD ternary matrix-vector multiplication (`simd::ternary_matvec`, `256 x 1024`, `50` iterations) against the compiler's built-in scalar Rust reference loop:
-
-```bash
-helo bench kernels --json
-```
-
-Observed output:
-
-```json
-{
-  "rows": 256,
-  "cols": 1024,
-  "threads": 4,
-  "iters": 50,
-  "helo_1t_ms": 0.528,
-  "helo_1t_gops": 24.824,
-  "helo_par_ms": 2.014,
-  "helo_par_gops": 6.508,
-  "rust_ref_ms": 6.403,
-  "rust_ref_gops": 2.047,
-  "speedup_vs_ref": 12.13
-}
-```
-
-- **Single-thread SIMD**: **`0.528 ms`** (`24.824 GOPS`) vs. **`6.403 ms`** scalar Rust reference (**`12.13x` speedup** on `256x1024`). *(Note: for small `256x1024` matrices, thread-pool wake overhead outweighs parallelism, so single-threaded execution is faster; multi-thread scaling applies to larger weight matrices.)*
-
----
-
-## Reproduce on Your Machine
-
-```bash
-git clone https://github.com/Codernic-dev/helonium.dev
-cd helonium.dev
-cargo build --release --bin helo
-
-./target/release/helo bench loc --json
-./target/release/helo bench kernels --json
-./target/release/helo build examples/showcase.hl --release -o /tmp/showcase && ls -lh /tmp/showcase
-```
+Next: see the [AI Coding Agent Benchmark](/guide/ai-agent-benchmark) or [Security, Proofs & Test Matrix](/guide/security-and-proofs-matrix).

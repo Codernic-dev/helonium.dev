@@ -1,0 +1,22 @@
+use adapters::api_key_adapter::load_api_key_env;
+use adapters::api_key_adapter::seal_api_key;
+use adapters::api_key_adapter::ConsoleKeyAuditAdapter;
+use adapters::console_notifier::ConsoleNotifier;
+use domain::api_key::ApiKeyAuditService;
+use domain::api_key::ApiKeyStore;
+use domain::onboarding::OnboardingService;
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+
+    let env_store = ApiKeyStore::new(load_api_key_env("HELO_API_KEY"));
+    let demo_store = ApiKeyStore::new(seal_api_key("short"));
+    assert_eq(demo_store.validate_key(), false);
+
+    let mut audit_sink = ConsoleKeyAuditAdapter { recorded: 0, last_entry: "" };
+    let mut audit_svc = ApiKeyAuditService::wire(&mut audit_sink);
+    assert_eq(audit_svc.audit_key(&env_store, "billing"), true);
+    assert_eq(audit_sink.last_entry.contains("billing"), true);
+}

@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[derive(Copy)]
+pub enum CircuitState {
+    Closed,
+    HalfOpen,
+    Open,
+}
+
+#[derive(Copy)]
+pub enum BlockReason {
+    None,
+    CircuitOpen,
+    RateLimitExceeded,
+}
+
+#[derive(Copy)]
+pub struct RateLimitPolicy {
+    pub max_failures: i64,
+    pub max_window_hits: i64,
+}
+
+#[derive(Copy)]
+pub struct Evaluation {
+    pub allowed: bool,
+    pub state: CircuitState,
+    pub reason: BlockReason,
+    pub next_window_hits: i64,
+}
+
+#[pure]
+pub fn clamp_non_neg(value: i64) -> i64
+    ensures result >= 0
+{
+    if value < 0 { 0 } else { value }
+}
+
+#[pure]
+pub fn is_half_open(state: CircuitState) -> bool {
+    match state {
+        CircuitState::HalfOpen => true,
+        CircuitState::Closed => false,
+        CircuitState::Open => false,
+    }
+}
+
+#[pure]
+pub fn derive_circuit_state(
+    failure_count: i64,
+    max_failures: i64,
+    half_open: bool,
+) -> CircuitState
+    requires failure_count >= 0 && max_failures >= 0
+{
+    if max_failures == 0 || failure_count >= max_failures {
+        CircuitState::Open
+    } else if half_open {
+        CircuitState::HalfOpen
+    } else {
+        CircuitState::Closed
+    }
+}
+
+#[pure]
+pub fn evaluate_state(
+    state: CircuitState,
+    failure_count: i64,
+    max_failures: i64,
+    window_hits: i64,
+    max_window_hits: i64,
+) -> Evaluation
+    requires failure_count >= 0 && max_failures >= 0 && window_hits >= 0 && max_window_hits >= 0
+    ensures result.next_window_hits >= window_hits
+{
+    let open = match state {
+        CircuitState::Open => true,
+        CircuitState::HalfOpen => false,
+        CircuitState::Closed => false,
+    };
+    if open || max_failures == 0 || failure_count >= max_failures {
+        Evaluation {
+            allowed: false,
+            state: CircuitState::Open,
+            reason: BlockReason::CircuitOpen,
+            next_window_hits: window_hits,
+        }
+    } else if max_window_hits == 0 || window_hits >= max_window_hits {
+        Evaluation {
+            allowed: false,
+            state: state,
+            reason: BlockReason::RateLimitExceeded,
+            next_window_hits: window_hits,
+        }
+    } else {
+        Evaluation {
+            allowed: true,
+            state: state,
+            reason: BlockReason::None,
+            next_window_hits: window_hits + 1,
+        }
+    }
+}
+
+#[pure]
+pub fn evaluate_request(
+    failure_count: i64,
+    max_failures: i64,
+    window_hits: i64,
+    max_window_hits: i64,
+    half_open: bool,
+) -> Evaluation
+    requires failure_count >= 0 && max_failures >= 0 && window_hits >= 0 && max_window_hits >= 0
+    ensures result.next_window_hits >= window_hits
+{
+    let state = derive_circuit_state(failure_count, max_failures, half_open);
+    evaluate_state(state, failure_count, max_failures, window_hits, max_window_hits)
+}

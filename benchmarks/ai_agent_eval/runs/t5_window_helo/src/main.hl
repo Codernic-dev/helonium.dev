@@ -1,0 +1,16 @@
+use adapters::console_notifier::ConsoleNotifier;
+use domain::onboarding::OnboardingService;
+use domain::window::window_checksum;
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+    let mut buf = Bytes::with_capacity(4);
+    buf.push(10);
+    buf.push(20);
+    buf.push(30);
+    buf.push(40);
+    let sum = window_checksum(buf.as_slice(), 1, 2);
+    assert_eq(sum.unwrap_or(-1), 50);
+}

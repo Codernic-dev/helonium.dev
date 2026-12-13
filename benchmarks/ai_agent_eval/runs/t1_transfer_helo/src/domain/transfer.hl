@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+use ports::account_repo::AccountRepo;
+
+#[pure]
+pub fn validate_transfer_amount(amount: i64) -> Result<bool, str> {
+    if amount <= 0 {
+        return Result::<bool, str>::Err("amount must be positive");
+    }
+    Result::<bool, str>::Ok(true)
+}
+
+pub service TransferService {
+    inject repo: &mut AccountRepo,
+}
+
+impl TransferService {
+    pub fn transfer(&mut self, from_id: i64, to_id: i64, amount: i64) -> Result<bool, str> {
+        let _ = validate_transfer_amount(amount)?;
+        if from_id == to_id {
+            return Result::<bool, str>::Err("cannot transfer to same account");
+        }
+        let from_bal = self.repo.get_balance(from_id)?;
+        if from_bal < amount {
+            return Result::<bool, str>::Err("insufficient balance");
+        }
+        let to_bal = self.repo.get_balance(to_id)?;
+        let debited = self.repo.save_balance(from_id, from_bal - amount)?;
+        if !debited {
+            return Result::<bool, str>::Err("failed to debit source account");
+        }
+        let credited = self.repo.save_balance(to_id, to_bal + amount)?;
+        if !credited {
+            let _ = self.repo.save_balance(from_id, from_bal);
+            return Result::<bool, str>::Err("failed to credit destination account");
+        }
+        Result::<bool, str>::Ok(true)
+    }
+}

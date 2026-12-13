@@ -1,0 +1,50 @@
+# Security, Memory Safety & Proofs Matrix
+
+This page maps Helonium's compiler and runtime guarantees directly to the **executable test suites in [`tests/`](https://github.com/Codernic-dev/helonium.dev/tree/main/tests)**, and documents the exact scope—and limits—of each mechanism.
+
+---
+
+## 1. Verified Test Matrix (Negative & Positive Guarantees)
+
+Every row below can be reproduced locally from a clean clone:
+
+| Guarantee | Enforced Mechanism | Verified Tests (`tests/`) | Command to Reproduce |
+| :--- | :--- | :--- | :--- |
+| **Linear ownership & move checks (`E0382`)** | NLL borrow checker rejects use-after-move on owned types (`Bytes`, structs, containers) | `v01_basics_tests.rs`, `v05_step1_bytes_tests.rs`, `v06_polymorphic_containers_tests.rs`, `v07_native_os_dx_tests.rs`, `v09_simd_gpu_deming_tests.rs`, `v16_p0_verify_ast_json_tests.rs` | `cargo test --test v05_step1_bytes_tests --test v06_polymorphic_containers_tests` |
+| **Deterministic RAII drops** | Scope-exit, loop reassignment, and RValue drops without GC | `v22_struct_field_raii_loop_and_field_move_safety`, `v22_loop_reassignment_drops_previous_handles`, `v24_copy_field_read_and_rvalue_temp_drops_prevent_leaks` | `cargo test --test v22_raii_struct_assign_drop_tests` |
+| **Thread-boundary `Send` safety (`E0597`)** | Rejects non-`Send` stack references and `!Send` `DynPort` across `spawn` | `test_send_safety_rejects_non_send_captures` (`v25_concurrency_parity_tests.rs`), `v25_service_port_http_tests.rs` | `cargo test --test v25_concurrency_parity_tests` |
+| **Static 11-bit capabilities (`O502`)** | Blocks undeclared `fs`, `net`, `db`, `ffi`, `ai`, `ui`, `gpu`, `sys`, `time`, `rng`, `stdio` calls | `v04_sovereign_tests.rs`, `v08_wasm32_ui_tests.rs`, `gpu_dispatch_tests.rs`, `v21_subprocess_stdin_tests.rs`, `test_v27_o502_capability_parity_check_oracle_test_and_build` | `cargo test --test v04_sovereign_tests --test v27_sovereign_saas_parity_tests` |
+| **Secret protection (`O501`, `O503`)** | Blocks hardcoded keys & rejects printing/serializing `Secret<str>` | `v04_sovereign_tests.rs`, `v19_lsp_linter_tests.rs` | `cargo test --test v04_sovereign_tests --test v19_lsp_linter_tests` |
+| **`sys::*` & C FFI confinement (`O504`)** | Forbids `sys::*` / raw OS calls inside `domain/`, `port`, `*.unit.hl`, mocks, and `.hplug` | `v095_o504_sys_confinement_oracles` (`tests/v095_cap_sys_tests.rs`) | `cargo test --test v095_cap_sys_tests` |
+| **Contracts, intervals & DBM / `QF_UFLIA` (`O402`, `O403`)** | Rejects provable out-of-bounds / violated contracts at compile time; elides proven checks | `s3_4_static_interval_proofs_elision_and_o403`, `v20_relational_dbm_proves_max_and_elides_ensures_in_ir`, `v20_interprocedural_callsite_o403_and_smt_export`, `extended_collection_smt_proves_vec_len_invariants` | `cargo test --test v20_relational_proofs_tests --test v26_mutation_smt_tests` |
+| **Ed25519 capsule signing (RFC 8032)** | Verifies Ed25519 signatures and rejects non-canonical / tampered capsules | `s4_ed25519_rfc8032_official_vectors_and_noncanonical_rejection`, `s4_hplug_v2_signed_capsule_and_trusted_key_verification` | `cargo test --test v17_s4_security_ed25519_sandbox_tests` |
+| **Plugin fuel/OOM traps & OS worker isolation** | Unwinds runaway loops (`max_ticks`), enforces heap caps (`max_bytes`), and tests worker isolation | `p1_hplug_bounded_infinite_loop_out_of_fuel`, `p1_hplug_bounded_oom_memory_cap`, `p1_pure_plugin_strict_isolation_and_header_integrity`, `s4_guard_pages_and_os_isolated_worker` | `cargo test --test v16_p1_plugin_hardening_tests --test v17_s4_security_ed25519_sandbox_tests` |
+| **UI layers, tokens, A11y & hash integrity (`O701`–`O708`)** | Negative compiler & CLI checks across all 8 UI rules | `o701_blocks_upward_fsd_and_cross_slice_imports` through `o708_detects_tampered_generated_output` (`tests/ui_oracles_test.rs`) | `cargo test --test ui_oracles_test --test ui_e2e_comprehensive_test` |
+
+---
+
+## 2. Exact Scope of `O403` Interval & `QF_UFLIA` SMT Proofs
+
+Helonium does **not** claim general-purpose full-program verification (such as arbitrary nonlinear arithmetic or full functional equivalence proofs). Instead, `O403` targets high-value, decidable static checks:
+
+- **What it proves statically**:
+  - Integer interval bounds propagated through `requires`, branch guards (`if i < len`), and arithmetic operations.
+  - Difference-Bound Matrix (DBM) relational invariants (e.g., `i < buf.len()`, `end >= start`).
+  - `QF_UFLIA` collection constraints on `.len()`, `.is_empty()`, `.contains()`, and `.contains_key()`.
+- **What happens when a property cannot be decided statically**:
+  - If an access is provably out of bounds on all reachable paths, Sema rejects compilation (`O403`).
+  - If bounds are proven safe, runtime bounds checks are elided.
+  - If bounds remain undecidable statically, Helonium keeps runtime checks active rather than assuming safety.
+
+---
+
+## 3. Ed25519 Signatures vs. Runtime Isolation (`.hplug` & FFI)
+
+Cryptographic signing and runtime sandboxing solve two distinct problems:
+
+1. **Authenticity & Integrity (`Ed25519` + per-slice `BLAKE3`)**: Proves who built a `.hplug` capsule and that its native/WASM/GPU slices were not modified in transit. A valid signature alone does **not** make arbitrary code benign.
+2. **Compile-Time Confinement (`O502`, `O504`)**: Plugin sources compiled through `helo` are statically denied `sys::*` (`O504`) and restricted to the host capability mask declared for the plugin slot.
+3. **Runtime Quotas & Isolation**:
+   - `call_bounded` meters instruction ticks (`max_ticks`) and heap allocation (`max_bytes`) via `setjmp`/`longjmp` traps, and isolates `#[capabilities(pure)]` guests across invocations.
+   - `HELO_SANDBOX_WORKER` isolates plugin execution inside a separate OS worker process when untrusted third-party capsules are executed.
+4. **C FFI Trust Boundary**: `extern "C"` functions wrapped inside `#[capabilities(sys)]` / `#[capabilities(ffi)]` host adapters execute native foreign machine code under host OS privileges. Helonium quarantines foreign calls out of `domain/` and `*.unit.hl` (`O304`, `O307`, `O504`), but foreign C libraries remain outside Rust/Helonium borrow-checking guarantees once invoked.

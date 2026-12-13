@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::rate_limit_store::RateLimitStorePort;
+use ports::rate_limit_store::StoredCounters;
+use domain::rate_limiter::BlockReason;
+use domain::rate_limiter::CircuitState;
+use domain::rate_limiter::RateLimitPolicy;
+use domain::rate_limiter_service::RateLimiterService;
+
+pub struct InMemoryTestStore {
+    pub records: Map<str, StoredCounters>,
+    pub loads: i64,
+    pub saves: i64,
+}
+
+impl InMemoryTestStore {
+    pub fn new() -> InMemoryTestStore {
+        InMemoryTestStore {
+            records: Map::<str, StoredCounters>::new(),
+            loads: 0,
+            saves: 0,
+        }
+    }
+}
+
+impl RateLimitStorePort for InMemoryTestStore {
+    pub fn load_counters(&mut self, key: str) -> StoredCounters {
+        self.loads += 1;
+        self.records.get(key).unwrap_or(StoredCounters {
+            failure_count: 0,
+            window_hits: 0,
+            is_half_open: false,
+        })
+    }
+
+    pub fn save_counters(&mut self, key: str, counters: StoredCounters) -> bool {
+        self.saves += 1;
+        self.records.insert(key, counters);
+        true
+    }
+}
+
+fn svc_state_code(state: CircuitState) -> i64 {
+    match state {
+        CircuitState::Closed => 0,
+        CircuitState::HalfOpen => 1,
+        CircuitState::Open => 2,
+    }
+}
+
+fn svc_reason_code(reason: BlockReason) -> i64 {
+    match reason {
+        BlockReason::None => 0,
+        BlockReason::CircuitOpen => 1,
+        BlockReason::RateLimitExceeded => 2,
+    }
+}
+
+#[test]
+fn test_service_with_in_memory_store_port() {
+    let mut store = InMemoryTestStore::new();
+    let mut svc = RateLimiterService::wire(&mut store);
+    let policy = RateLimitPolicy { max_failures: 2, max_window_hits: 2 };
+
+    let r1 = svc.check_request("api:v1", policy);
+    assert_eq(r1.allowed, true);
+    assert_eq(r1.next_window_hits, 1);
+
+    let r2 = svc.check_request("api:v1", policy);
+    assert_eq(r2.allowed, true);
+    assert_eq(r2.next_window_hits, 2);
+
+    let r3 = svc.check_request("api:v1", policy);
+    assert_eq(r3.allowed, false);
+    assert_eq(svc_reason_code(r3.reason), 2);
+
+    assert_eq(svc.reset_window("api:v1"), true);
+    assert_eq(svc.check_request("api:v1", policy).allowed, true);
+
+    assert_eq(svc_state_code(svc.record_failure("api:v1", 2)), 0);
+    assert_eq(svc_state_code(svc.record_failure("api:v1", 2)), 2);
+    assert_eq(svc.check_request("api:v1", policy).allowed, false);
+
+    assert_eq(svc_state_code(svc.trigger_cooldown_probe("api:v1", 2)), 1);
+    assert_eq(svc_state_code(svc.record_success("api:v1", 2)), 0);
+    assert_eq(svc.check_request("api:v1", policy).allowed, true);
+    assert_eq(store.loads > 0, true);
+    assert_eq(store.saves > 0, true);
+}

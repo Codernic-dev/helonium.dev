@@ -41,6 +41,7 @@ export default defineConfig({
           { text: 'Getting Started (5-Min Tour)', link: '/guide/getting-started' },
           { text: 'Language Syntax', link: '/guide/language-syntax' },
           { text: 'Reproducible Benchmarks', link: '/guide/benchmarks' },
+          { text: 'AI Coding Agent Benchmark', link: '/guide/ai-agent-benchmark' },
         ],
       },
       {
@@ -49,6 +50,7 @@ export default defineConfig({
         items: [
           { text: 'Capabilities & Clean Architecture', link: '/guide/capabilities-and-architecture' },
           { text: 'Security, Signing & Sandboxing', link: '/guide/security-and-sandboxing' },
+          { text: 'Security, Proofs & Test Matrix', link: '/guide/security-and-proofs-matrix' },
           { text: 'Oracles Reference (O001–O708)', link: '/guide/oracles-reference' },
           { text: 'AI Agents, Typed Holes & Traces', link: '/guide/ai-dna-and-rlvr' },
         ],

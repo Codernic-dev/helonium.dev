@@ -1,0 +1,13 @@
+use ports::notifier::NotifierPort;
+
+pub struct ConsoleNotifier {
+    pub sent: i64,
+}
+
+impl NotifierPort for ConsoleNotifier {
+    pub fn notify(&mut self, msg: str) -> bool {
+        println(msg);
+        self.sent += 1;
+        true
+    }
+}

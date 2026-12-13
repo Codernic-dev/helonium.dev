@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0
+#[capabilities(pure)]
+fn fill_weights(rows: i64, stride: i64) -> Bytes {
+    let mut wb = Bytes::with_capacity(rows * stride);
+    let mut r = 0;
+    while r < rows {
+        let mut b = 0;
+        while b < stride {
+            let mut byte = 0;
+            let mut s = 0;
+            let mut mul = 1;
+            while s < 4 {
+                byte += ((r * 13 + (b * 4 + s) * 7) % 3) * mul;
+                mul *= 4;
+                s += 1;
+            }
+            wb.push(byte);
+            b += 1;
+        }
+        r += 1;
+    }
+    wb
+}
+
+#[capabilities(pure)]
+fn fill_inputs(cols: i64) -> Bytes {
+    let mut xb = Bytes::with_capacity(cols);
+    let mut c = 0;
+    while c < cols {
+        xb.push((c * 11 % 200) - 100);
+        c += 1;
+    }
+    xb
+}
+
+#[capabilities(time, stdio)]
+fn run_matvec_case(rows: i64, cols: i64, iters: i64) -> i64 {
+    let stride = cols / 4;
+    let wb = fill_weights(rows, stride);
+    let xb = fill_inputs(cols);
+    let mut ob = Bytes::with_capacity(rows * 4);
+    let mut k = 0;
+    while k < rows * 4 {
+        ob.push(0);
+        k += 1;
+    }
+    let ws = wb.as_slice();
+    let xs = xb.as_i8_slice();
+    let t0 = time::monotonic_ns();
+    let mut it = 0;
+    while it < iters {
+        simd::ternary_matvec(ws, xs, ob.as_mut_i32_slice(), rows, cols);
+        it += 1;
+    }
+    let dt_ns = time::monotonic_ns() - t0;
+    let ro = ob.as_i32_slice();
+    let mut acc = 0;
+    let mut r = 0;
+    while r < rows {
+        acc += ro.get(r).to_i64();
+        r += 1;
+    }
+    assert_eq(acc != 0, true);
+    println(dt_ns);
+    dt_ns
+}
+
+#[capabilities(time, stdio)]
+fn main() -> i64 {
+    run_matvec_case(256, 1024, 400);
+    run_matvec_case(1024, 2048, 50);
+    run_matvec_case(2048, 4096, 20);
+    0
+}

@@ -1,0 +1,12 @@
+use ports::notifier::NotifierPort;
+
+pub mock NotifierMock for NotifierPort {
+    pub calls: i64,
+    pub last_msg: str,
+
+    pub fn notify(&mut self, msg: str) -> bool {
+        self.calls += 1;
+        self.last_msg = msg;
+        true
+    }
+}

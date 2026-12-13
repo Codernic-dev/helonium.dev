@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+use ports::api_key_port::KeyAuditPort;
+
+pub struct ApiKeyStore {
+    key: Secret<str>,
+}
+
+impl ApiKeyStore {
+    #[pure]
+    pub fn new(key: Secret<str>) -> ApiKeyStore {
+        ApiKeyStore { key: key }
+    }
+
+    #[pure]
+    pub fn validate_key(&self) -> bool {
+        let raw = self.key.expose_for_auth();
+        raw.starts_with("key_") && raw.len() >= 16
+    }
+
+    #[pure]
+    pub fn build_redacted_audit(&self, service_name: str) -> str
+        requires service_name.len() > 0
+        ensures result.len() > 0
+    {
+        let mut status = "invalid";
+        if self.validate_key() {
+            status = "valid";
+        }
+        "service=" + service_name + ";key=[REDACTED];status=" + status
+    }
+}
+
+pub service ApiKeyAuditService {
+    inject audit_port: &mut KeyAuditPort,
+}
+
+impl ApiKeyAuditService {
+    pub fn audit_key(&mut self, store: &ApiKeyStore, service_name: str) -> bool
+        requires service_name.len() > 0
+    {
+        let entry = store.build_redacted_audit(service_name);
+        self.audit_port.record_audit(entry)
+    }
+}

@@ -1,0 +1,18 @@
+use adapters::console_notifier::ConsoleNotifier;
+use adapters::in_memory_account_repo::InMemoryAccountRepo;
+use domain::onboarding::OnboardingService;
+use domain::transfer::TransferService;
+use ports::account_repo::AccountRepo;
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+
+    let mut repo = InMemoryAccountRepo::new();
+    let _ = repo.save_balance(1, 500);
+    let _ = repo.save_balance(2, 100);
+    let mut xfer = TransferService::wire(&mut repo);
+    let res = xfer.transfer(1, 2, 150);
+    assert_eq(res.is_ok(), true);
+}

@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
+pub port KeyAuditPort {
+    fn record_audit(&mut self, entry: str) -> bool requires entry.len() > 0;
+}

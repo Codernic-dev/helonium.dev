@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::rate_limit_store::RateLimitStorePort;
+use ports::rate_limit_store::StoredCounters;
+
+pub struct MemoryRateLimitStore {
+    pub records: Map<str, StoredCounters>,
+    pub load_calls: i64,
+    pub save_calls: i64,
+}
+
+impl MemoryRateLimitStore {
+    pub fn new() -> MemoryRateLimitStore {
+        MemoryRateLimitStore {
+            records: Map::<str, StoredCounters>::new(),
+            load_calls: 0,
+            save_calls: 0,
+        }
+    }
+}
+
+impl RateLimitStorePort for MemoryRateLimitStore {
+    pub fn load_counters(&mut self, key: str) -> StoredCounters {
+        self.load_calls += 1;
+        self.records.get(key).unwrap_or(StoredCounters {
+            failure_count: 0,
+            window_hits: 0,
+            is_half_open: false,
+        })
+    }
+
+    pub fn save_counters(&mut self, key: str, counters: StoredCounters) -> bool {
+        self.save_calls += 1;
+        self.records.insert(key, counters);
+        true
+    }
+}

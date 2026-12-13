@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+use ports::api_key_port::KeyAuditPort;
+
+pub fn seal_api_key(raw: str) -> Secret<str> {
+    Secret::seal(raw)
+}
+
+pub fn load_api_key_env(var_name: str) -> Secret<str> {
+    argon::secret_env(var_name)
+}
+
+pub struct ConsoleKeyAuditAdapter {
+    pub recorded: i64,
+    pub last_entry: str,
+}
+
+impl KeyAuditPort for ConsoleKeyAuditAdapter {
+    pub fn record_audit(&mut self, entry: str) -> bool {
+        println(entry);
+        self.recorded += 1;
+        self.last_entry = entry;
+        true
+    }
+}

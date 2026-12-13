@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+pub port AccountRepo {
+    fn get_balance(&self, id: i64) -> Result<i64, str>;
+    fn save_balance(&mut self, id: i64, bal: i64) -> Result<bool, str>;
+}

@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::window::window_checksum;
+
+fn make_sample_bytes() -> Bytes {
+    let mut buf = Bytes::with_capacity(5);
+    buf.push(10);
+    buf.push(20);
+    buf.push(30);
+    buf.push(40);
+    buf.push(255);
+    buf
+}
+
+#[test]
+fn test_window_checksum_valid_ranges() {
+    let buf = make_sample_bytes();
+    let slice = buf.as_slice();
+    assert_eq(window_checksum(slice, 0, 5).unwrap_or(-1), 355);
+    assert_eq(window_checksum(slice, 1, 3).unwrap_or(-1), 90);
+    assert_eq(window_checksum(slice, 4, 1).unwrap_or(-1), 255);
+    assert_eq(window_checksum(slice, 0, 0).unwrap_or(-1), 0);
+    assert_eq(window_checksum(slice, 5, 0).unwrap_or(-1), 0);
+}
+
+#[test]
+fn test_window_checksum_empty_slice() {
+    let empty = Bytes::with_capacity(0);
+    let slice = empty.as_slice();
+    assert_eq(window_checksum(slice, 0, 0).unwrap_or(-1), 0);
+    assert_eq(window_checksum(slice, 0, 1).is_none(), true);
+    assert_eq(window_checksum(slice, 1, 0).is_none(), true);
+}
+
+#[test]
+fn test_window_checksum_invalid_ranges() {
+    let buf = make_sample_bytes();
+    let slice = buf.as_slice();
+    assert_eq(window_checksum(slice, -1, 2).is_none(), true);
+    assert_eq(window_checksum(slice, 1, -1).is_none(), true);
+    assert_eq(window_checksum(slice, -1, -1).is_none(), true);
+    assert_eq(window_checksum(slice, 6, 0).is_none(), true);
+    assert_eq(window_checksum(slice, 5, 1).is_none(), true);
+    assert_eq(window_checksum(slice, 3, 3).is_none(), true);
+    assert_eq(window_checksum(slice, 2, 9223372036854775807).is_none(), true);
+}

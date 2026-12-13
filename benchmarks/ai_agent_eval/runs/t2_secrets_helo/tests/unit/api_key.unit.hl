@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0
+use adapters::api_key_adapter::seal_api_key;
+use domain::api_key::ApiKeyAuditService;
+use domain::api_key::ApiKeyStore;
+use ports::api_key_port::KeyAuditPort;
+
+struct InMemoryKeyAuditSink {
+    calls: i64,
+    last_entry: str,
+}
+
+impl KeyAuditPort for InMemoryKeyAuditSink {
+    pub fn record_audit(&mut self, entry: str) -> bool {
+        self.calls += 1;
+        self.last_entry = entry;
+        true
+    }
+}
+
+#[test]
+fn test_validate_key_valid() {
+    let exact_min = ApiKeyStore::new(seal_api_key("key_0123456789ab"));
+    let longer = ApiKeyStore::new(seal_api_key("key_0123456789abcdef"));
+    assert_eq(exact_min.validate_key(), true);
+    assert_eq(longer.validate_key(), true);
+}
+
+#[test]
+fn test_validate_key_invalid() {
+    let short_key = ApiKeyStore::new(seal_api_key("key_1234567890a"));
+    let wrong_prefix = ApiKeyStore::new(seal_api_key("tok_0123456789abcdef"));
+    let empty_key = ApiKeyStore::new(seal_api_key(""));
+    assert_eq(short_key.validate_key(), false);
+    assert_eq(wrong_prefix.validate_key(), false);
+    assert_eq(empty_key.validate_key(), false);
+}
+
+#[test]
+fn test_build_redacted_audit() {
+    let secret_val = "key_super_secret_987654";
+    let valid_store = ApiKeyStore::new(seal_api_key(secret_val));
+    let valid_audit = valid_store.build_redacted_audit("payments");
+    assert_eq(valid_audit.contains("payments"), true);
+    assert_eq(valid_audit.contains("[REDACTED]"), true);
+    assert_eq(valid_audit.contains("status=valid"), true);
+    assert_eq(valid_audit.contains("super_secret"), false);
+    assert_eq(valid_audit.contains(secret_val), false);
+
+    let bad_val = "bad_secret_token_value";
+    let bad_store = ApiKeyStore::new(seal_api_key(bad_val));
+    let bad_audit = bad_store.build_redacted_audit("auth");
+    assert_eq(bad_audit.contains("auth"), true);
+    assert_eq(bad_audit.contains("[REDACTED]"), true);
+    assert_eq(bad_audit.contains("status=invalid"), true);
+    assert_eq(bad_audit.contains(bad_val), false);
+}
+
+#[test]
+fn test_audit_service_records_redacted_entry() {
+    let raw_key = "key_live_token_abcdef12";
+    let store = ApiKeyStore::new(seal_api_key(raw_key));
+    let mut sink = InMemoryKeyAuditSink { calls: 0, last_entry: "" };
+    let mut svc = ApiKeyAuditService::wire(&mut sink);
+    assert_eq(svc.audit_key(&store, "gateway"), true);
+    assert_eq(sink.calls, 1);
+    assert_eq(sink.last_entry.contains("gateway"), true);
+    assert_eq(sink.last_entry.contains("[REDACTED]"), true);
+    assert_eq(sink.last_entry.contains(raw_key), false);
+}

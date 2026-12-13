@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::stepper_port::StepPolicyPort;
+
+pub struct StepOutcome {
+    pub steps_executed: i64,
+    pub remaining_depth: i64,
+    pub remaining_budget: i64,
+    pub stopped_on_depth: bool,
+    pub stopped_on_budget: bool,
+}
+
+pub service AgentStepperService {
+    inject policy: &mut StepPolicyPort,
+}
+
+impl AgentStepperService {
+    pub fn execute(&mut self, depth: i64, budget_tokens: i64) -> StepOutcome {
+        let mut rem_depth = clamp_non_negative(depth);
+        let mut rem_budget = clamp_non_negative(budget_tokens);
+        let mut steps: i64 = 0;
+        let mut stopped_budget = rem_budget == 0;
+        while rem_depth > 0 && rem_budget > 0 {
+            let cost = self.policy.step_cost(rem_depth, rem_budget);
+            if cost <= 0 || cost > rem_budget {
+                stopped_budget = true;
+                break;
+            }
+            rem_depth -= 1;
+            rem_budget -= cost;
+            steps += 1;
+        }
+        if rem_budget == 0 {
+            stopped_budget = true;
+        }
+        StepOutcome { steps_executed: steps, remaining_depth: rem_depth, remaining_budget: rem_budget, stopped_on_depth: rem_depth == 0, stopped_on_budget: stopped_budget }
+    }
+}
+
+#[pure]
+fn clamp_non_negative(value: i64) -> i64
+    ensures result >= 0 {
+    if value < 0 {
+        0
+    } else {
+        value
+    }
+}
+
+#[pure]
+pub fn run_steps(depth: i64, budget_tokens: i64) -> i64
+    ensures result >= 0 {
+    if depth <= 0 || budget_tokens <= 0 {
+        return 0;
+    }
+    let mut rem_depth = depth;
+    let mut rem_budget = budget_tokens;
+    let mut steps: i64 = 0;
+    while rem_depth > 0 && rem_budget > 0 {
+        rem_depth -= 1;
+        rem_budget -= 1;
+        steps += 1;
+    }
+    steps
+}
+
+#[pure]
+pub fn run_steps_with_cost(depth: i64, budget_tokens: i64, cost_per_step: i64) -> StepOutcome {
+    let mut rem_depth = clamp_non_negative(depth);
+    let mut rem_budget = clamp_non_negative(budget_tokens);
+    let mut steps: i64 = 0;
+    if rem_depth > 0 && cost_per_step > 0 {
+        while rem_depth > 0 && rem_budget >= cost_per_step {
+            rem_depth -= 1;
+            rem_budget -= cost_per_step;
+            steps += 1;
+        }
+    }
+    StepOutcome { steps_executed: steps, remaining_depth: rem_depth, remaining_budget: rem_budget, stopped_on_depth: rem_depth == 0, stopped_on_budget: rem_budget < cost_per_step || rem_budget == 0 }
+}
