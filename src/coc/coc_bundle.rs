@@ -59,7 +59,7 @@ fn collect_files(dir: &Path, root: &Path, out: &mut Vec<(String, PathBuf)>) -> R
     for entry in rd.flatten() {
         let p = entry.path();
         let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if name.starts_with('.') || name == "target" || name == "build" { continue; }
+        if name.starts_with('.') || name == "target" || name == "build" || name.ends_with(".cpk") || name.ends_with(".caf") { continue; }
         if p.is_dir() {
             collect_files(&p, root, out)?;
         } else if p.is_file() {

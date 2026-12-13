@@ -20,8 +20,10 @@ jobs:
           components: clippy
       - name: Clippy zero-warnings check
         run: cargo clippy --all-targets -- -D warnings
+      - name: Build companion migrator (helo-migrate)
+        run: cargo build --manifest-path tools/helo-migrate/Cargo.toml
       - name: Compiler & runtime test suite
-        run: cargo test --no-fail-fast -- --test-threads=8
+        run: HELO_PACKAGES_DIR="$PWD/packages" cargo test --no-fail-fast -- --test-threads=8
       - name: Companion migrator tests (helo-migrate)
         run: cargo test --manifest-path tools/helo-migrate/Cargo.toml --no-fail-fast
       - name: Verify showcase binary size & helo-agent tests
