@@ -29,13 +29,17 @@ jobs:
       - name: Security, Ed25519, Sandbox & Proofs Conformance Gate
         run: |
           cargo test --test v04_sovereign_tests --test v095_cap_sys_tests --test v16_p1_plugin_hardening_tests --test v17_s4_security_ed25519_sandbox_tests --test v20_relational_proofs_tests --test v26_mcp_gateway_tests --no-fail-fast
-      - name: Verify showcase binary size, MCP gateway & helo-agent tests
+      - name: Verify showcase, MCP gateway, SaaS fullstack & helo-agent
         run: |
-          cargo build --release --bin helo
+          cargo build --release --bin helo --bin helo-host
+          ./target/release/helo version --json
           ./target/release/helo build examples/showcase.hl --release -o /tmp/showcase
           ls -lh /tmp/showcase
-          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n' | ./target/release/helo mcp | grep -q "helonium-agent-gateway"
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n' | ./target/release/helo mcp --read-only | grep -q '"readOnly":true'
           ./target/release/helo test packages/helo-agent --unit
+          HELO_PACKAGES_DIR="$PWD/packages" ./target/release/helo check examples/saas_platform/backend --json
+          HELO_PACKAGES_DIR="$PWD/packages" ./target/release/helo test examples/saas_platform/backend --all
+          (cd examples/saas_platform/frontend && HELO_PACKAGES_DIR="$PWD/../../../packages" ../../../target/release/helo ui verify . --json)
 
   wiki-and-editors:
     name: VitePress Wiki & Tree-sitter C11

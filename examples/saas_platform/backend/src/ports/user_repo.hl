@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port UserRepoPort {
+    fn save_user(&mut self, email: str, role: str, pw_hash: str) -> i64 requires email.len() > 3 && pw_hash.len() > 0;
+    fn user_role(&self, email: str) -> str;
+    fn check_password_hash(&self, email: str) -> str;
+    fn project_count(&self) -> i64 ensures result >= 0;
+    fn create_project(&mut self, owner: str, title: str) -> i64 requires title.len() > 0;
+}

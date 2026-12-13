@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::console_notifier::ConsoleNotifier;
+use adapters::db_user_repo::DbUserRepo;
+use adapters::http_api::handle_http_request;
+use adapters::mem_session_store::MemSessionStore;
+use domain::auth_service::SaasAuthService;
+use domain::onboarding::OnboardingService;
+
+#[capabilities(net, db, stdio, sys)]
+fn main() -> i64 {
+    let mut notifier = ConsoleNotifier { sent: 0 };
+    let mut onboarding = OnboardingService::wire(&mut notifier);
+    assert_eq(onboarding.welcome("Helonium SaaS"), true);
+
+    let mut repo = DbUserRepo::open_memory(":memory:");
+    let mut sessions = MemSessionStore::new();
+    let mut auth = SaasAuthService::wire(&mut repo, &mut sessions);
+
+    let r_uid = auth.register_user("admin@acme.dev", "admin", "digest_admin_v1");
+    assert_eq(r_uid.is_ok(), true);
+
+    let secret_dig = Secret::seal("digest_admin_v1");
+    let tok_res = auth.login_with_hash("admin@acme.dev", secret_dig, "digest_admin_v1");
+    let token = match tok_res {
+        Result::Ok(t) => t,
+        Result::Err(_) => "",
+    };
+    let res = handle_http_request(&mut auth, "POST", "/api/projects", token, "Billing Core");
+    assert_eq(res, "{\"ok\":true,\"project_id\":1}");
+    0
+}

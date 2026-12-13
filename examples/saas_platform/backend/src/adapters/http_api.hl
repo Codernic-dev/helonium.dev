@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::auth_service::SaasAuthService;
+
+#[capabilities(net, db)]
+pub fn handle_http_request(svc: &mut SaasAuthService, method: str, path: str, token: str, arg: str) -> str {
+    if method == "GET" && path == "/health" {
+        return "{\"status\":\"ok\",\"service\":\"saas_platform\"}";
+    }
+    if method == "POST" && path == "/api/projects" {
+        return match svc.create_project(token, arg) {
+            Result::Ok(pid) => "{\"ok\":true,\"project_id\":" + to_str(pid) + "}",
+            Result::Err(e) => "{\"ok\":false,\"error\":\"" + e + "\"}",
+        };
+    }
+    if method == "GET" && path == "/api/billing/check" {
+        let allowed = svc.allow_billing(token);
+        return "{\"ok\":" + (if allowed { "true" } else { "false" }) + "}";
+    }
+    "{\"ok\":false,\"error\":\"not_found\"}"
+}
+
+#[capabilities(net, db)]
+pub fn serve_requests_once(addr: str, svc: &mut SaasAuthService, max_reqs: i64) -> i64 {
+    let srv = Server::bind(addr);
+    let mut handled = 0;
+    while handled < max_reqs {
+        let req = srv.accept();
+        let body = handle_http_request(svc, req.method(), req.path(), req.header("authorization"), req.body());
+        req.respond_json(200, body);
+        handled += 1;
+    }
+    handled
+}

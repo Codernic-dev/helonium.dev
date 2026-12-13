@@ -1,0 +1,17 @@
+use helo_ui::tokens::*;
+use helo_ui::node::*;
+use helo_ui::state::*;
+
+pub struct HeaderProps { pub title: str, pub status: AsyncState<i64, str> }
+
+#[component(organism)]
+pub fn header_banner(props: HeaderProps) -> VNode requires props.title.len() > 0 {
+    let title = props.title;
+    match props.status {
+        AsyncState::Idle => text("Ready", ColorToken::Neutral500),
+        AsyncState::Loading => text("Loading", ColorToken::Primary500),
+        AsyncState::Empty => text("Empty", ColorToken::Neutral400),
+        AsyncState::Ready(_n) => stack2(StyleSpec::card_surface(), text(title, ColorToken::Neutral900), button("Continue", A11yProps::label("Continue"))),
+        AsyncState::Failed(err) => text(err, ColorToken::Error500),
+    }
+}

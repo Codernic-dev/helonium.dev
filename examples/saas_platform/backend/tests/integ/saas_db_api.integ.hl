@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::db_user_repo::DbUserRepo;
+use adapters::http_api::handle_http_request;
+use adapters::mem_session_store::MemSessionStore;
+use domain::auth_service::SaasAuthService;
+
+#[test]
+#[capabilities(db, net, sys)]
+fn test_db_and_http_handler_integration() {
+    let mut repo = DbUserRepo::open_memory(":memory:");
+    let mut sess = MemSessionStore::new();
+    let mut svc = SaasAuthService::wire(&mut repo, &mut sess);
+
+    assert_eq(svc.register_user("lead@acme.dev", "member", "pw_lead").is_ok(), true);
+    assert_eq(svc.register_user("lead@acme.dev", "member", "pw_lead").is_err(), true);
+
+    let bad = svc.login_with_hash("lead@acme.dev", Secret::seal("wrong"), "pw_lead");
+    assert_eq(bad.is_err(), true);
+
+    let tok = match svc.login_with_hash("lead@acme.dev", Secret::seal("pw_lead"), "pw_lead") {
+        Result::Ok(t) => t,
+        Result::Err(_) => "",
+    };
+    let created = handle_http_request(&mut svc, "POST", "/api/projects", tok, "API Gateway");
+    assert_eq(created, "{\"ok\":true,\"project_id\":1}");
+    let billing = handle_http_request(&mut svc, "GET", "/api/billing/check", tok, "");
+    assert_eq(billing, "{\"ok\":false}");
+}

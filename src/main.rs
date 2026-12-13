@@ -28,7 +28,13 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if args[0] == "-V" || args[0] == "--version" || args[0] == "version" {
-        println!("Helonium (helo) v{}", env!("CARGO_PKG_VERSION"));
+        let ver = env!("CARGO_PKG_VERSION");
+        let sha = option_env!("HELO_GIT_SHA").unwrap_or("source");
+        if args.iter().any(|a| a == "--json") {
+            println!("{{\"name\":\"helo\",\"version\":\"{ver}\",\"git_sha\":\"{sha}\"}}");
+        } else {
+            println!("Helonium (helo) v{ver} ({sha})");
+        }
         return ExitCode::SUCCESS;
     }
     match args[0].as_str() {
@@ -74,7 +80,7 @@ fn print_help() {
             "  helo fmt    [path] [--check]                              Canonical deterministic formatting\n",
             "  helo ast    <path> [--json | --from-json]                 Export/import canonical AST JSON\n",
             "  helo lsp                                                  Zero-dependency JSON-RPC 2.0 language server\n",
-            "  helo mcp                                                  Model Context Protocol (MCP) agent gateway server\n",
+            "  helo mcp [--read-only]                                    Model Context Protocol (MCP) agent gateway server\n",
             "  helo oracle [path] [--json]                               Full Clean-Architecture, capability & structure audit\n",
             "  helo init   <dir>  [--lib | --app]                        Scaffold a Clean-Architecture project\n",
             "  helo pack   [path] [--cpk | --caf] [-o out]               Build deterministic BLAKE3 bundle\n",

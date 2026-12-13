@@ -1,0 +1,5 @@
+{
+  "name": "saas_platform_backend",
+  "version": "0.1.0",
+  "capabilities": ["net", "db", "stdio", "rng", "sys"]
+}

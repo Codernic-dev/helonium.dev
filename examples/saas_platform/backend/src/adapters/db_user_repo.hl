@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::user_repo::UserRepoPort;
+
+pub struct DbUserRepo {
+    pub db: Db,
+    pub next_user_id: i64,
+    pub next_proj_id: i64,
+}
+
+impl DbUserRepo {
+    #[capabilities(db)]
+    pub fn open_memory(path: str) -> DbUserRepo {
+        let mut db = Db::open(path);
+        db.exec("DROP TABLE IF EXISTS saas_users");
+        db.exec("DROP TABLE IF EXISTS saas_projects");
+        db.exec("CREATE TABLE saas_users (id INT, email TEXT, role TEXT, pw_hash TEXT)");
+        db.exec("CREATE TABLE saas_projects (id INT, owner TEXT, title TEXT)");
+        DbUserRepo { db: db, next_user_id: 1, next_proj_id: 1 }
+    }
+}
+
+impl UserRepoPort for DbUserRepo {
+    #[capabilities(db)]
+    pub fn save_user(&mut self, email: str, role: str, pw_hash: str) -> i64 {
+        let existing = self.db.kv_get("user_role:" + email);
+        if existing.len() > 0 {
+            return 0;
+        }
+        let uid = self.next_user_id;
+        self.next_user_id += 1;
+        self.db.kv_set("user_role:" + email, role);
+        self.db.kv_set("user_hash:" + email, pw_hash);
+        self.db.exec(
+            "INSERT INTO saas_users VALUES (" + to_str(uid) + ", '" + email + "', '" + role + "', '" + pw_hash + "')"
+        );
+        uid
+    }
+
+    #[capabilities(db)]
+    pub fn user_role(&self, email: str) -> str {
+        self.db.kv_get("user_role:" + email)
+    }
+
+    #[capabilities(db)]
+    pub fn check_password_hash(&self, email: str) -> str {
+        self.db.kv_get("user_hash:" + email)
+    }
+
+    #[capabilities(db)]
+    pub fn project_count(&self) -> i64 {
+        let rows = self.db.query("SELECT id FROM saas_projects");
+        rows.len()
+    }
+
+    #[capabilities(db)]
+    pub fn create_project(&mut self, owner: str, title: str) -> i64 {
+        let pid = self.next_proj_id;
+        self.next_proj_id += 1;
+        self.db.exec(
+            "INSERT INTO saas_projects VALUES (" + to_str(pid) + ", '" + owner + "', '" + title + "')"
+        );
+        pid
+    }
+}

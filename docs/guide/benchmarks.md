@@ -10,7 +10,7 @@ Every performance figure on this page was executed directly on real hardware usi
   - `rustc 1.99.0-nightly` (`-C opt-level=3 -C target-cpu=native`, LLVM backend)
   - `gcc 16.2.1` (`-O3 -march=native`)
   - `go 1.27.5` (`-ldflags="-s -w"`)
-- **Methodology**: 5 runs per binary; internal monotonic nanosecond timers exclude process spawn overhead. Binaries are stripped (`strip`) for Rust/C/Go.
+- **Methodology**: 5 runs per binary; internal monotonic nanosecond timers exclude process spawn overhead. `strip` is executed symmetrically across **every** toolchain (including Helonium AOT hosted binaries; minimal sectionless ELFs like `examples/showcase.hl` are emitted pre-stripped at `4,643 B`).
 
 ---
 
@@ -24,14 +24,14 @@ Reproduce all rows below directly from a clean clone:
 
 | Benchmark | Toolchain | Cold Compile | Stripped Binary | Median Exec Time | Notes |
 | :--- | :--- | ---: | ---: | ---: | :--- |
-| **`fib42`** (recursive) | **Helonium AOT** | **6.11 ms** | 15,734,584 B | 965.718 ms | Links full static runtime for `time::` + `println` |
-| `fib42` (recursive) | Rust (`rustc -O3`) | 34.86 ms | 356,744 B | **424.461 ms** | LLVM aggressive recursion/inlining |
-| `fib42` (recursive) | C (`gcc -O3`) | 22.04 ms | 14,512 B | 430.314 ms | Dynamically linked `libc` |
-| `fib42` (recursive) | Go (`go build`) | 39.75 ms | 1,519,608 B | 758.909 ms | Go static runtime |
-| **`loop200m`** (200M iters) | **Helonium AOT** | **7.18 ms** | 15,734,584 B | 674.997 ms | Within ~17% of LLVM `-O3` at 5.2× faster compile |
-| `loop200m` (200M iters) | Rust (`rustc -O3`) | 37.42 ms | 357,320 B | 574.426 ms | LLVM `-O3` |
-| `loop200m` (200M iters) | C (`gcc -O3`) | 21.49 ms | 14,512 B | **499.048 ms** | GCC `-O3` |
-| `loop200m` (200M iters) | Go (`go build`) | 43.82 ms | 1,519,608 B | 606.653 ms | Go 1.27 |
+| **`fib42`** (recursive) | **Helonium AOT** | **7.74 ms** | 15,739,072 B | 1001.499 ms | Links full static runtime for `time::` + `println` |
+| `fib42` (recursive) | Rust (`rustc -O3`) | 49.49 ms | 356,744 B | **437.257 ms** | LLVM aggressive recursion/inlining |
+| `fib42` (recursive) | C (`gcc -O3`) | 53.23 ms | 14,512 B | 444.766 ms | Dynamically linked `libc` |
+| `fib42` (recursive) | Go (`go build`) | 91.65 ms | 1,519,608 B | 770.372 ms | Go static runtime |
+| **`loop200m`** (200M iters) | **Helonium AOT** | **7.96 ms** | 15,739,072 B | 696.523 ms | Within ~10–18% of Go / LLVM `-O3` |
+| `loop200m` (200M iters) | Rust (`rustc -O3`) | 42.38 ms | 357,320 B | 588.713 ms | LLVM `-O3` |
+| `loop200m` (200M iters) | C (`gcc -O3`) | 24.46 ms | 14,512 B | **521.091 ms** | GCC `-O3` |
+| `loop200m` (200M iters) | Go (`go build`) | 56.37 ms | 1,519,608 B | 629.610 ms | Go 1.27 |
 
 ### Multi-Size Packed Ternary MatVec (`simd::ternary_matvec` vs. Auto-Vectorized LUT `-O3`)
 
@@ -39,14 +39,14 @@ Comparing 2-bit packed ternary matrix-vector multiplication (`matvec.hl` vs. LUT
 
 | Toolchain | Cold Compile | `256×1024` (400 iters) | `1024×2048` (50 iters) | `2048×4096` (20 iters) |
 | :--- | ---: | ---: | ---: | ---: |
-| **Helonium AOT (`simd::ternary_matvec`)** | **7.39 ms** | **4.316 ms** | **4.198 ms** | **6.764 ms** |
-| **Rust (`rustc -O3 -C target-cpu=native`)** | 89.13 ms | 13.237 ms | 13.250 ms | 21.179 ms |
-| **C (`gcc -O3 -march=native`)** | 68.63 ms | 24.226 ms | 23.723 ms | 37.825 ms |
+| **Helonium AOT (`simd::ternary_matvec`)** | **7.37 ms** | **4.347 ms** | **4.348 ms** | **6.934 ms** |
+| **Rust (`rustc -O3 -C target-cpu=native`)** | 104.02 ms | 13.623 ms | 14.122 ms | 21.753 ms |
+| **C (`gcc -O3 -march=native`)** | 64.07 ms | 25.027 ms | 24.225 ms | 38.566 ms |
 
 **Key Takeaways**:
-- Helonium's zero-LLVM compiler builds AOT binaries in **6–7 ms** (5×–12× faster than `rustc -O3` on single files, 3×–9× faster than `gcc -O3`).
-- On scalar loop workloads (`loop200m`), Helonium reaches within **~11–17%** of Go and Rust `-O3`, while LLVM/GCC remain ~2.2× faster on deep uninlined recursion (`fib42`).
-- On packed 2-bit ternary weights (`matvec`), Helonium's native SIMD intrinsic sustains a **~3.1×** speedup over `rustc -C opt-level=3 -C target-cpu=native` LUT auto-vectorization across all three tested matrix sizes.
+- Helonium's zero-LLVM compiler builds AOT binaries in **7.3–8.0 ms** (5×–14× faster than `rustc -O3` on single files, 3×–8× faster than `gcc -O3`).
+- On scalar loop workloads (`loop200m`), Helonium reaches within **~10–18%** of Go and Rust `-O3`, while LLVM/GCC remain ~2.3× faster on deep uninlined recursion (`fib42`).
+- On packed 2-bit ternary weights (`matvec`), Helonium's dedicated SIMD intrinsic sustains a **~3.1×** speedup over `rustc -C opt-level=3 -C target-cpu=native` LUT auto-vectorization across all three tested matrix sizes (`matvec` measures two specialized kernel approaches rather than isolating scalar codegen alone).
 
 ---
 

@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::db_user_repo::DbUserRepo;
+use adapters::http_api::handle_http_request;
+use adapters::mem_session_store::MemSessionStore;
+use domain::auth_service::SaasAuthService;
+
+#[test]
+#[capabilities(db, net, sys)]
+fn test_saas_end_to_end_admin_lifecycle() {
+    let mut repo = DbUserRepo::open_memory(":memory:");
+    let mut sess = MemSessionStore::new();
+    let mut svc = SaasAuthService::wire(&mut repo, &mut sess);
+
+    assert_eq(handle_http_request(&mut svc, "GET", "/health", "", ""), "{\"status\":\"ok\",\"service\":\"saas_platform\"}");
+    assert_eq(svc.register_user("ceo@acme.dev", "admin", "pw_ceo").is_ok(), true);
+
+    let tok = match svc.login_with_hash("ceo@acme.dev", Secret::seal("pw_ceo"), "pw_ceo") {
+        Result::Ok(t) => t,
+        Result::Err(_) => "",
+    };
+    let billing = handle_http_request(&mut svc, "GET", "/api/billing/check", tok, "");
+    assert_eq(billing, "{\"ok\":true}");
+
+    let p1 = handle_http_request(&mut svc, "POST", "/api/projects", tok, "Core Infra");
+    assert_eq(p1, "{\"ok\":true,\"project_id\":1}");
+}

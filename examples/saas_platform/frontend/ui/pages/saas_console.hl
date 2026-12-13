@@ -1,0 +1,10 @@
+use helo_ui::tokens::*;
+use helo_ui::node::*;
+
+
+pub struct SaasConsoleProps { pub org_name: str, pub project_count: i64 }
+
+#[component(page)]
+pub fn saas_console(props: SaasConsoleProps) -> VNode requires props.org_name.len() > 0 {
+  card(StyleSpec::card_surface(), stack2(StyleSpec::plain(), text(props.org_name, ColorToken::Neutral900), button("Create Project", A11yProps::label("Create project"))))
+}

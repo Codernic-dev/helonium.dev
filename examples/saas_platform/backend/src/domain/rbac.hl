@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[pure]
+pub fn is_valid_role(role: str) -> bool {
+    role == "admin" || role == "member" || role == "viewer"
+}
+
+#[pure]
+pub fn can_create_project(role: str) -> bool {
+    role == "admin" || role == "member"
+}
+
+#[pure]
+pub fn can_manage_billing(role: str) -> bool {
+    role == "admin"
+}

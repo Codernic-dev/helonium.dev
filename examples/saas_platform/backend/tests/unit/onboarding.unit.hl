@@ -1,0 +1,12 @@
+use domain::onboarding::format_welcome;
+use domain::onboarding::OnboardingService;
+use mocks::notifier::NotifierMock;
+
+#[test]
+fn test_welcome_unit() {
+    assert_eq(format_welcome("Ada"), "Welcome, Ada");
+    let mut mock = NotifierMock { calls: 0, last_msg: "" };
+    let mut svc = OnboardingService::wire(&mut mock);
+    assert_eq(svc.welcome("Ada"), true);
+    assert_eq(mock.calls, 1);
+}

@@ -42,8 +42,9 @@ pub fn cmd_lsp(_args: &[String]) -> ExitCode {
     ExitCode::from(code as u8)
 }
 
-pub fn cmd_mcp(_args: &[String]) -> ExitCode {
-    let code = helonium::mcp::run_stdio();
+pub fn cmd_mcp(args: &[String]) -> ExitCode {
+    let read_only = args.iter().any(|a| a == "--read-only" || a == "--ro");
+    let code = helonium::mcp::run_stdio_with_mode(read_only);
     ExitCode::from(code as u8)
 }
 

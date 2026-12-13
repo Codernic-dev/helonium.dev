@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port SessionPort {
+    fn issue_token(&mut self, email: str, role: str) -> str requires email.len() > 0;
+    fn role_for_token(&self, token: str) -> str;
+    fn email_for_token(&self, token: str) -> str;
+}

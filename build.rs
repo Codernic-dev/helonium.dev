@@ -2,7 +2,22 @@ use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
+fn emit_git_sha() {
+    println!("cargo:rerun-if-changed=.git/HEAD");
+    let sha = Command::new("git")
+        .args(["rev-parse", "--short=12", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "source".to_string());
+    println!("cargo:rustc-env=HELO_GIT_SHA={sha}");
+}
+
 fn main() {
+    emit_git_sha();
     println!("cargo:rerun-if-changed=src/rt/gpu/metal_shim.m");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;

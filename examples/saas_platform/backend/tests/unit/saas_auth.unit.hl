@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::auth_service::SaasAuthService;
+use domain::rbac::*;
+use ports::session_port::SessionPort;
+use ports::user_repo::UserRepoPort;
+
+struct FakeRepo {
+    next_id: i64,
+    last_role: str,
+    last_hash: str,
+    proj_cnt: i64,
+}
+
+impl UserRepoPort for FakeRepo {
+    fn save_user(&mut self, _email: str, role: str, pw_hash: str) -> i64 {
+        self.next_id += 1;
+        self.last_role = role;
+        self.last_hash = pw_hash;
+        self.next_id
+    }
+
+    fn user_role(&self, _email: str) -> str {
+        self.last_role
+    }
+
+    fn check_password_hash(&self, _email: str) -> str {
+        self.last_hash
+    }
+
+    fn project_count(&self) -> i64 {
+        self.proj_cnt
+    }
+
+    fn create_project(&mut self, _owner: str, _title: str) -> i64 {
+        self.proj_cnt += 1;
+        self.proj_cnt
+    }
+}
+
+struct FakeSessions {
+    active_role: str,
+}
+
+impl SessionPort for FakeSessions {
+    fn issue_token(&mut self, _email: str, role: str) -> str {
+        self.active_role = role;
+        "tok_unit_" + role
+    }
+
+    fn role_for_token(&self, _token: str) -> str {
+        self.active_role
+    }
+
+    fn email_for_token(&self, _token: str) -> str {
+        "user@unit.dev"
+    }
+}
+
+#[test]
+fn test_rbac_policy_matrix() {
+    assert_eq(is_valid_role("admin"), true);
+    assert_eq(is_valid_role("member"), true);
+    assert_eq(is_valid_role("viewer"), true);
+    assert_eq(is_valid_role("root"), false);
+    assert_eq(can_create_project("viewer"), false);
+    assert_eq(can_create_project("member"), true);
+    assert_eq(can_manage_billing("member"), false);
+    assert_eq(can_manage_billing("admin"), true);
+}
+
+#[test]
+fn test_auth_service_blocks_viewer_mutations() {
+    let mut repo = FakeRepo { next_id: 0, last_role: "", last_hash: "", proj_cnt: 0 };
+    let mut sess = FakeSessions { active_role: "" };
+    let tok = sess.issue_token("view@acme.dev", "viewer");
+    let mut svc = SaasAuthService::wire(&mut repo, &mut sess);
+
+    let reg = svc.register_user("view@acme.dev", "viewer", "hash_view");
+    assert_eq(reg.is_ok(), true);
+
+    let denied = svc.create_project(tok, "Unauthorized");
+    assert_eq(denied.is_err(), true);
+    assert_eq(svc.allow_billing(tok), false);
+    assert_eq(svc.register_user("bad@acme.dev", "superuser", "h").is_err(), true);
+}

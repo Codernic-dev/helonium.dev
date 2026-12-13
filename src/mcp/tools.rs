@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
+use super::attest::build_attestation_json;
 use crate::fix::{apply_fixes_to_path, fix_summary_to_json};
 use crate::inspect::inspect_path_json;
 use crate::loader::BuildMode;
@@ -80,7 +81,33 @@ fn tool_oracle(args: Option<&JsonVal>) -> (bool, String) {
     }
 }
 
-fn tool_test(args: Option<&JsonVal>) -> (bool, String) {
+fn tool_fix(args: Option<&JsonVal>, read_only: bool) -> (bool, String) {
+    let target = arg_str(args, "path").unwrap_or(".");
+    let apply = arg_bool(args, "apply");
+    let confirm = arg_bool(args, "confirm");
+    if apply && read_only {
+        return (
+            true,
+            "{\"ok\":false,\"error\":\"MCP server running in --read-only mode; file mutations are disabled\"}".to_string(),
+        );
+    }
+    if apply && !confirm {
+        return (
+            true,
+            "{\"ok\":false,\"error\":\"helo_fix disk write requires both apply=true and confirm=true (omit apply for dry-run preview)\"}".to_string(),
+        );
+    }
+    let s = apply_fixes_to_path(Path::new(target), !(apply && confirm));
+    (!s.ok, fix_summary_to_json(&s))
+}
+
+fn tool_test(args: Option<&JsonVal>, read_only: bool) -> (bool, String) {
+    if read_only {
+        return (
+            true,
+            "{\"ok\":false,\"error\":\"MCP server running in --read-only mode; test code execution is disabled\"}".to_string(),
+        );
+    }
     let target = arg_str(args, "path").unwrap_or(".");
     let tier_flag = match arg_str(args, "tier").unwrap_or("all") {
         "unit" => "--unit",
@@ -138,20 +165,18 @@ fn tool_ui_verify(args: Option<&JsonVal>) -> (bool, String) {
     }
 }
 
-pub fn call_tool_json(name: &str, args: Option<&JsonVal>) -> Result<String, String> {
+pub fn call_tool_json(name: &str, args: Option<&JsonVal>, read_only: bool) -> Result<String, String> {
     let (is_error, payload) = match name {
         "helo_check" => tool_check(args),
         "helo_oracle" => tool_oracle(args),
-        "helo_fix" => {
-            let s = apply_fixes_to_path(Path::new(arg_str(args, "path").unwrap_or(".")), arg_bool(args, "dry_run"));
-            (!s.ok, fix_summary_to_json(&s))
-        }
-        "helo_test" => tool_test(args),
+        "helo_fix" => tool_fix(args, read_only),
+        "helo_test" => tool_test(args, read_only),
         "helo_inspect" => match inspect_path_json(Path::new(arg_str(args, "path").unwrap_or("."))) {
             Ok(j) => (false, j),
             Err(e) => (true, format!("{{\"ok\":false,\"error\":\"{}\"}}", escape_json_string(&e))),
         },
         "helo_ui_verify" => tool_ui_verify(args),
+        "helo_attestation" => build_attestation_json(arg_str(args, "path").unwrap_or(".")),
         _ => return Err(format!("unknown MCP tool `{name}`")),
     };
     Ok(format!(

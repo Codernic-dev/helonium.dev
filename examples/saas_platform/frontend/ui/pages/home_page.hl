@@ -1,0 +1,10 @@
+use helo_ui::tokens::*;
+use helo_ui::node::*;
+use widgets::header_banner::*;
+
+pub struct HomePageProps { pub heading: str }
+
+#[component(page)]
+pub fn home_page(props: HomePageProps) -> VNode {
+    stack(StyleSpec::plain(), text(props.heading, ColorToken::Primary500))
+}

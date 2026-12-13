@@ -1,0 +1,14 @@
+{
+  "name": "frontend",
+  "version": "0.1.0",
+  "capabilities": ["ui"],
+  "frontend": {
+    "backbone_dir": "ui",
+    "out_dir": "src/generated-ui",
+    "target": "react-ts",
+    "emitter": null,
+    "design_system": "@codernic/design-system",
+    "component_library": "@codernic/ui-components",
+    "registry": "ui-registry.json"
+  }
+}

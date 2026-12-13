@@ -1,0 +1,14 @@
+<component name="saas_console" level="page" layer="pages" requires="props.org_name.len() &gt; 0">
+  <props>
+    <prop name="org_name" type="str"/>
+    <prop name="project_count" type="i64"/>
+  </props>
+  <tree>
+    <card style="card_surface">
+      <stack style="plain">
+        <text expr="props.org_name" color="Neutral900"/>
+        <button text="Create Project" a11y="Create project"/>
+      </stack>
+    </card>
+  </tree>
+</component>

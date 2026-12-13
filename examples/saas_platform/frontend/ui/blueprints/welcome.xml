@@ -1,0 +1,11 @@
+<component name="welcome_card" level="organism" layer="widgets" requires="props.title.len() &gt; 0">
+  <props><prop name="title" type="str"/></props>
+  <tree>
+    <card style="card_surface">
+      <stack style="plain">
+        <text expr="props.title" color="Neutral900"/>
+        <button text="Get Started" a11y="Get started"/>
+      </stack>
+    </card>
+  </tree>
+</component>

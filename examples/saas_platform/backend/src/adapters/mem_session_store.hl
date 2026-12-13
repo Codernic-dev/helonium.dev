@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::session_port::SessionPort;
+
+pub struct MemSessionStore {
+    pub counter: i64,
+    pub roles: Map<str, str>,
+    pub emails: Map<str, str>,
+}
+
+impl MemSessionStore {
+    pub fn new() -> MemSessionStore {
+        MemSessionStore {
+            counter: 0,
+            roles: Map::new(),
+            emails: Map::new(),
+        }
+    }
+}
+
+impl SessionPort for MemSessionStore {
+    pub fn issue_token(&mut self, email: str, role: str) -> str {
+        self.counter += 1;
+        let tok = "tok_" + to_str(self.counter) + "_" + role;
+        self.roles.insert(tok, role);
+        self.emails.insert(tok, email);
+        tok
+    }
+
+    pub fn role_for_token(&self, token: str) -> str {
+        match self.roles.get(token) {
+            Option::Some(r) => r,
+            Option::None => "",
+        }
+    }
+
+    pub fn email_for_token(&self, token: str) -> str {
+        match self.emails.get(token) {
+            Option::Some(e) => e,
+            Option::None => "",
+        }
+    }
+}

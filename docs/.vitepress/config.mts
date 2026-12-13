@@ -80,6 +80,7 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: 'Authenticated API Service', link: '/use-cases/authenticated-api-service' },
+          { text: 'Fullstack SaaS Reference', link: '/use-cases/saas-fullstack-reference' },
           { text: 'Clean Architecture & Testing', link: '/use-cases/clean-architecture-and-testing' },
           { text: 'AI, SIMD Kernels & C FFI', link: '/use-cases/gpu-deming-ai-and-c-ffi' },
           { text: 'Agent Gateway (helo mcp)', link: '/tooling/agent-gateway-mcp' },

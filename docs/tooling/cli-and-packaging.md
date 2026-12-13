@@ -14,7 +14,8 @@ helo test   [path] [--unit | --integ | --e2e | --all | --mutate | --fuzz] [--jso
 helo fmt    [path] [--check]                               # Canonical deterministic formatting
 helo ast    <file.hl> [--json | --from-json]               # Canonical AST JSON round-trip
 helo lsp                                                   # Zero-dep JSON-RPC 2.0 Language Server
-helo mcp                                                   # Model Context Protocol (MCP) Agent Gateway
+helo mcp [--read-only]                                    # Model Context Protocol (MCP) Agent Gateway
+helo version [--json]                                      # Compiler version & baked git commit SHA
 helo oracle [path] [--compliance[=eu-ai-act,iso42001,nist]] [--json]
 helo init   <dir>  [--lib | --app]                         # Scaffold clean-architecture project
 helo pack   [path] [--cpk | --caf] [-o out]                # Deterministic BLAKE3 bundle

@@ -23,7 +23,15 @@ fn mcp_initialize_and_tools_list_return_gateway_metadata() {
     let list_resp = session
         .handle_message(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
         .expect("tools/list must respond");
-    for tool in ["helo_check", "helo_oracle", "helo_fix", "helo_test", "helo_inspect", "helo_ui_verify"] {
+    for tool in [
+        "helo_check",
+        "helo_oracle",
+        "helo_fix",
+        "helo_test",
+        "helo_inspect",
+        "helo_ui_verify",
+        "helo_attestation",
+    ] {
         assert!(list_resp.contains(tool), "missing MCP tool `{tool}`");
     }
 }
@@ -59,7 +67,7 @@ fn mcp_transport_supports_newline_and_content_length_framing() {
     assert_eq!(cl_mode, WireMode::ContentLength);
     assert_eq!(cl_msg, "{\"ok\":true}");
 
-    let err = call_tool_json("nonexistent_tool", None);
+    let err = call_tool_json("nonexistent_tool", None, false);
     assert!(err.is_err());
 }
 
@@ -68,9 +76,54 @@ fn mcp_oracle_reports_non_negotiable_security_and_configurable_tiers() {
     let payload = call_tool_json(
         "helo_oracle",
         parse_json_str(r#"{"path":"benchmarks/ai_agent_eval/runs/flash/t1_transfer_helo"}"#).as_ref(),
+        false,
     )
     .expect("helo_oracle must succeed");
     assert!(payload.contains("non_negotiable_security"));
     assert!(payload.contains("configurable_budgets"));
     assert!(payload.contains("O501-O504"));
+}
+
+#[test]
+fn mcp_read_only_and_confirm_guards_and_attestation() {
+    let mut ro = McpSession::new_read_only(true);
+    let init = ro
+        .handle_message(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
+        .unwrap();
+    assert!(init.contains("\"readOnly\":true"));
+
+    let blocked_test = call_tool_json(
+        "helo_test",
+        parse_json_str(r#"{"path":"benchmarks/ai_agent_eval/runs/flash/t1_transfer_helo"}"#).as_ref(),
+        true,
+    )
+    .unwrap();
+    assert!(blocked_test.contains("\"isError\":true"));
+    assert!(blocked_test.contains("--read-only"));
+
+    let blocked_fix = call_tool_json(
+        "helo_fix",
+        parse_json_str(r#"{"path":".","apply":true,"confirm":true}"#).as_ref(),
+        true,
+    )
+    .unwrap();
+    assert!(blocked_fix.contains("--read-only"));
+
+    let unconfirmed_fix = call_tool_json(
+        "helo_fix",
+        parse_json_str(r#"{"path":".","apply":true}"#).as_ref(),
+        false,
+    )
+    .unwrap();
+    assert!(unconfirmed_fix.contains("confirm=true"));
+
+    let attest = call_tool_json(
+        "helo_attestation",
+        parse_json_str(r#"{"path":"benchmarks/ai_agent_eval/runs/flash/t1_transfer_helo"}"#).as_ref(),
+        true,
+    )
+    .unwrap();
+    assert!(attest.contains("attestation_blake3"));
+    assert!(attest.contains("compiler_git_sha"));
+    assert!(attest.contains("git_commit"));
 }

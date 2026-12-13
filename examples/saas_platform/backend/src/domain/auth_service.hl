@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::rbac::*;
+use ports::session_port::SessionPort;
+use ports::user_repo::UserRepoPort;
+
+pub service SaasAuthService {
+    inject users: &mut UserRepoPort,
+    inject sessions: &mut SessionPort,
+}
+
+impl SaasAuthService {
+    pub fn register_user(&mut self, email: str, role: str, pw_hash: str) -> Result<i64, str>
+        requires email.len() > 3 && pw_hash.len() > 0
+    {
+        if !is_valid_role(role) {
+            return Result::Err("invalid role");
+        }
+        let id = self.users.save_user(email, role, pw_hash);
+        if id <= 0 {
+            return Result::Err("user already exists");
+        }
+        Result::Ok(id)
+    }
+
+    pub fn login_with_hash(&mut self, email: str, supplied_digest: Secret<str>, stored_digest: str) -> Result<str, str>
+        requires email.len() > 3 && stored_digest.len() > 0
+    {
+        let role = self.users.user_role(email);
+        if role.len() == 0 {
+            return Result::Err("unknown account");
+        }
+        if supplied_digest.expose_for_auth() != stored_digest {
+            return Result::Err("invalid credentials");
+        }
+        Result::Ok(self.sessions.issue_token(email, role))
+    }
+
+    pub fn create_project(&mut self, token: str, title: str) -> Result<i64, str>
+        requires title.len() > 0
+    {
+        let role = self.sessions.role_for_token(token);
+        if !can_create_project(role) {
+            return Result::Err("forbidden: insufficient role");
+        }
+        let owner = self.sessions.email_for_token(token);
+        Result::Ok(self.users.create_project(owner, title))
+    }
+
+    pub fn allow_billing(&self, token: str) -> bool {
+        let role = self.sessions.role_for_token(token);
+        can_manage_billing(role)
+    }
+}

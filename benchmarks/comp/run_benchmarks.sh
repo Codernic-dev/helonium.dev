@@ -32,9 +32,7 @@ measure_target() {
   t1=$(date +%s%N)
   compile_ms=$(awk "BEGIN { printf \"%.2f\", ($t1 - $t0) / 1000000 }")
 
-  if [[ "$lang" != "Helonium AOT" ]]; then
-    strip "$out_bin" 2>/dev/null || true
-  fi
+  strip "$out_bin" 2>/dev/null || true
   local bytes
   bytes=$(stat -c%s "$out_bin")
 
