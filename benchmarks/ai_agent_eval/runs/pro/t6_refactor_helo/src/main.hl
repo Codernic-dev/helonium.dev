@@ -1,0 +1,35 @@
+use adapters::console_notifier::ConsoleNotifier;
+use adapters::memory_invoice_ledger::MemoryInvoiceLedger;
+use domain::invoice_service::InvoiceService;
+use domain::invoice_split::prorate_line_items_by_ratio;
+use domain::onboarding::OnboardingService;
+
+fn run_invoice_flow() {
+    let mut amounts = Vec::<i64>::new();
+    amounts.push(3000);
+    amounts.push(1500);
+    let prorated = prorate_line_items_by_ratio(&amounts, 1, 3);
+    assert_eq(prorated.is_ok(), true);
+
+    let mut stage_weights = Vec::<i64>::new();
+    stage_weights.push(1);
+    stage_weights.push(1);
+    let mut line_weights = Vec::<i64>::new();
+    line_weights.push(2);
+    line_weights.push(1);
+
+    let mut ledger = MemoryInvoiceLedger { seq: 0, total_cents: 0, last_invoice_id: "" };
+    let mut inv_svc = InvoiceService::wire(&mut ledger);
+    let r1 = inv_svc.settle_invoice("INV-001", 1000, &line_weights, 0);
+    assert_eq(r1.is_ok(), true);
+    let r2 = inv_svc.settle_multi_stage("INV-002", 1000, &stage_weights, &line_weights, 1000);
+    assert_eq(r2.is_ok(), true);
+    assert_eq(inv_svc.total_settled_cents(), 2100);
+}
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+    run_invoice_flow();
+}

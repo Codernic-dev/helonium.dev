@@ -1,0 +1,33 @@
+use adapters::console_notifier::ConsoleNotifier;
+use adapters::webhook_seal::ConsoleAuditSeal;
+use adapters::webhook_seal::EnvWebhookKeyStore;
+use domain::onboarding::OnboardingService;
+use domain::webhook_verifier::WebhookVerifierService;
+use domain::webhook_verifier::WebhookWindow;
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+
+    let keys = EnvWebhookKeyStore {
+        env_var: "HELO_WEBHOOK_SECRET",
+        key_name: "wh_primary",
+    };
+    let mut audit = ConsoleAuditSeal { recorded: 0 };
+    let mut verifier = WebhookVerifierService::wire(&keys, &mut audit);
+    let summary: str = verifier.redacted_key_summary();
+    assert_eq(summary.contains("[REDACTED]"), true);
+
+    let payload: Bytes = Bytes::from_str("{\"event\":\"ping\"}");
+    let zero_hex: str = "0000000000000000000000000000000000000000000000000000000000000000";
+    let bad_tag: Bytes = Bytes::from_hex(zero_hex);
+    let win = WebhookWindow {
+        ts_sec: 1700000000,
+        now_sec: 1700000010,
+        max_skew_sec: 300,
+    };
+    assert_eq(verifier.verify(win, &payload, &bad_tag), false);
+    assert_eq(verifier.verify_hex(win, &payload, zero_hex), false);
+    assert_eq(audit.recorded, 2);
+}

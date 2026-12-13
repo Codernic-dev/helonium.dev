@@ -47,7 +47,15 @@ In Helonium, architectural and security rules are checked automatically inside t
 | `O603` | Target Capability Check | Portability Pass | Block `wasm32-web` manifests declaring host-only `sys`/`ffi` capabilities |
 | `O701`–`O708` | Helonium UI Oracles | UI Oracle Pass | Enforce FSD layers (`O701`), brick reuse (`O702`), tokens (`O703`), pure views (`O704`), exhaustive state matches (`O705`), `A11yProps` (`O706`), export schema (`O707`), BLAKE3 file integrity (`O708`) |
 
-## Deep Dive: Configuring Budgets, Proofs & Compliance
+## Deep Dive: Rule Hierarchy, Budgets & Compliance
+
+Helonium separates **non-negotiable safety invariants** from **project-configurable structural budgets** (exposed explicitly under `rule_tiers` in `helo oracle --json`):
+
+| Rule Tier | Oracles | Can `helo.toml` Relax It? |
+| :--- | :--- | :--- |
+| **Security, Anti-Cheat & Proofs** | `O101`, `O201`–`O203`, `O403`, `O501`–`O504` | **No — non-negotiable** (`helo.toml` cannot silence suppressions, stubs, hardcoded keys, secret leaks, or missing capabilities) |
+| **Architecture & Purity Boundaries** | `O301`–`O308`, `O401`–`O402`, `O601`–`O603`, `O701`–`O708` | **No** (enforced consistently across clean-architecture & UI projects) |
+| **Structural Size & Complexity Budgets** | `O001`–`O004` | **Yes (bounded)** — `max_file_lines` (`1..=400`), `max_fn_lines` (`1..=90`) |
 
 ### Configuring Structural Limits (`helo.toml`)
 

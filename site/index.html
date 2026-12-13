@@ -76,7 +76,7 @@
             <span class="pain-tag">Pain 03 · Toolchain Drag</span>
             <h3>Multi-minute builds break agent loops</h3>
             <p>Heavy LLVM toolchains and gigabyte dependency graphs slow down every compile-verify cycle for both humans and RLVR agents.</p>
-            <p class="fix-line"><strong>Helonium removes it:</strong> Pure Rust <code>std</code> compiler, sub-millisecond JIT, parallel verification (<code>helo check --json</code>), and tiny static executables (4.6 KB on <code>showcase.hl</code>).</p>
+            <p class="fix-line"><strong>Helonium removes it:</strong> Pure Rust <code>std</code> compiler, sub-millisecond JIT, parallel verification (<code>helo check --json</code>), and compact static binaries (4.6 KB minimal on <code>showcase.hl</code>; 1.3 MB–15.7 MB with full HTTP/DB/SIMD runtime).</p>
           </article>
         </div>
       </div>
@@ -100,7 +100,7 @@
           </article>
           <article class="card">
             <h3>3. Zero-LLVM Optimizer, RAII &amp; Mutation Testing</h3>
-            <p>Pure Rust <code>std</code> IR optimizer (<code>mem2reg</code>, <code>devirt</code>, <code>licm</code>, <code>bce</code>, <code>unroll</code>, linear-scan register allocator) and deterministic RAII drops emit ARM64, x86_64, and WASM32 directly—plus <code>??</code> typed holes, <code>helo lsp</code>, and isolated <code>helo test --mutate</code>.</p>
+            <p>Pure Rust <code>std</code> IR optimizer (<code>mem2reg</code>, <code>devirt</code>, <code>licm</code>, <code>bce</code>, <code>unroll</code>, linear-scan register allocator) and deterministic RAII drops emit ARM64, x86_64, and WASM32 directly—plus <code>??</code> typed holes, <code>helo lsp</code>, <code>helo mcp</code> agent gateway, and isolated <code>helo test --mutate</code>.</p>
           </article>
           <article class="card">
             <h3>4. Fullstack Runtime, SIMD Kernels &amp; Signed SDKs</h3>
@@ -187,7 +187,7 @@
         <div class="grid-2">
           <article class="card">
             <h3>Working Today</h3>
-            <p>Zero-LLVM native/WASM/GPU codegen with RAII &amp; IR optimizer, static compiler oracles (<code>O001</code>–<code>O708</code>, configurable in <code>helo.toml</code>), interval &amp; collection SMT checks, TLS/SSE/WebSocket server, PostgreSQL pools, <code>zip::</code>/<code>doc::</code>, SIMD/Metal 3 kernels, <code>helo ui</code>, <code>helo test --mutate</code>, and <code>helo lsp</code>. See <a href="./wiki/guide/benchmarks" style="color: var(--cyan);">Benchmarks</a>, <a href="./wiki/guide/ai-agent-benchmark" style="color: var(--cyan);">AI Agent Eval</a>, and <a href="./wiki/guide/security-and-proofs-matrix" style="color: var(--cyan);">Security Matrix</a>.</p>
+            <p>Zero-LLVM native/WASM/GPU codegen with RAII &amp; IR optimizer, non-negotiable security oracles &amp; configurable budgets (<code>O001</code>–<code>O708</code> in <code>helo.toml</code>), interval &amp; collection SMT checks, TLS/SSE/WebSocket server, PostgreSQL pools, <code>zip::</code>/<code>doc::</code>, SIMD/Metal 3 kernels, <code>helo ui</code>, <code>helo test --mutate</code>, <code>helo lsp</code>, and <code>helo mcp</code>. See <a href="./wiki/guide/benchmarks" style="color: var(--cyan);">Benchmarks</a>, <a href="./wiki/guide/ai-agent-benchmark" style="color: var(--cyan);">AI Agent Eval</a>, <a href="./wiki/tooling/agent-gateway-mcp" style="color: var(--cyan);">Agent Gateway (MCP)</a>, and <a href="./wiki/guide/security-and-proofs-matrix" style="color: var(--cyan);">Security Matrix</a>.</p>
           </article>
           <article class="card">
             <h3>Open-Core Source &amp; SDK Distribution</h3>

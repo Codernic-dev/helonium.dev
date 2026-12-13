@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::api_token::ApiToken;
+use ports::api_key_ports::AuthAuditPort;
+use ports::api_key_ports::SecretVaultPort;
+
+pub service AuthHeaderService {
+    inject vault: &SecretVaultPort,
+    inject audit: &mut AuthAuditPort,
+}
+
+impl AuthHeaderService {
+    pub fn build_header_from_secret(&mut self, secret: Secret<str>) -> Result<str, str> {
+        match ApiToken::from_secret(secret) {
+            Result::Ok(tok) => {
+                let _logged = self.audit.record_event("auth_header_ok: " + tok.redacted_header());
+                Result::<str, str>::Ok(tok.authorization_header_value())
+            }
+            Result::Err(err) => {
+                let _logged = self.audit.record_event("auth_header_rejected: " + err);
+                Result::<str, str>::Err(err)
+            }
+        }
+    }
+
+    pub fn build_header_from_env(&mut self, env_var: str) -> Result<str, str>
+        requires env_var.len() > 0
+    {
+        let sec = self.vault.load_secret_env(env_var);
+        self.build_header_from_secret(sec)
+    }
+
+    pub fn describe_token_safe(&mut self, secret: Secret<str>) -> Result<str, str> {
+        match ApiToken::from_secret(secret) {
+            Result::Ok(tok) => {
+                let redacted = tok.display_redacted();
+                let _logged = self.audit.record_event("token_inspected: " + redacted);
+                Result::<str, str>::Ok(redacted)
+            }
+            Result::Err(err) => {
+                let _logged = self.audit.record_event("token_rejected: " + err);
+                Result::<str, str>::Err(err)
+            }
+        }
+    }
+}

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://codernic.dev/schemas/manifest-v2.json",
+  "name": "t2_secrets_helo",
+  "version": "0.1.0",
+  "features": ["ockham"],
+  "capabilities": ["pure", "sys"],
+  "dependencies": {},
+  "oracles": {
+    "max_file_lines": 200,
+    "max_fn_lines": 40
+  }
+}

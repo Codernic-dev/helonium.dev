@@ -1,0 +1,31 @@
+use adapters::console_notifier::ConsoleNotifier;
+use adapters::webhook_adapter::ConsoleAuditAdapter;
+use adapters::webhook_adapter::EnvSigningKeyAdapter;
+use adapters::webhook_adapter::MemoryReplayAdapter;
+use domain::onboarding::OnboardingService;
+use domain::webhook::SealedSigningKey;
+use domain::webhook::WebhookVerifierService;
+use domain::webhook::format_signed_payload;
+use ports::webhook::SigningKeyPort;
+
+fn verify_webhook_boot() {
+    let keys = EnvSigningKeyAdapter { env_var: "HELO_WEBHOOK_SECRET" };
+    let mut replay = MemoryReplayAdapter { current_sec: 1700000100, seen: Set::new() };
+    let mut audit = ConsoleAuditAdapter { logged: 0 };
+    let payload = "{\"ok\":true}";
+    let sealed = SealedSigningKey::wrap(keys.load_key());
+    let tag = sealed.sign_message(format_signed_payload(1700000050, payload));
+    let mut svc = WebhookVerifierService::wire(&keys, &mut replay, &mut audit);
+    let ok = svc.verify("boot_001", 1700000050, 300, payload, tag);
+    assert_eq(ok.accepted, true);
+    assert_eq(ok.key_label, keys.key_label());
+    let bad = svc.verify("boot_002", 1700000050, 300, payload, "invalid");
+    assert_eq(bad.accepted, false);
+}
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+    verify_webhook_boot();
+}

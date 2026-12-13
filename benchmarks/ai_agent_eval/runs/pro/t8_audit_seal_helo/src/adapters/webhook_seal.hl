@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+use ports::webhook_seal::AuditSealPort;
+use ports::webhook_seal::WebhookKeyPort;
+
+pub struct EnvWebhookKeyStore {
+    pub env_var: str,
+    pub key_name: str,
+}
+
+impl WebhookKeyPort for EnvWebhookKeyStore {
+    pub fn signing_key(&self) -> Secret<str> {
+        argon::secret_env(self.env_var)
+    }
+
+    pub fn key_id(&self) -> str {
+        self.key_name
+    }
+}
+
+pub struct ConsoleAuditSeal {
+    pub recorded: i64,
+}
+
+impl AuditSealPort for ConsoleAuditSeal {
+    pub fn record_outcome(&mut self, key_id: str, accepted: bool, reason: str) -> bool {
+        let status: str = if accepted { "ACCEPT" } else { "REJECT" };
+        println("webhook_audit key_id=" + key_id + " status=" + status + " reason=" + reason);
+        self.recorded += 1;
+        true
+    }
+}

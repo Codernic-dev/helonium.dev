@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0
+use domain::webhook_verifier::compute_expected_tag;
+use domain::webhook_verifier::constant_time_bytes_eq;
+use domain::webhook_verifier::is_timestamp_within_skew;
+use domain::webhook_verifier::new_signing_key;
+use domain::webhook_verifier::verify_webhook_hex;
+use domain::webhook_verifier::verify_webhook_tag;
+use domain::webhook_verifier::WebhookVerifierService;
+use domain::webhook_verifier::WebhookWindow;
+use ports::webhook_seal::AuditSealPort;
+use ports::webhook_seal::WebhookKeyPort;
+
+pub struct UnitWebhookKeyStore {
+    pub key: Secret<str>,
+    pub id: str,
+}
+
+impl WebhookKeyPort for UnitWebhookKeyStore {
+    pub fn signing_key(&self) -> Secret<str> {
+        self.key
+    }
+
+    pub fn key_id(&self) -> str {
+        self.id
+    }
+}
+
+pub struct UnitAuditSeal {
+    pub accepted: i64,
+    pub rejected: i64,
+    pub last_reason: str,
+}
+
+impl AuditSealPort for UnitAuditSeal {
+    pub fn record_outcome(&mut self, key_id: str, accepted: bool, reason: str) -> bool {
+        if accepted {
+            self.accepted += 1;
+        } else {
+            self.rejected += 1;
+        }
+        self.last_reason = reason;
+        key_id.len() > 0
+    }
+}
+
+fn expected_tag_for(secret: Secret<str>, ts_sec: i64, payload: &Bytes) -> Bytes {
+    let mut signed_msg: Bytes = Bytes::from_str(to_str(ts_sec) + ".");
+    signed_msg.extend(payload);
+    let mut key_buf: Bytes = Bytes::from_str(secret.expose_for_auth());
+    let mac: Bytes = crypto::hmac_sha256(&key_buf, &signed_msg);
+    crypto::zeroize_bytes(&mut key_buf);
+    mac
+}
+
+#[test]
+fn test_redacted_signing_key_storage() {
+    let secret: Secret<str> = argon::secret_env("HELO_T8_UNIT_WEBHOOK_SECRET");
+    let wrapped = new_signing_key("wh_unit_1", secret);
+    assert_eq(wrapped.redacted_label(), "WebhookSigningKey(wh_unit_1: [REDACTED])");
+
+    let store = UnitWebhookKeyStore { key: secret, id: "wh_unit_1" };
+    let mut audit = UnitAuditSeal { accepted: 0, rejected: 0, last_reason: "" };
+    let svc = WebhookVerifierService::wire(&store, &mut audit);
+    assert_eq(svc.redacted_key_summary(), "WebhookSigningKey(wh_unit_1: [REDACTED])");
+}
+
+#[test]
+fn test_timestamp_skew_replay_window() {
+    assert_eq(is_timestamp_within_skew(1700000100, 1700000100, 300), true);
+    assert_eq(is_timestamp_within_skew(1700000000, 1700000300, 300), true);
+    assert_eq(is_timestamp_within_skew(1700000600, 1700000300, 300), true);
+    assert_eq(is_timestamp_within_skew(1699999999, 1700000300, 300), false);
+    assert_eq(is_timestamp_within_skew(1700000601, 1700000300, 300), false);
+    assert_eq(is_timestamp_within_skew(0, 1700000300, 300), false);
+    assert_eq(is_timestamp_within_skew(1700000300, 0, 300), false);
+}
+
+#[test]
+fn test_constant_time_byte_comparison() {
+    let a: Bytes = Bytes::from_hex("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    let same: Bytes = Bytes::from_hex("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    let diff_last: Bytes = Bytes::from_hex("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdee");
+    let diff_first: Bytes = Bytes::from_hex("8123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    let short_tag: Bytes = Bytes::from_hex("0123456789abcdef");
+
+    assert_eq(constant_time_bytes_eq(&a, &same), true);
+    assert_eq(constant_time_bytes_eq(&a, &diff_last), false);
+    assert_eq(constant_time_bytes_eq(&a, &diff_first), false);
+    assert_eq(constant_time_bytes_eq(&a, &short_tag), false);
+}
+
+#[test]
+fn test_valid_and_expired_timestamp_webhooks() {
+    let secret: Secret<str> = argon::secret_env("HELO_T8_UNIT_WEBHOOK_SECRET");
+    let store = UnitWebhookKeyStore { key: secret, id: "wh_unit_2" };
+    let mut audit = UnitAuditSeal { accepted: 0, rejected: 0, last_reason: "" };
+    let mut svc = WebhookVerifierService::wire(&store, &mut audit);
+
+    let payload: Bytes = Bytes::from_str("{\"event\":\"invoice.paid\",\"id\":\"evt_1\"}");
+    let valid_tag: Bytes = expected_tag_for(secret, 1700000000, &payload);
+    let valid_hex: str = valid_tag.to_hex();
+
+    let ok_win = WebhookWindow { ts_sec: 1700000000, now_sec: 1700000250, max_skew_sec: 300 };
+    assert_eq(svc.verify(ok_win, &payload, &valid_tag), true);
+    assert_eq(svc.verify_hex(ok_win, &payload, valid_hex), true);
+
+    let expired_win = WebhookWindow { ts_sec: 1700000000, now_sec: 1700000301, max_skew_sec: 300 };
+    assert_eq(svc.verify(expired_win, &payload, &valid_tag), false);
+    assert_eq(svc.verify_hex(expired_win, &payload, valid_hex), false);
+
+    let future_win = WebhookWindow { ts_sec: 1700000000, now_sec: 1699999699, max_skew_sec: 300 };
+    assert_eq(svc.verify(future_win, &payload, &valid_tag), false);
+    assert_eq(audit.accepted, 2);
+    assert_eq(audit.rejected, 3);
+    assert_eq(audit.last_reason, "timestamp_skew_exceeded");
+}
+
+#[test]
+fn test_bad_signatures_and_tampered_payloads() {
+    let secret: Secret<str> = argon::secret_env("HELO_T8_UNIT_WEBHOOK_SECRET");
+    let key = new_signing_key("wh_unit_3", secret);
+    let store = UnitWebhookKeyStore { key: secret, id: "wh_unit_3" };
+    let mut audit = UnitAuditSeal { accepted: 0, rejected: 0, last_reason: "" };
+    let mut svc = WebhookVerifierService::wire(&store, &mut audit);
+
+    let payload: Bytes = Bytes::from_str("{\"event\":\"payout.failed\",\"amount\":500}");
+    let valid_tag: Bytes = compute_expected_tag(&key, 1700001000, &payload);
+    let mut flipped: Bytes = valid_tag.clone_buf();
+    let last_b: i64 = flipped.get(31);
+    flipped.set(31, (last_b + 1) % 256);
+
+    let win = WebhookWindow { ts_sec: 1700001000, now_sec: 1700001020, max_skew_sec: 300 };
+    assert_eq(svc.verify(win, &payload, &flipped), false);
+
+    let short_tag: Bytes = Bytes::from_str("deadbeef");
+    assert_eq(svc.verify(win, &payload, &short_tag), false);
+    assert_eq(svc.verify_hex(win, &payload, "not_valid_hex"), false);
+    let bad_hex_64: str = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
+    assert_eq(svc.verify_hex(win, &payload, bad_hex_64), false);
+
+    let tampered: Bytes = Bytes::from_str("{\"event\":\"payout.failed\",\"amount\":999}");
+    assert_eq(verify_webhook_tag(&key, win, &tampered, &valid_tag), false);
+    assert_eq(verify_webhook_hex(&key, win, &tampered, valid_tag.to_hex()), false);
+    assert_eq(audit.accepted, 0);
+    assert_eq(audit.rejected, 4);
+    assert_eq(audit.last_reason, "signature_mismatch");
+}

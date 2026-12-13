@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port SigningKeyPort {
+    fn load_key(&self) -> Secret<str>;
+    fn key_label(&self) -> str requires true ensures result == "[REDACTED]";
+}
+
+pub port ReplayWindowPort {
+    fn now_sec(&self) -> i64 ensures result >= 0;
+    fn has_seen(&self, event_id: str) -> bool requires event_id.len() > 0;
+    fn mark_seen(&mut self, event_id: str, ts_sec: i64) -> bool
+        requires event_id.len() > 0 && ts_sec >= 0;
+}
+
+pub port AuditLogPort {
+    fn record_event(&mut self, event_id: str, accepted: bool, reason: str, key_label: str) -> bool
+        requires event_id.len() > 0 && reason.len() > 0 && key_label.len() > 0;
+}

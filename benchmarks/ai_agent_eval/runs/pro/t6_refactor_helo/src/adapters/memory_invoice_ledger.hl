@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::invoice_ledger::InvoiceLedgerPort;
+use ports::invoice_ledger::InvoiceTotals;
+
+pub struct MemoryInvoiceLedger {
+    pub seq: i64,
+    pub total_cents: i64,
+    pub last_invoice_id: str,
+}
+
+impl InvoiceLedgerPort for MemoryInvoiceLedger {
+    pub fn record_invoice(&mut self, invoice_id: str, totals: InvoiceTotals) -> i64 {
+        self.seq += 1;
+        self.total_cents += totals.total_cents;
+        self.last_invoice_id = invoice_id;
+        self.seq
+    }
+
+    pub fn recorded_total_cents(&self) -> i64 {
+        self.total_cents
+    }
+}

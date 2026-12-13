@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::api_key_ports::SecretVaultPort;
+
+pub struct ArgonVaultAdapter {
+    pub namespace: str,
+}
+
+#[capabilities(sys)]
+pub fn seal_raw_api_key(raw: str) -> Secret<str> {
+    Secret::seal(raw)
+}
+
+impl SecretVaultPort for ArgonVaultAdapter {
+    pub fn load_secret_env(&self, env_var: str) -> Secret<str> {
+        argon::secret_env(env_var)
+    }
+}

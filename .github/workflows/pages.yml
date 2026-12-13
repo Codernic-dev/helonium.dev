@@ -26,11 +26,15 @@ jobs:
         run: HELO_PACKAGES_DIR="$PWD/packages" cargo test --no-fail-fast -- --test-threads=8
       - name: Companion migrator tests (helo-migrate)
         run: cargo test --manifest-path tools/helo-migrate/Cargo.toml --no-fail-fast
-      - name: Verify showcase binary size & helo-agent tests
+      - name: Security, Ed25519, Sandbox & Proofs Conformance Gate
+        run: |
+          cargo test --test v04_sovereign_tests --test v095_cap_sys_tests --test v16_p1_plugin_hardening_tests --test v17_s4_security_ed25519_sandbox_tests --test v20_relational_proofs_tests --test v26_mcp_gateway_tests --no-fail-fast
+      - name: Verify showcase binary size, MCP gateway & helo-agent tests
         run: |
           cargo build --release --bin helo
           ./target/release/helo build examples/showcase.hl --release -o /tmp/showcase
           ls -lh /tmp/showcase
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n' | ./target/release/helo mcp | grep -q "helonium-agent-gateway"
           ./target/release/helo test packages/helo-agent --unit
 
   wiki-and-editors:

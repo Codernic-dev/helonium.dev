@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::invoice_math::checked_add_i64;
+use domain::invoice_split::StageTaxLine;
+use domain::invoice_split::TaxSplitLine;
+use domain::invoice_split::prorate_by_weights;
+use domain::invoice_split::prorate_multi_stage;
+use domain::invoice_split::split_tax_on_lines;
+use ports::invoice_ledger::InvoiceLedgerPort;
+use ports::invoice_ledger::InvoiceTotals;
+
+#[capabilities(pure)]
+#[pure]
+pub fn summarize_tax_lines(lines: &Vec<TaxSplitLine>, stage_count: i64) -> Result<InvoiceTotals, str>
+    requires stage_count >= 1
+{
+    let mut sub = 0;
+    let mut tax = 0;
+    let mut i = 0;
+    while i < lines.len() {
+        let item = lines.get(i);
+        sub = checked_add_i64(sub, item.net_cents)?;
+        tax = checked_add_i64(tax, item.tax_cents)?;
+        i += 1;
+    }
+    let total = checked_add_i64(sub, tax)?;
+    Result::<InvoiceTotals, str>::Ok(InvoiceTotals {
+        subtotal_cents: sub,
+        tax_cents: tax,
+        total_cents: total,
+        stage_count,
+        line_count: lines.len(),
+    })
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn summarize_stage_lines(lines: &Vec<StageTaxLine>, stage_count: i64) -> Result<InvoiceTotals, str>
+    requires stage_count >= 1
+{
+    let mut sub = 0;
+    let mut tax = 0;
+    let mut i = 0;
+    while i < lines.len() {
+        let item = lines.get(i);
+        sub = checked_add_i64(sub, item.net_cents)?;
+        tax = checked_add_i64(tax, item.tax_cents)?;
+        i += 1;
+    }
+    let total = checked_add_i64(sub, tax)?;
+    Result::<InvoiceTotals, str>::Ok(InvoiceTotals {
+        subtotal_cents: sub,
+        tax_cents: tax,
+        total_cents: total,
+        stage_count,
+        line_count: lines.len(),
+    })
+}
+
+pub service InvoiceService {
+    inject ledger: &mut InvoiceLedgerPort,
+}
+
+impl InvoiceService {
+    pub fn settle_invoice(
+        &mut self,
+        invoice_id: str,
+        total_cents: i64,
+        line_weights: &Vec<i64>,
+        tax_bps: i64,
+    ) -> Result<InvoiceTotals, str> {
+        if invoice_id.len() == 0 {
+            return Result::<InvoiceTotals, str>::Err("empty invoice_id");
+        }
+        let nets = prorate_by_weights(total_cents, line_weights)?;
+        let split = split_tax_on_lines(&nets, tax_bps)?;
+        let totals = summarize_tax_lines(&split, 1)?;
+        let _seq = self.ledger.record_invoice(invoice_id, totals);
+        Result::<InvoiceTotals, str>::Ok(totals)
+    }
+
+    pub fn settle_multi_stage(
+        &mut self,
+        invoice_id: str,
+        total_cents: i64,
+        stage_weights: &Vec<i64>,
+        line_weights: &Vec<i64>,
+        tax_bps: i64,
+    ) -> Result<InvoiceTotals, str> {
+        if invoice_id.len() == 0 {
+            return Result::<InvoiceTotals, str>::Err("empty invoice_id");
+        }
+        let stage_lines = prorate_multi_stage(total_cents, stage_weights, line_weights, tax_bps)?;
+        let totals = summarize_stage_lines(&stage_lines, stage_weights.len())?;
+        let _seq = self.ledger.record_invoice(invoice_id, totals);
+        Result::<InvoiceTotals, str>::Ok(totals)
+    }
+
+    pub fn total_settled_cents(&self) -> i64 {
+        self.ledger.recorded_total_cents()
+    }
+}

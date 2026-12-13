@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::webhook::AuditLogPort;
+use ports::webhook::ReplayWindowPort;
+use ports::webhook::SigningKeyPort;
+
+pub struct SealedSigningKey {
+    pub secret: Secret<str>,
+}
+
+impl SealedSigningKey {
+    pub fn wrap(secret: Secret<str>) -> SealedSigningKey {
+        SealedSigningKey { secret: secret }
+    }
+
+    pub fn redacted_label(&self) -> str {
+        "[REDACTED]"
+    }
+
+    pub fn sign_message(&self, signed_msg: str) -> str {
+        let key_bytes = Bytes::from_str(self.secret.expose_for_auth());
+        let msg_bytes = Bytes::from_str(signed_msg);
+        crypto::hmac_sha256(&key_bytes, &msg_bytes).to_hex()
+    }
+}
+
+pub struct WebhookVerifyOutcome {
+    pub accepted: bool,
+    pub reason: str,
+    pub key_label: str,
+}
+
+#[pure]
+pub fn is_timestamp_within_skew(now_sec: i64, ts_sec: i64, max_skew_sec: i64) -> bool
+    requires now_sec >= 0 && ts_sec >= 0 && max_skew_sec >= 0
+{
+    let diff = if now_sec >= ts_sec {
+        now_sec - ts_sec
+    } else {
+        ts_sec - now_sec
+    };
+    diff <= max_skew_sec
+}
+
+#[pure]
+pub fn format_signed_payload(ts_sec: i64, payload: str) -> str requires ts_sec >= 0 {
+    to_str(ts_sec) + "." + payload
+}
+
+#[pure]
+pub fn constant_time_tag_eq(expected_hex: str, provided_hex: str) -> bool {
+    let expected_bytes = Bytes::from_str(expected_hex);
+    let provided_bytes = Bytes::from_str(provided_hex);
+    crypto::constant_time_eq(&expected_bytes, &provided_bytes)
+}
+
+pub service WebhookVerifierService {
+    inject keys: &SigningKeyPort,
+    inject replay: &mut ReplayWindowPort,
+    inject audit: &mut AuditLogPort,
+}
+
+impl WebhookVerifierService {
+    fn reject(&mut self, event_id: str, reason: str, label: str) -> WebhookVerifyOutcome
+        requires event_id.len() > 0 && reason.len() > 0 && label.len() > 0
+    {
+        self.audit.record_event(event_id, false, reason, label);
+        WebhookVerifyOutcome { accepted: false, reason: reason, key_label: label }
+    }
+
+    pub fn verify(
+        &mut self,
+        event_id: str,
+        ts_sec: i64,
+        max_skew_sec: i64,
+        payload: str,
+        provided_tag: str,
+    ) -> WebhookVerifyOutcome
+        requires event_id.len() > 0 && ts_sec >= 0 && max_skew_sec >= 0
+    {
+        let sealed = SealedSigningKey::wrap(self.keys.load_key());
+        let label = sealed.redacted_label();
+        let now_sec = self.replay.now_sec();
+        if !is_timestamp_within_skew(now_sec, ts_sec, max_skew_sec) {
+            return self.reject(event_id, "expired_timestamp", label);
+        }
+        if self.replay.has_seen(event_id) {
+            return self.reject(event_id, "replayed", label);
+        }
+        let expected_tag = sealed.sign_message(format_signed_payload(ts_sec, payload));
+        if !constant_time_tag_eq(expected_tag, provided_tag) {
+            return self.reject(event_id, "bad_signature", label);
+        }
+        self.replay.mark_seen(event_id, ts_sec);
+        self.audit.record_event(event_id, true, "verified", label);
+        WebhookVerifyOutcome { accepted: true, reason: "verified", key_label: label }
+    }
+}

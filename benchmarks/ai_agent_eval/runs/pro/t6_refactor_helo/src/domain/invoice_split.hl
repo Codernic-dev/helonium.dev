@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::invoice_math::apply_remainder_bonuses;
+use domain::invoice_math::checked_add_i64;
+use domain::invoice_math::checked_mul_i64;
+use domain::invoice_math::checked_sub_i64;
+use domain::invoice_math::compute_tax_cents;
+use domain::invoice_math::prorate_ratio_cents;
+use domain::invoice_math::sum_nonneg_checked;
+
+#[derive(Copy)]
+pub struct TaxSplitLine {
+    pub net_cents: i64,
+    pub tax_cents: i64,
+    pub gross_cents: i64,
+}
+
+#[derive(Copy)]
+pub struct StageTaxLine {
+    pub stage_idx: i64,
+    pub line_idx: i64,
+    pub net_cents: i64,
+    pub tax_cents: i64,
+    pub gross_cents: i64,
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn prorate_with_divisor(total_cents: i64, weights: &Vec<i64>, divisor: i64) -> Result<Vec<i64>, str>
+    requires total_cents >= 0 && divisor > 0 && weights.len() > 0
+{
+    let mut shares = Vec::<i64>::new();
+    let mut rems = Vec::<i64>::new();
+    let mut allocated = 0;
+    let mut i = 0;
+    while i < weights.len() {
+        let w = weights.get(i);
+        if w < 0 {
+            return Result::<Vec<i64>, str>::Err("negative weight");
+        }
+        let prod = checked_mul_i64(total_cents, w)?;
+        let q = prod / divisor;
+        shares.push(q);
+        rems.push(prod % divisor);
+        allocated = checked_add_i64(allocated, q)?;
+        i += 1;
+    }
+    let leftover = checked_sub_i64(total_cents, allocated)?;
+    if leftover > 0 {
+        return Result::<Vec<i64>, str>::Ok(apply_remainder_bonuses(&shares, &rems, leftover));
+    }
+    Result::<Vec<i64>, str>::Ok(shares)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn prorate_by_weights(total_cents: i64, weights: &Vec<i64>) -> Result<Vec<i64>, str> {
+    if total_cents < 0 {
+        return Result::<Vec<i64>, str>::Err("negative total_cents");
+    }
+    if weights.len() == 0 {
+        return Result::<Vec<i64>, str>::Err("empty weights");
+    }
+    let total_weight = sum_nonneg_checked(weights)?;
+    if total_weight <= 0 {
+        return Result::<Vec<i64>, str>::Err("divisor must be positive");
+    }
+    prorate_with_divisor(total_cents, weights, total_weight)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn prorate_line_items_by_ratio(
+    amounts: &Vec<i64>,
+    active_units: i64,
+    total_units: i64,
+) -> Result<Vec<i64>, str> {
+    if total_units <= 0 {
+        return Result::<Vec<i64>, str>::Err("divisor must be positive");
+    }
+    if active_units < 0 {
+        return Result::<Vec<i64>, str>::Err("negative active_units");
+    }
+    let mut out = Vec::<i64>::new();
+    let mut i = 0;
+    while i < amounts.len() {
+        let amt = amounts.get(i);
+        if amt < 0 {
+            return Result::<Vec<i64>, str>::Err("negative line amount");
+        }
+        let prorated = prorate_ratio_cents(amt, active_units, total_units)?;
+        out.push(prorated);
+        i += 1;
+    }
+    Result::<Vec<i64>, str>::Ok(out)
+}
+
+#[capabilities(pure)]
+#[pure]
+fn build_zero_tax_lines(net_lines: &Vec<i64>) -> Vec<TaxSplitLine> {
+    let mut out = Vec::<TaxSplitLine>::new();
+    let mut i = 0;
+    while i < net_lines.len() {
+        let net = net_lines.get(i);
+        out.push(TaxSplitLine { net_cents: net, tax_cents: 0, gross_cents: net });
+        i += 1;
+    }
+    out
+}
+
+#[capabilities(pure)]
+#[pure]
+fn combine_net_and_tax(net_lines: &Vec<i64>, taxes: &Vec<i64>) -> Result<Vec<TaxSplitLine>, str>
+    requires net_lines.len() == taxes.len()
+{
+    let mut out = Vec::<TaxSplitLine>::new();
+    let mut i = 0;
+    while i < net_lines.len() {
+        let net = net_lines.get(i);
+        let tax = taxes.get(i);
+        let gross = checked_add_i64(net, tax)?;
+        out.push(TaxSplitLine { net_cents: net, tax_cents: tax, gross_cents: gross });
+        i += 1;
+    }
+    Result::<Vec<TaxSplitLine>, str>::Ok(out)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn split_tax_on_lines(net_lines: &Vec<i64>, tax_bps: i64) -> Result<Vec<TaxSplitLine>, str> {
+    if tax_bps < 0 {
+        return Result::<Vec<TaxSplitLine>, str>::Err("negative tax_bps");
+    }
+    if net_lines.len() == 0 {
+        return Result::<Vec<TaxSplitLine>, str>::Err("empty net_lines");
+    }
+    let subtotal = sum_nonneg_checked(net_lines)?;
+    if tax_bps == 0 || subtotal == 0 {
+        return Result::<Vec<TaxSplitLine>, str>::Ok(build_zero_tax_lines(net_lines));
+    }
+    let total_tax = compute_tax_cents(subtotal, tax_bps)?;
+    let line_taxes = prorate_by_weights(total_tax, net_lines)?;
+    combine_net_and_tax(net_lines, &line_taxes)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn prorate_multi_stage(
+    total_cents: i64,
+    stage_weights: &Vec<i64>,
+    line_weights: &Vec<i64>,
+    tax_bps: i64,
+) -> Result<Vec<StageTaxLine>, str> {
+    if tax_bps < 0 {
+        return Result::<Vec<StageTaxLine>, str>::Err("negative tax_bps");
+    }
+    let stage_totals = prorate_by_weights(total_cents, stage_weights)?;
+    let mut flat_nets = Vec::<i64>::new();
+    let mut s = 0;
+    while s < stage_totals.len() {
+        let lines = prorate_by_weights(stage_totals.get(s), line_weights)?;
+        let mut l = 0;
+        while l < lines.len() {
+            flat_nets.push(lines.get(l));
+            l += 1;
+        }
+        s += 1;
+    }
+    let taxed = split_tax_on_lines(&flat_nets, tax_bps)?;
+    build_stage_tax_lines(&taxed, line_weights.len())
+}
+
+#[capabilities(pure)]
+#[pure]
+fn build_stage_tax_lines(taxed: &Vec<TaxSplitLine>, lines_per_stage: i64) -> Result<Vec<StageTaxLine>, str>
+    requires lines_per_stage > 0
+{
+    let mut out = Vec::<StageTaxLine>::new();
+    let mut i = 0;
+    while i < taxed.len() {
+        let t = taxed.get(i);
+        out.push(StageTaxLine {
+            stage_idx: i / lines_per_stage,
+            line_idx: i % lines_per_stage,
+            net_cents: t.net_cents,
+            tax_cents: t.tax_cents,
+            gross_cents: t.gross_cents,
+        });
+        i += 1;
+    }
+    Result::<Vec<StageTaxLine>, str>::Ok(out)
+}

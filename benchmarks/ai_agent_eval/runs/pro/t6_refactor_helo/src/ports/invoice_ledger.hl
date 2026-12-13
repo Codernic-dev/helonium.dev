@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[derive(Copy)]
+pub struct InvoiceTotals {
+    pub subtotal_cents: i64,
+    pub tax_cents: i64,
+    pub total_cents: i64,
+    pub stage_count: i64,
+    pub line_count: i64,
+}
+
+pub port InvoiceLedgerPort {
+    fn record_invoice(&mut self, invoice_id: str, totals: InvoiceTotals) -> i64
+        requires invoice_id.len() > 0 && totals.subtotal_cents >= 0 && totals.tax_cents >= 0
+        ensures result >= 1;
+
+    fn recorded_total_cents(&self) -> i64
+        ensures result >= 0;
+}

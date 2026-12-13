@@ -1,0 +1,8 @@
+use adapters::console_notifier::ConsoleNotifier;
+use domain::onboarding::OnboardingService;
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+}

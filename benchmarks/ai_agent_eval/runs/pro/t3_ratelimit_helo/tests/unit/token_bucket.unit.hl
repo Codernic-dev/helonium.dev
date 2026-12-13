@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::token_bucket::consume_tokens;
+use domain::token_bucket::new_bucket;
+use domain::token_bucket::refill_bucket;
+use domain::token_bucket::reset_bucket;
+
+#[test]
+fn test_bucket_exact_drain_and_zero_cost() {
+    let b0 = new_bucket(3, 5, 100);
+    assert_eq(b0.tokens_milli, 3000);
+    let r1 = consume_tokens(b0, 100, 3);
+    assert_eq(r1.allowed, true);
+    assert_eq(r1.state.tokens_milli, 0);
+
+    let r2 = consume_tokens(r1.state, 100, 1);
+    assert_eq(r2.allowed, false);
+    assert_eq(r2.state.tokens_milli, 0);
+
+    let r3 = consume_tokens(r2.state, 100, 0);
+    assert_eq(r3.allowed, true);
+    assert_eq(r3.state.tokens_milli, 0);
+}
+
+#[test]
+fn test_bucket_subsecond_refill_and_cap() {
+    let b0 = new_bucket(2, 10, 0);
+    let d0 = consume_tokens(b0, 0, 2);
+    assert_eq(d0.allowed, true);
+
+    let d1 = consume_tokens(d0.state, 99, 1);
+    assert_eq(d1.allowed, false);
+    assert_eq(d1.state.tokens_milli, 990);
+
+    let d2 = consume_tokens(d1.state, 100, 1);
+    assert_eq(d2.allowed, true);
+    assert_eq(d2.state.tokens_milli, 0);
+
+    let capped = refill_bucket(d2.state, 9000000000);
+    assert_eq(capped.tokens_milli, 2000);
+    assert_eq(capped.last_ms, 9000000000);
+}
+
+#[test]
+fn test_bucket_zero_refill_overcost_and_reset() {
+    let b0 = new_bucket(2, 0, 10);
+    let over = consume_tokens(b0, 10, 3);
+    assert_eq(over.allowed, false);
+    assert_eq(over.state.tokens_milli, 2000);
+
+    let drained = consume_tokens(over.state, 10, 2);
+    assert_eq(drained.allowed, true);
+    let still_empty = consume_tokens(drained.state, 5000, 1);
+    assert_eq(still_empty.allowed, false);
+    assert_eq(still_empty.state.tokens_milli, 0);
+
+    let restored = reset_bucket(still_empty.state, 6000);
+    assert_eq(restored.tokens_milli, 2000);
+    assert_eq(restored.last_ms, 6000);
+}

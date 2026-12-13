@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port InventoryPort {
+    fn reserve(&mut self, sku: str, qty: i64) -> Result<bool, str>
+        requires sku.len() > 0 && qty > 0;
+    fn release(&mut self, sku: str, qty: i64) -> Result<bool, str>
+        requires sku.len() > 0 && qty > 0;
+}

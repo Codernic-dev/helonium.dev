@@ -1,0 +1,42 @@
+use adapters::argon_vault::seal_raw_api_key;
+use adapters::argon_vault::ArgonVaultAdapter;
+use adapters::console_audit::ConsoleAuditAdapter;
+use adapters::console_notifier::ConsoleNotifier;
+use domain::api_token::ApiToken;
+use domain::auth_header_service::AuthHeaderService;
+use domain::onboarding::OnboardingService;
+
+fn run_api_key_flow() {
+    let vault = ArgonVaultAdapter { namespace: "prod" };
+    let mut audit = ConsoleAuditAdapter { events_logged: 0, last_event: "" };
+    let mut svc = AuthHeaderService::wire(&vault, &mut audit);
+
+    let missing_res = svc.build_header_from_env("HELO_UNSET_API_KEY_EVAL");
+    assert_eq(missing_res.is_err(), true);
+
+    let sealed = seal_raw_api_key("ak_live_demo_token_0123456789");
+    let desc = svc.describe_token_safe(sealed);
+    assert_eq(desc.unwrap_or(""), "ApiToken([REDACTED])");
+
+    let hdr = svc.build_header_from_secret(sealed);
+    assert_eq(hdr.unwrap_or(""), "Bearer ak_live_demo_token_0123456789");
+    assert_eq(audit.last_event, "auth_header_ok: Authorization: Bearer [REDACTED]");
+
+    let tok_res = ApiToken::from_secret(sealed);
+    assert_eq(tok_res.is_ok(), true);
+    match tok_res {
+        Result::Ok(tok) => {
+            assert_eq(tok.key_len() >= 20, true);
+            assert_eq(tok.debug_redacted(), "ApiToken { secret: [REDACTED] }");
+            assert_eq(tok.authorization_header(), "Authorization: Bearer ak_live_demo_token_0123456789");
+        }
+        Result::Err(_) => {}
+    }
+}
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+    run_api_key_flow();
+}

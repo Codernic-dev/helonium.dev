@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::token_bucket::BucketState;
+
+#[derive(Copy)]
+pub enum CircuitPhase {
+    Closed,
+    Open,
+    HalfOpen,
+}
+
+#[derive(Copy)]
+pub struct FailureWindowState {
+    pub phase: CircuitPhase,
+    pub failures_in_window: i64,
+    pub failure_threshold: i64,
+    pub window_start_ms: i64,
+    pub window_ms: i64,
+    pub opened_at_ms: i64,
+    pub cooldown_ms: i64,
+    pub half_open_in_flight: bool,
+}
+
+#[derive(Copy)]
+pub struct CircuitEvalOutcome {
+    pub phase: CircuitPhase,
+    pub allow_attempt: bool,
+    pub is_probe: bool,
+    pub state: FailureWindowState,
+}
+
+#[derive(Copy)]
+pub enum DecisionKind {
+    Allowed,
+    AllowedProbe,
+    RateLimited,
+    CircuitOpen,
+    HalfOpenBusy,
+}
+
+#[derive(Copy)]
+pub struct RateLimiterConfig {
+    pub capacity_tokens: i64,
+    pub refill_per_sec: i64,
+    pub failure_threshold: i64,
+    pub window_ms: i64,
+    pub cooldown_ms: i64,
+}
+
+#[derive(Copy)]
+pub struct RateLimiterState {
+    pub bucket: BucketState,
+    pub circuit: FailureWindowState,
+    pub last_eval_ms: i64,
+}
+
+#[derive(Copy)]
+pub struct AllowDecision {
+    pub allowed: bool,
+    pub decision: DecisionKind,
+    pub next_state: RateLimiterState,
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn phase_code(phase: CircuitPhase) -> i64
+    ensures result >= 0 && result <= 2
+{
+    match phase {
+        CircuitPhase::Closed => 0,
+        CircuitPhase::Open => 1,
+        CircuitPhase::HalfOpen => 2,
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn decision_code(decision: DecisionKind) -> i64
+    ensures result >= -2 && result <= 2
+{
+    match decision {
+        DecisionKind::Allowed => 1,
+        DecisionKind::AllowedProbe => 2,
+        DecisionKind::RateLimited => 0,
+        DecisionKind::CircuitOpen => -1,
+        DecisionKind::HalfOpenBusy => -2,
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn decision_tag(decision: DecisionKind) -> str {
+    match decision {
+        DecisionKind::Allowed => "ALLOWED",
+        DecisionKind::AllowedProbe => "ALLOWED_PROBE",
+        DecisionKind::RateLimited => "RATE_LIMITED",
+        DecisionKind::CircuitOpen => "CIRCUIT_OPEN",
+        DecisionKind::HalfOpenBusy => "HALF_OPEN_BUSY",
+    }
+}

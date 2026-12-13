@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::webhook::AuditLogPort;
+use ports::webhook::ReplayWindowPort;
+use ports::webhook::SigningKeyPort;
+
+pub struct EnvSigningKeyAdapter {
+    pub env_var: str,
+}
+
+impl SigningKeyPort for EnvSigningKeyAdapter {
+    pub fn load_key(&self) -> Secret<str> {
+        argon::secret_env(self.env_var)
+    }
+
+    pub fn key_label(&self) -> str {
+        "[REDACTED]"
+    }
+}
+
+pub struct MemoryReplayAdapter {
+    pub current_sec: i64,
+    pub seen: Set<str>,
+}
+
+impl ReplayWindowPort for MemoryReplayAdapter {
+    pub fn now_sec(&self) -> i64 {
+        self.current_sec
+    }
+
+    pub fn has_seen(&self, event_id: str) -> bool {
+        self.seen.contains(event_id)
+    }
+
+    pub fn mark_seen(&mut self, event_id: str, _ts_sec: i64) -> bool {
+        self.seen.insert(event_id)
+    }
+}
+
+pub struct ConsoleAuditAdapter {
+    pub logged: i64,
+}
+
+impl AuditLogPort for ConsoleAuditAdapter {
+    pub fn record_event(&mut self, event_id: str, accepted: bool, reason: str, key_label: str) -> bool {
+        let status = if accepted { "ALLOW" } else { "DENY" };
+        println("audit[" + status + "] event=" + event_id + " reason=" + reason + " key=" + key_label);
+        self.logged += 1;
+        true
+    }
+}

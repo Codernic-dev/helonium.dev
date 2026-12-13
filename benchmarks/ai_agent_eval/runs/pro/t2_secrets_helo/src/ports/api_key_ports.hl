@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port SecretVaultPort {
+    fn load_secret_env(&self, env_var: str) -> Secret<str> requires env_var.len() > 0;
+}
+
+pub port AuthAuditPort {
+    fn record_event(&mut self, event: str) -> bool requires event.len() > 0;
+}

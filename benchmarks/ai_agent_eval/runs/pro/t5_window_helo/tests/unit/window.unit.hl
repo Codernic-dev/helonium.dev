@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0
+use domain::window::is_valid_window;
+use domain::window::window_checksum;
+use domain::window::window_checksum_unchecked;
+
+#[test]
+fn test_window_checksum_valid_slices() {
+    let empty = Bytes::new();
+    let empty_res = window_checksum(empty.as_slice(), 0, 0);
+    assert_eq(empty_res.is_ok(), true);
+    assert_eq(empty_res.unwrap_or(-1), 0);
+
+    let buf = Bytes::from_str("ABC");
+    let s = buf.as_slice();
+    assert_eq(window_checksum(s, 0, 1).unwrap_or(-1), 66);
+    assert_eq(window_checksum(s, 1, 2).unwrap_or(-1), 2145);
+    assert_eq(window_checksum(s, 0, 3).unwrap_or(-1), 65571);
+    assert_eq(window_checksum(s, 3, 0).unwrap_or(-1), 0);
+
+    let sub = Bytes::from_str("BC");
+    assert_eq(window_checksum(s, 1, 2).unwrap_or(-1), window_checksum(sub.as_slice(), 0, 2).unwrap_or(-2));
+}
+
+#[test]
+fn test_window_checksum_byte_order_and_high_bytes() {
+    let b1 = Bytes::from_hex("0102");
+    let b2 = Bytes::from_hex("0201");
+    assert_eq(window_checksum(b1.as_slice(), 0, 2).unwrap_or(-1), 65);
+    assert_eq(window_checksum(b2.as_slice(), 0, 2).unwrap_or(-1), 95);
+
+    let hi = Bytes::from_hex("00ff");
+    let hs = hi.as_slice();
+    assert_eq(window_checksum(hs, 0, 1).unwrap_or(-1), 1);
+    assert_eq(window_checksum(hs, 1, 1).unwrap_or(-1), 256);
+    assert_eq(window_checksum(hs, 0, 2).unwrap_or(-1), 287);
+}
+
+#[test]
+fn test_window_checksum_invalid_bounds() {
+    let empty = Bytes::new();
+    let es = empty.as_slice();
+    assert_eq(window_checksum(es, 0, 1).is_err(), true);
+    assert_eq(window_checksum(es, 1, 0).is_err(), true);
+
+    let buf = Bytes::from_str("ABC");
+    let s = buf.as_slice();
+    assert_eq(window_checksum(s, -1, 1).is_err(), true);
+    assert_eq(window_checksum(s, 0, -1).is_err(), true);
+    assert_eq(window_checksum(s, -2, -3).is_err(), true);
+    assert_eq(window_checksum(s, 4, 0).is_err(), true);
+    assert_eq(window_checksum(s, 0, 4).is_err(), true);
+    assert_eq(window_checksum(s, 2, 2).is_err(), true);
+}
+
+#[test]
+fn test_window_checksum_overflow_bounds() {
+    let buf = Bytes::from_str("ABC");
+    let s = buf.as_slice();
+    assert_eq(window_checksum(s, 1, 9223372036854775807).is_err(), true);
+    assert_eq(window_checksum(s, 9223372036854775807, 1).is_err(), true);
+    assert_eq(window_checksum(s, 9223372036854775807, 9223372036854775807).is_err(), true);
+    assert_eq(window_checksum(s, 4611686018427387904, 4611686018427387904).is_err(), true);
+}
+
+#[test]
+fn test_window_helpers_and_preconditions() {
+    assert_eq(is_valid_window(5, 0, 5), true);
+    assert_eq(is_valid_window(5, 5, 0), true);
+    assert_eq(is_valid_window(5, 3, 3), false);
+    assert_eq(is_valid_window(5, 1, 9223372036854775807), false);
+
+    let buf = Bytes::from_str("ABC");
+    assert_eq(window_checksum_unchecked(buf.as_slice(), 1, 2), 2145);
+}

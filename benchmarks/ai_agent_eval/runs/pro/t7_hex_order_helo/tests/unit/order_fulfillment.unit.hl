@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::order::compute_order_total;
+use domain::order::FulfillmentReceipt;
+use domain::order::OrderFulfillmentService;
+use domain::order::OrderRequest;
+use ports::inventory::InventoryPort;
+use ports::payment::PaymentPort;
+
+struct UnitInventory {
+    reserve_calls: i64,
+    release_calls: i64,
+    reserved_qty: i64,
+    last_reserved_sku: str,
+    last_released_sku: str,
+    last_released_qty: i64,
+    fail_reserve: bool,
+    fail_release: bool,
+    next_id: i64,
+}
+
+impl InventoryPort for UnitInventory {
+    pub fn reserve(&mut self, sku: str, qty: i64) -> Result<i64, str> {
+        self.reserve_calls += 1;
+        if self.fail_reserve {
+            return Result::Err("out of stock");
+        }
+        self.reserved_qty += qty;
+        self.last_reserved_sku = sku;
+        let rid = self.next_id;
+        self.next_id += 1;
+        Result::Ok(rid)
+    }
+
+    pub fn release(&mut self, sku: str, qty: i64) -> Result<i64, str> {
+        self.release_calls += 1;
+        self.last_released_sku = sku;
+        self.last_released_qty = qty;
+        if self.fail_release {
+            return Result::Err("inventory lock lost");
+        }
+        self.reserved_qty -= qty;
+        Result::Ok(self.reserved_qty)
+    }
+}
+
+struct UnitPayment {
+    charge_calls: i64,
+    last_order_id: str,
+    last_amount_cents: i64,
+    should_fail: bool,
+    fail_msg: str,
+    next_tx: i64,
+}
+
+impl PaymentPort for UnitPayment {
+    pub fn charge(&mut self, order_id: str, amount_cents: i64) -> Result<i64, str> {
+        self.charge_calls += 1;
+        self.last_order_id = order_id;
+        self.last_amount_cents = amount_cents;
+        if self.should_fail {
+            return Result::Err(self.fail_msg);
+        }
+        let tx = self.next_tx;
+        self.next_tx += 1;
+        Result::Ok(tx)
+    }
+}
+
+fn make_inventory(fail_reserve: bool, fail_release: bool) -> UnitInventory {
+    UnitInventory {
+        reserve_calls: 0, release_calls: 0, reserved_qty: 0,
+        last_reserved_sku: "", last_released_sku: "", last_released_qty: 0,
+        fail_reserve: fail_reserve, fail_release: fail_release, next_id: 101,
+    }
+}
+
+fn make_payment(should_fail: bool, fail_msg: str) -> UnitPayment {
+    UnitPayment {
+        charge_calls: 0, last_order_id: "", last_amount_cents: 0,
+        should_fail: should_fail, fail_msg: fail_msg, next_tx: 501,
+    }
+}
+
+fn make_req(order_id: str, sku: str, qty: i64, unit_price_cents: i64) -> OrderRequest {
+    OrderRequest { order_id: order_id, sku: sku, qty: qty, unit_price_cents: unit_price_cents }
+}
+
+fn unwrap_receipt(res: Result<FulfillmentReceipt, str>) -> FulfillmentReceipt {
+    match res {
+        Result::Ok(r) => r,
+        Result::Err(_err) => FulfillmentReceipt {
+            order_id: "", reservation_id: 0, payment_tx_id: 0, total_cents: 0,
+        },
+    }
+}
+
+fn unwrap_err(res: Result<FulfillmentReceipt, str>) -> str {
+    match res {
+        Result::Ok(_r) => "",
+        Result::Err(msg) => msg,
+    }
+}
+
+#[test]
+fn test_fulfill_success() {
+    let mut inv = make_inventory(false, false);
+    let mut pay = make_payment(false, "");
+    let mut svc = OrderFulfillmentService::wire(&mut inv, &mut pay);
+    let res = svc.fulfill(make_req("ord-1", "WIDGET-A", 3, 500));
+    assert_eq(res.is_ok(), true);
+    let receipt = unwrap_receipt(res);
+    assert_eq(receipt.order_id, "ord-1");
+    assert_eq(receipt.reservation_id, 101);
+    assert_eq(receipt.payment_tx_id, 501);
+    assert_eq(receipt.total_cents, 1500);
+    assert_eq(inv.reserve_calls, 1);
+    assert_eq(inv.release_calls, 0);
+    assert_eq(inv.reserved_qty, 3);
+    assert_eq(pay.charge_calls, 1);
+    assert_eq(pay.last_amount_cents, 1500);
+}
+
+#[test]
+fn test_fulfill_charge_failure_compensates_with_release() {
+    let mut inv = make_inventory(false, false);
+    let mut pay = make_payment(true, "card declined");
+    let mut svc = OrderFulfillmentService::wire(&mut inv, &mut pay);
+    let res = svc.fulfill(make_req("ord-2", "WIDGET-A", 2, 750));
+    assert_eq(res.is_err(), true);
+    assert_eq(unwrap_err(res), "card declined");
+    assert_eq(inv.reserve_calls, 1);
+    assert_eq(pay.charge_calls, 1);
+    assert_eq(pay.last_order_id, "ord-2");
+    assert_eq(pay.last_amount_cents, 1500);
+    assert_eq(inv.release_calls, 1);
+    assert_eq(inv.last_released_sku, "WIDGET-A");
+    assert_eq(inv.last_released_qty, 2);
+    assert_eq(inv.reserved_qty, 0);
+}
+
+#[test]
+fn test_fulfill_reserve_failure_skips_charge_and_release() {
+    let mut inv = make_inventory(true, false);
+    let mut pay = make_payment(false, "");
+    let mut svc = OrderFulfillmentService::wire(&mut inv, &mut pay);
+    let res = svc.fulfill(make_req("ord-3", "WIDGET-B", 4, 300));
+    assert_eq(res.is_err(), true);
+    assert_eq(unwrap_err(res), "out of stock");
+    assert_eq(inv.reserve_calls, 1);
+    assert_eq(pay.charge_calls, 0);
+    assert_eq(inv.release_calls, 0);
+}
+
+#[test]
+fn test_fulfill_rollback_failure_surfaces_combined_error() {
+    let mut inv = make_inventory(false, true);
+    let mut pay = make_payment(true, "gateway timeout");
+    let mut svc = OrderFulfillmentService::wire(&mut inv, &mut pay);
+    let res = svc.fulfill(make_req("ord-4", "WIDGET-C", 1, 999));
+    assert_eq(res.is_err(), true);
+    let err_msg = unwrap_err(res);
+    assert_eq(err_msg.contains("gateway timeout"), true);
+    assert_eq(err_msg.contains("inventory lock lost"), true);
+    assert_eq(inv.reserve_calls, 1);
+    assert_eq(pay.charge_calls, 1);
+    assert_eq(inv.release_calls, 1);
+}
+
+#[test]
+fn test_fulfill_invalid_request_and_pure_total() {
+    assert_eq(compute_order_total(4, 250), 1000);
+    let mut inv = make_inventory(false, false);
+    let mut pay = make_payment(false, "");
+    let mut svc = OrderFulfillmentService::wire(&mut inv, &mut pay);
+    let res = svc.fulfill(make_req("ord-5", "WIDGET-D", 0, 500));
+    assert_eq(res.is_err(), true);
+    assert_eq(unwrap_err(res), "invalid order request");
+    assert_eq(inv.reserve_calls, 0);
+    assert_eq(pay.charge_calls, 0);
+    assert_eq(inv.release_calls, 0);
+}

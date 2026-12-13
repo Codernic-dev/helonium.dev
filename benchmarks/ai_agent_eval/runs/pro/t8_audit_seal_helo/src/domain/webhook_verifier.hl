@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+use ports::webhook_seal::AuditSealPort;
+use ports::webhook_seal::WebhookKeyPort;
+
+pub struct WebhookSigningKey {
+    pub key_id: str,
+    secret: Secret<str>,
+}
+
+impl WebhookSigningKey {
+    pub fn redacted_label(&self) -> str {
+        "WebhookSigningKey(" + self.key_id + ": [REDACTED])"
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn new_signing_key(key_id: str, secret: Secret<str>) -> WebhookSigningKey
+    requires key_id.len() > 0
+{
+    WebhookSigningKey { key_id: key_id, secret: secret }
+}
+
+#[derive(Copy)]
+pub struct WebhookWindow {
+    pub ts_sec: i64,
+    pub now_sec: i64,
+    pub max_skew_sec: i64,
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn is_timestamp_within_skew(ts_sec: i64, now_sec: i64, max_skew_sec: i64) -> bool
+    requires max_skew_sec >= 0
+{
+    if ts_sec <= 0 || now_sec <= 0 {
+        return false;
+    }
+    let skew: i64 = if now_sec >= ts_sec {
+        now_sec - ts_sec
+    } else {
+        ts_sec - now_sec
+    };
+    skew <= max_skew_sec
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn constant_time_bytes_eq(expected: &Bytes, provided: &Bytes) -> bool {
+    let n: i64 = expected.len();
+    if n != provided.len() {
+        return false;
+    }
+    let mut i: i64 = 0;
+    let mut acc: i64 = 0;
+    while i < n {
+        let d: i64 = expected.get(i) - provided.get(i);
+        acc += d * d;
+        i += 1;
+    }
+    acc == 0 && crypto::constant_time_eq(expected, provided)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn compute_expected_tag(key: &WebhookSigningKey, ts_sec: i64, payload: &Bytes) -> Bytes
+    ensures result.len() == 32
+{
+    let mut signed_msg: Bytes = Bytes::from_str(to_str(ts_sec) + ".");
+    signed_msg.extend(payload);
+    let mut key_bytes: Bytes = Bytes::from_str(key.secret.expose_for_auth());
+    let mac: Bytes = crypto::hmac_sha256(&key_bytes, &signed_msg);
+    crypto::zeroize_bytes(&mut key_bytes);
+    mac
+}
+
+#[capabilities(pure)]
+#[pure]
+fn decode_tag_hex(provided_hex: str) -> Bytes {
+    if provided_hex.len() == 64 {
+        Bytes::from_hex(provided_hex)
+    } else {
+        Bytes::new()
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn verify_webhook_tag(
+    key: &WebhookSigningKey,
+    win: WebhookWindow,
+    payload: &Bytes,
+    provided_tag: &Bytes,
+) -> bool
+    requires win.max_skew_sec >= 0
+{
+    if !is_timestamp_within_skew(win.ts_sec, win.now_sec, win.max_skew_sec) {
+        return false;
+    }
+    if provided_tag.len() != 32 {
+        return false;
+    }
+    let expected: Bytes = compute_expected_tag(key, win.ts_sec, payload);
+    constant_time_bytes_eq(&expected, provided_tag)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn verify_webhook_hex(
+    key: &WebhookSigningKey,
+    win: WebhookWindow,
+    payload: &Bytes,
+    provided_hex: str,
+) -> bool
+    requires win.max_skew_sec >= 0
+{
+    let tag_bytes: Bytes = decode_tag_hex(provided_hex);
+    verify_webhook_tag(key, win, payload, &tag_bytes)
+}
+
+pub service WebhookVerifierService {
+    inject keys: &WebhookKeyPort,
+    inject audit: &mut AuditSealPort,
+}
+
+impl WebhookVerifierService {
+    fn record_check(&mut self, kid: str, ok: bool, reason: str) -> bool
+        requires kid.len() > 0 && reason.len() > 0
+    {
+        let logged: bool = self.audit.record_outcome(kid, ok, reason);
+        ok && logged
+    }
+
+    pub fn verify(
+        &mut self,
+        win: WebhookWindow,
+        payload: &Bytes,
+        provided_tag: &Bytes,
+    ) -> bool
+        requires win.max_skew_sec >= 0
+    {
+        let kid: str = self.keys.key_id();
+        if !is_timestamp_within_skew(win.ts_sec, win.now_sec, win.max_skew_sec) {
+            return self.record_check(kid, false, "timestamp_skew_exceeded");
+        }
+        let signing_key = new_signing_key(kid, self.keys.signing_key());
+        let ok: bool = verify_webhook_tag(&signing_key, win, payload, provided_tag);
+        let reason: str = if ok { "verified" } else { "signature_mismatch" };
+        self.record_check(kid, ok, reason)
+    }
+
+    pub fn verify_hex(
+        &mut self,
+        win: WebhookWindow,
+        payload: &Bytes,
+        provided_hex: str,
+    ) -> bool
+        requires win.max_skew_sec >= 0
+    {
+        let tag_bytes: Bytes = decode_tag_hex(provided_hex);
+        self.verify(win, payload, &tag_bytes)
+    }
+
+    pub fn redacted_key_summary(&self) -> str {
+        let kid: str = self.keys.key_id();
+        let signing_key = new_signing_key(kid, self.keys.signing_key());
+        signing_key.redacted_label()
+    }
+}

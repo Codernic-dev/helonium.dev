@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::inventory::InventoryPort;
+
+pub struct InMemoryInventory {
+    stock: Map<str, i64>,
+    reserved: Map<str, i64>,
+    next_reservation_id: i64,
+}
+
+impl InMemoryInventory {
+    pub fn new() -> InMemoryInventory {
+        InMemoryInventory {
+            stock: Map::<str, i64>::new(),
+            reserved: Map::<str, i64>::new(),
+            next_reservation_id: 1,
+        }
+    }
+
+    pub fn set_stock(&mut self, sku: str, qty: i64)
+        requires sku.len() > 0 && qty >= 0
+    {
+        self.stock.insert(sku, qty);
+    }
+
+    pub fn available(&self, sku: str) -> i64 {
+        self.stock.get(sku).unwrap_or(0)
+    }
+
+    pub fn reserved_qty(&self, sku: str) -> i64 {
+        self.reserved.get(sku).unwrap_or(0)
+    }
+}
+
+impl InventoryPort for InMemoryInventory {
+    pub fn reserve(&mut self, sku: str, qty: i64) -> Result<i64, str> {
+        let cur_opt = self.stock.get(sku);
+        if cur_opt.is_none() {
+            return Result::Err("unknown sku: " + sku);
+        }
+        let cur = cur_opt.unwrap_or(0);
+        if cur < qty {
+            return Result::Err("insufficient inventory for " + sku);
+        }
+        self.stock.insert(sku, cur - qty);
+        let prev_res = self.reserved.get(sku).unwrap_or(0);
+        self.reserved.insert(sku, prev_res + qty);
+        let rid = self.next_reservation_id;
+        self.next_reservation_id += 1;
+        Result::Ok(rid)
+    }
+
+    pub fn release(&mut self, sku: str, qty: i64) -> Result<i64, str> {
+        let prev_res = self.reserved.get(sku).unwrap_or(0);
+        if prev_res < qty {
+            return Result::Err("cannot release unreserved inventory for " + sku);
+        }
+        self.reserved.insert(sku, prev_res - qty);
+        let cur = self.stock.get(sku).unwrap_or(0);
+        self.stock.insert(sku, cur + qty);
+        Result::Ok(cur + qty)
+    }
+}

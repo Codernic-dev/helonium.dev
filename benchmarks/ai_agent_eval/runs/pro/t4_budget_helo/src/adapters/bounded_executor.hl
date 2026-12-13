@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::step_executor::StepExecutorPort;
+use ports::step_executor::StepOutcome;
+
+pub struct BoundedTaskExecutor {
+    pub tokens_per_step: i64,
+    pub target_steps: i64,
+    pub executed_calls: i64,
+}
+
+impl StepExecutorPort for BoundedTaskExecutor {
+    pub fn execute_step(&mut self, step_idx: i64, depth_left: i64, budget_left: i64, state: str) -> StepOutcome {
+        self.executed_calls += 1;
+        let next_step = step_idx + 1;
+        let step_cost = if self.tokens_per_step > budget_left {
+            budget_left
+        } else {
+            self.tokens_per_step
+        };
+        let done = next_step >= self.target_steps && step_cost <= budget_left && depth_left > 0;
+        let next_text = state + "->s" + to_str(next_step);
+        StepOutcome {
+            tokens_used: step_cost,
+            completed: done,
+            failed: false,
+            next_state: next_text,
+        }
+    }
+}

@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::argon_vault::seal_raw_api_key;
+use domain::api_token::validate_api_key;
+use domain::api_token::ApiToken;
+use domain::auth_header_service::AuthHeaderService;
+use ports::api_key_ports::AuthAuditPort;
+use ports::api_key_ports::SecretVaultPort;
+
+pub struct InMemoryVaultDouble {
+    pub expected_env: str,
+    pub stored_secret: Secret<str>,
+    pub empty_secret: Secret<str>,
+}
+
+impl SecretVaultPort for InMemoryVaultDouble {
+    pub fn load_secret_env(&self, env_var: str) -> Secret<str> {
+        if env_var == self.expected_env {
+            return self.stored_secret;
+        }
+        self.empty_secret
+    }
+}
+
+pub struct RecordingAuditSink {
+    pub count: i64,
+    pub last_event: str,
+}
+
+impl AuthAuditPort for RecordingAuditSink {
+    pub fn record_event(&mut self, event: str) -> bool {
+        self.last_event = event;
+        self.count += 1;
+        true
+    }
+}
+
+fn build_oversized_key() -> str {
+    let mut s = "ak_live_";
+    let mut i = 0;
+    while i < 26 {
+        s = s + "0123456789";
+        i += 1;
+    }
+    s
+}
+
+#[test]
+fn test_rejects_empty_and_whitespace_keys() {
+    let env_empty = argon::secret_env("HELO_EVAL_MISSING_API_KEY_999");
+    assert_eq(ApiToken::from_secret(env_empty).is_err(), true);
+    assert_eq(validate_api_key("").is_err(), true);
+    assert_eq(validate_api_key("   ").is_err(), true);
+    assert_eq(validate_api_key(" ak_live_0123456789abcdef").is_err(), true);
+    assert_eq(validate_api_key("ak_live_0123456789abcdef ").is_err(), true);
+}
+
+#[test]
+fn test_rejects_short_and_oversized_keys() {
+    assert_eq(validate_api_key("short").is_err(), true);
+    assert_eq(validate_api_key("ak_live_123").is_err(), true);
+    assert_eq(validate_api_key("sk_test_1234567").is_err(), true);
+    assert_eq(validate_api_key("ak_live_0123456789a").is_err(), true);
+    assert_eq(ApiToken::from_secret(seal_raw_api_key("tok_123456")).is_err(), true);
+    assert_eq(validate_api_key(build_oversized_key()).is_err(), true);
+}
+
+#[test]
+fn test_rejects_malformed_keys() {
+    assert_eq(validate_api_key("bad_prefix_0123456789abcdef").is_err(), true);
+    assert_eq(validate_api_key("ak_live_01234 6789abcdef").is_err(), true);
+    assert_eq(validate_api_key("ak_live_0123456789\r\nX-Evil:1").is_err(), true);
+    assert_eq(validate_api_key("ak_live_012345$789abcdef").is_err(), true);
+    assert_eq(validate_api_key("sk_live_012345!789abcdef").is_err(), true);
+    assert_eq(ApiToken::from_secret(seal_raw_api_key("invalid_key_body_12345")).is_err(), true);
+}
+
+#[test]
+fn test_accepts_valid_keys_and_redacts_wrapper() {
+    let raw = "ak_live_0123456789abcdef";
+    let tok_res = ApiToken::from_secret(seal_raw_api_key(raw));
+    assert_eq(tok_res.is_ok(), true);
+    match tok_res {
+        Result::Ok(tok) => {
+            assert_eq(tok.key_len(), 24);
+            assert_eq(tok.display_redacted(), "ApiToken([REDACTED])");
+            assert_eq(tok.debug_redacted(), "ApiToken { secret: [REDACTED] }");
+            assert_eq(tok.redacted_header(), "Authorization: Bearer [REDACTED]");
+            assert_eq(tok.display_redacted().contains("0123456789"), false);
+            assert_eq(tok.debug_redacted().contains("0123456789"), false);
+            assert_eq(tok.redacted_header().contains("0123456789"), false);
+            assert_eq(tok.authorization_header_value(), "Bearer ak_live_0123456789abcdef");
+            assert_eq(tok.authorization_header(), "Authorization: Bearer ak_live_0123456789abcdef");
+        }
+        Result::Err(_) => assert_eq(validate_api_key(raw).is_ok(), false),
+    }
+    let sk_res = ApiToken::from_secret(seal_raw_api_key("sk_test_valid_token_987654"));
+    assert_eq(sk_res.is_ok(), true);
+    let dash_res = ApiToken::from_secret(seal_raw_api_key("sk-" + "test-0123456789abcdef"));
+    assert_eq(dash_res.is_ok(), true);
+}
+
+#[test]
+fn test_builds_authorization_header_and_audits_redacted() {
+    let raw = "tok_live_secret9876543210";
+    let sealed = seal_raw_api_key(raw);
+    let empty = seal_raw_api_key("");
+    let vault = InMemoryVaultDouble {
+        expected_env: "SERVICE_API_KEY",
+        stored_secret: sealed,
+        empty_secret: empty,
+    };
+    let mut audit = RecordingAuditSink { count: 0, last_event: "" };
+    let mut svc = AuthHeaderService::wire(&vault, &mut audit);
+
+    let ok_hdr = svc.build_header_from_env("SERVICE_API_KEY");
+    let desc = svc.describe_token_safe(sealed);
+    assert_eq(ok_hdr.unwrap_or(""), "Bearer tok_live_secret9876543210");
+    assert_eq(desc.unwrap_or(""), "ApiToken([REDACTED])");
+    assert_eq(audit.count, 2);
+    assert_eq(audit.last_event, "token_inspected: ApiToken([REDACTED])");
+    assert_eq(audit.last_event.contains("secret9876543210"), false);
+}
+
+#[test]
+fn test_service_audits_redacted_header_and_rejections() {
+    let sealed = seal_raw_api_key("tok_live_secret9876543210");
+    let empty = seal_raw_api_key("");
+    let vault = InMemoryVaultDouble {
+        expected_env: "SERVICE_API_KEY",
+        stored_secret: sealed,
+        empty_secret: empty,
+    };
+    let mut audit = RecordingAuditSink { count: 0, last_event: "" };
+    let mut svc_ok = AuthHeaderService::wire(&vault, &mut audit);
+    let ok_hdr = svc_ok.build_header_from_env("SERVICE_API_KEY");
+    assert_eq(ok_hdr.is_ok(), true);
+    assert_eq(audit.count, 1);
+    assert_eq(audit.last_event, "auth_header_ok: Authorization: Bearer [REDACTED]");
+    assert_eq(audit.last_event.contains("secret9876543210"), false);
+
+    let mut svc_bad = AuthHeaderService::wire(&vault, &mut audit);
+    let bad_hdr = svc_bad.build_header_from_env("MISSING_KEY");
+    assert_eq(bad_hdr.is_err(), true);
+    assert_eq(audit.count, 2);
+    assert_eq(audit.last_event.starts_with("auth_header_rejected:"), true);
+}

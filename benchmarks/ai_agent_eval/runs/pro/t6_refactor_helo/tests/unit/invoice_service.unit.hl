@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::invoice_service::InvoiceService;
+use domain::invoice_split::StageTaxLine;
+use domain::invoice_split::prorate_multi_stage;
+use ports::invoice_ledger::InvoiceLedgerPort;
+use ports::invoice_ledger::InvoiceTotals;
+
+struct RecordingInvoiceLedger {
+    seq: i64,
+    total_cents: i64,
+    last_invoice_id: str,
+    last_stages: i64,
+    last_lines: i64,
+}
+
+impl InvoiceLedgerPort for RecordingInvoiceLedger {
+    pub fn record_invoice(&mut self, invoice_id: str, totals: InvoiceTotals) -> i64 {
+        self.seq += 1;
+        self.total_cents += totals.total_cents;
+        self.last_invoice_id = invoice_id;
+        self.last_stages = totals.stage_count;
+        self.last_lines = totals.line_count;
+        self.seq
+    }
+
+    pub fn recorded_total_cents(&self) -> i64 {
+        self.total_cents
+    }
+}
+
+fn make_vec2(a: i64, b: i64) -> Vec<i64> {
+    let mut v = Vec::<i64>::new();
+    v.push(a);
+    v.push(b);
+    v
+}
+
+#[test]
+fn test_multi_stage_proration_and_tax_conservation_unit() {
+    let stages = make_vec2(1, 1);
+    let lines = make_vec2(1, 2);
+    let res = prorate_multi_stage(1000, &stages, &lines, 1000);
+    assert_eq(res.is_ok(), true);
+    let items = res.unwrap_or(Vec::<StageTaxLine>::new());
+    assert_eq(items.len(), 4);
+    assert_eq(items.get(0).stage_idx, 0);
+    assert_eq(items.get(0).line_idx, 0);
+    assert_eq(items.get(0).net_cents, 167);
+    assert_eq(items.get(1).net_cents, 333);
+    assert_eq(items.get(2).stage_idx, 1);
+    assert_eq(items.get(3).net_cents, 333);
+
+    let mut sum_net = 0;
+    let mut sum_tax = 0;
+    let mut i = 0;
+    while i < items.len() {
+        let row = items.get(i);
+        assert_eq(row.gross_cents, row.net_cents + row.tax_cents);
+        sum_net += row.net_cents;
+        sum_tax += row.tax_cents;
+        i += 1;
+    }
+    assert_eq(sum_net, 1000);
+    assert_eq(sum_tax, 100);
+}
+
+#[test]
+fn test_invoice_service_with_unit_test_double_unit() {
+    let mut ledger = RecordingInvoiceLedger {
+        seq: 0,
+        total_cents: 0,
+        last_invoice_id: "",
+        last_stages: 0,
+        last_lines: 0,
+    };
+    let mut svc = InvoiceService::wire(&mut ledger);
+    let stages = make_vec2(1, 2);
+    let lines = make_vec2(1, 1);
+
+    let r1 = svc.settle_multi_stage("INV-A", 100, &stages, &lines, 0);
+    assert_eq(r1.is_ok(), true);
+    let t1 = r1.unwrap_or(InvoiceTotals {
+        subtotal_cents: 0, tax_cents: 0, total_cents: 0, stage_count: 0, line_count: 0,
+    });
+    assert_eq(t1.subtotal_cents, 100);
+    assert_eq(t1.tax_cents, 0);
+    assert_eq(t1.total_cents, 100);
+    assert_eq(t1.stage_count, 2);
+    assert_eq(t1.line_count, 4);
+
+    let r2 = svc.settle_invoice("INV-B", 200, &lines, 500);
+    assert_eq(r2.is_ok(), true);
+    assert_eq(svc.total_settled_cents(), 310);
+    assert_eq(svc.settle_invoice("", 100, &lines, 0).is_err(), true);
+    assert_eq(ledger.last_invoice_id, "INV-B");
+    assert_eq(ledger.seq, 2);
+}

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::rate_limit_port::DecisionAuditPort;
+
+pub struct InMemoryAuditSink {
+    pub allowed_count: i64,
+    pub rejected_count: i64,
+    pub transition_count: i64,
+    pub last_decision_code: i64,
+    pub last_remaining_milli: i64,
+    pub last_event: str,
+    pub last_event_ms: i64,
+}
+
+impl InMemoryAuditSink {
+    #[capabilities(pure)]
+    #[pure]
+    pub fn new() -> InMemoryAuditSink {
+        InMemoryAuditSink {
+            allowed_count: 0,
+            rejected_count: 0,
+            transition_count: 0,
+            last_decision_code: 0,
+            last_remaining_milli: 0,
+            last_event: "",
+            last_event_ms: 0,
+        }
+    }
+}
+
+impl DecisionAuditPort for InMemoryAuditSink {
+    #[capabilities(pure)]
+    pub fn record_decision(&mut self, decision_code: i64, now_ms: i64, remaining_milli: i64) -> bool {
+        self.last_decision_code = decision_code;
+        self.last_remaining_milli = remaining_milli;
+        self.last_event_ms = now_ms;
+        if decision_code > 0 {
+            self.allowed_count += 1;
+            return true;
+        }
+        self.rejected_count += 1;
+        false
+    }
+
+    #[capabilities(pure)]
+    pub fn record_transition(&mut self, event_tag: str, failures: i64, now_ms: i64) -> bool {
+        self.transition_count += 1;
+        self.last_event = event_tag;
+        self.last_event_ms = now_ms;
+        failures >= 0
+    }
+}

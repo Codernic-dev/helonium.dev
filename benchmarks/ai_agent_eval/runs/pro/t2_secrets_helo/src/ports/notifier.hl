@@ -1,0 +1,3 @@
+pub port NotifierPort {
+    fn notify(&mut self, msg: str) -> bool requires msg.len() > 0;
+}

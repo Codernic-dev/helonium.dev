@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::rate_limit_types::RateLimiterConfig;
+use domain::rate_limit_types::decision_code;
+use domain::rate_limit_types::decision_tag;
+use domain::rate_limit_types::phase_code;
+use domain::rate_limiter::init_rate_limiter;
+use domain::rate_limiter::record_failure;
+use domain::rate_limiter::record_success;
+use domain::rate_limiter::reset;
+use domain::rate_limiter::should_allow;
+use domain::rate_limiter_service::RateLimiterService;
+use ports::rate_limit_port::DecisionAuditPort;
+
+pub struct UnitAuditDouble {
+    pub decisions: i64,
+    pub transitions: i64,
+    pub last_code: i64,
+    pub last_tag: str,
+    pub last_failures: i64,
+}
+
+impl DecisionAuditPort for UnitAuditDouble {
+    pub fn record_decision(&mut self, decision_code: i64, now_ms: i64, remaining_milli: i64) -> bool {
+        self.decisions += 1;
+        self.last_code = decision_code;
+        now_ms >= 0 && remaining_milli >= 0
+    }
+
+    pub fn record_transition(&mut self, event_tag: str, failures: i64, now_ms: i64) -> bool {
+        self.transitions += 1;
+        self.last_tag = event_tag;
+        self.last_failures = failures;
+        now_ms >= 0
+    }
+}
+
+#[test]
+fn test_failure_window_expiration_boundary() {
+    let cfg = RateLimiterConfig {
+        capacity_tokens: 5, refill_per_sec: 1, failure_threshold: 3, window_ms: 100, cooldown_ms: 50,
+    };
+    let s0 = init_rate_limiter(cfg, 0);
+    let s1 = record_failure(s0, 10);
+    let s2 = record_failure(s1, 99);
+    assert_eq(phase_code(s2.circuit.phase), 0);
+    assert_eq(s2.circuit.failures_in_window, 2);
+
+    let s3 = record_failure(s2, 100);
+    assert_eq(phase_code(s3.circuit.phase), 0);
+    assert_eq(s3.circuit.failures_in_window, 1);
+
+    let s4 = record_failure(record_failure(s3, 120), 150);
+    assert_eq(phase_code(s4.circuit.phase), 1);
+    assert_eq(s4.circuit.opened_at_ms, 150);
+}
+
+#[test]
+fn test_circuit_cooldown_half_open_and_reopen() {
+    let cfg = RateLimiterConfig {
+        capacity_tokens: 4, refill_per_sec: 1, failure_threshold: 2, window_ms: 100, cooldown_ms: 50,
+    };
+    let s0 = init_rate_limiter(cfg, 0);
+    let opened = record_failure(record_failure(s0, 10), 20);
+    assert_eq(phase_code(opened.circuit.phase), 1);
+
+    let early = should_allow(opened, 69, 1);
+    assert_eq(early.allowed, false);
+    assert_eq(decision_code(early.decision), -1);
+
+    let probe = should_allow(early.next_state, 70, 1);
+    assert_eq(probe.allowed, true);
+    assert_eq(decision_code(probe.decision), 2);
+
+    let busy = should_allow(probe.next_state, 75, 1);
+    assert_eq(busy.allowed, false);
+    assert_eq(decision_code(busy.decision), -2);
+
+    let reopened = record_failure(busy.next_state, 80);
+    assert_eq(phase_code(reopened.circuit.phase), 1);
+    let ok_probe = should_allow(reopened, 130, 1);
+    assert_eq(decision_code(ok_probe.decision), 2);
+    let closed = record_success(ok_probe.next_state, 140);
+    assert_eq(phase_code(closed.circuit.phase), 0);
+}
+
+#[test]
+fn test_rate_limited_preserves_half_open_slot() {
+    let cfg = RateLimiterConfig {
+        capacity_tokens: 1, refill_per_sec: 10, failure_threshold: 1, window_ms: 100, cooldown_ms: 50,
+    };
+    let s0 = init_rate_limiter(cfg, 0);
+    let d1 = should_allow(s0, 0, 1);
+    assert_eq(d1.allowed, true);
+    let opened = record_failure(d1.next_state, 0);
+
+    let limited = should_allow(opened, 50, 1);
+    assert_eq(limited.allowed, false);
+    assert_eq(decision_code(limited.decision), 0);
+    assert_eq(limited.next_state.circuit.half_open_in_flight, false);
+
+    let probe = should_allow(limited.next_state, 100, 1);
+    assert_eq(probe.allowed, true);
+    assert_eq(decision_code(probe.decision), 2);
+}
+
+#[test]
+fn test_service_and_zero_cooldown_and_reset() {
+    let mut audit = UnitAuditDouble {
+        decisions: 0, transitions: 0, last_code: 0, last_tag: "", last_failures: 0,
+    };
+    let mut svc = RateLimiterService::wire(&mut audit);
+    let cfg = RateLimiterConfig {
+        capacity_tokens: 2, refill_per_sec: 0, failure_threshold: 1, window_ms: 50, cooldown_ms: 0,
+    };
+    let mut st = init_rate_limiter(cfg, 0);
+    assert_eq(decision_tag(svc.should_allow(&mut st, 0, 1)), "ALLOWED");
+    assert_eq(phase_code(svc.record_failure(&mut st, 2)), 1);
+    assert_eq(decision_tag(svc.should_allow(&mut st, 2, 1)), "ALLOWED_PROBE");
+    assert_eq(decision_tag(svc.should_allow(&mut st, 2, 1)), "HALF_OPEN_BUSY");
+    assert_eq(phase_code(svc.record_success(&mut st, 3)), 0);
+
+    svc.reset(&mut st, 10);
+    assert_eq(st.bucket.tokens_milli, 2000);
+    assert_eq(decision_tag(svc.should_allow(&mut st, 10, 2)), "ALLOWED");
+    assert_eq(decision_tag(svc.should_allow(&mut st, 10, 1)), "RATE_LIMITED");
+    assert_eq(audit.decisions, 5);
+    assert_eq(audit.last_code, 0);
+    assert_eq(audit.last_tag, "RATE_LIMITED");
+    let clean = reset(st, 20);
+    assert_eq(clean.circuit.failures_in_window, 0);
+}

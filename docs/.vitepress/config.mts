@@ -82,6 +82,7 @@ export default defineConfig({
           { text: 'Authenticated API Service', link: '/use-cases/authenticated-api-service' },
           { text: 'Clean Architecture & Testing', link: '/use-cases/clean-architecture-and-testing' },
           { text: 'AI, SIMD Kernels & C FFI', link: '/use-cases/gpu-deming-ai-and-c-ffi' },
+          { text: 'Agent Gateway (helo mcp)', link: '/tooling/agent-gateway-mcp' },
           { text: 'CLI & Packaging', link: '/tooling/cli-and-packaging' },
           { text: 'Redistributable SDKs & Bindgen', link: '/tooling/sdk-and-bindgen' },
           { text: 'Native Backends & Self-Hosting', link: '/tooling/backends-and-selfhost' },

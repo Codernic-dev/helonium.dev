@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0
+#[pure]
+fn max_i64() -> i64 {
+    9223372036854775807
+}
+
+#[pure]
+pub fn checked_add_nonneg(a: i64, b: i64) -> Result<i64, str>
+    requires a >= 0 && b >= 0
+{
+    if a > max_i64() - b {
+        return Result::<i64, str>::Err("integer overflow in addition");
+    }
+    Result::<i64, str>::Ok(a + b)
+}
+
+#[pure]
+pub fn checked_mul_nonneg(a: i64, b: i64) -> Result<i64, str>
+    requires a >= 0 && b >= 0
+{
+    if b == 0 {
+        return Result::<i64, str>::Ok(0);
+    }
+    if a > max_i64() / b {
+        return Result::<i64, str>::Err("integer overflow in multiplication");
+    }
+    Result::<i64, str>::Ok(a * b)
+}
+
+#[pure]
+pub fn sum_nonneg(xs: &Vec<i64>) -> Result<i64, str> {
+    let n = xs.len();
+    let mut acc = 0;
+    let mut i = 0;
+    while i < n {
+        let v = xs.get(i);
+        if v < 0 {
+            return Result::<i64, str>::Err("negative amount not allowed");
+        }
+        acc = checked_add_nonneg(acc, v)?;
+        i += 1;
+    }
+    Result::<i64, str>::Ok(acc)
+}
+
+#[pure]
+pub fn prorate_ratio(amount_cents: i64, numerator: i64, divisor: i64) -> Result<i64, str>
+    requires amount_cents >= 0 && numerator >= 0 && divisor > 0
+{
+    let prod = checked_mul_nonneg(amount_cents, numerator)?;
+    Result::<i64, str>::Ok(prod / divisor)
+}
+
+#[pure]
+pub fn prorate_equal(total_cents: i64, divisor: i64) -> Result<Vec<i64>, str>
+    requires total_cents >= 0 && divisor > 0
+{
+    let base = total_cents / divisor;
+    let rem = total_cents % divisor;
+    let mut out: Vec<i64> = Vec::new();
+    let mut i = 0;
+    while i < divisor {
+        if i < rem {
+            let bumped = checked_add_nonneg(base, 1)?;
+            out.push(bumped);
+        } else {
+            out.push(base);
+        }
+        i += 1;
+    }
+    Result::<Vec<i64>, str>::Ok(out)
+}
+
+#[pure]
+fn remainder_rank(rems: &Vec<i64>, idx: i64) -> i64
+    requires idx >= 0 && idx < rems.len()
+{
+    let n = rems.len();
+    let target = rems.get(idx);
+    let mut rank = 0;
+    let mut j = 0;
+    while j < n {
+        let cand = rems.get(j);
+        if cand > target || (cand == target && j < idx) {
+            rank += 1;
+        }
+        j += 1;
+    }
+    rank
+}
+
+#[pure]
+fn distribute_remainders(bases: &Vec<i64>, rems: &Vec<i64>, leftover: i64) -> Result<Vec<i64>, str>
+    requires bases.len() == rems.len() && leftover >= 0
+{
+    let n = bases.len();
+    let mut out: Vec<i64> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let base = bases.get(i);
+        if base < 0 {
+            return Result::<Vec<i64>, str>::Err("negative base amount");
+        }
+        let rank = remainder_rank(rems, i);
+        if rank < leftover {
+            let bumped = checked_add_nonneg(base, 1)?;
+            out.push(bumped);
+        } else {
+            out.push(base);
+        }
+        i += 1;
+    }
+    Result::<Vec<i64>, str>::Ok(out)
+}
+
+#[pure]
+pub fn prorate_by_weights(total_cents: i64, weights: &Vec<i64>) -> Result<Vec<i64>, str>
+    requires total_cents >= 0 && weights.len() > 0
+{
+    let total_weight = sum_nonneg(weights)?;
+    if total_weight <= 0 {
+        return Result::<Vec<i64>, str>::Err("divisor must be positive");
+    }
+    let n = weights.len();
+    let mut bases: Vec<i64> = Vec::new();
+    let mut rems: Vec<i64> = Vec::new();
+    let mut base_sum = 0;
+    let mut i = 0;
+    while i < n {
+        let w = weights.get(i);
+        if w < 0 {
+            return Result::<Vec<i64>, str>::Err("negative weight not allowed");
+        }
+        let prod = checked_mul_nonneg(total_cents, w)?;
+        let base = prod / total_weight;
+        let rem = prod % total_weight;
+        bases.push(base);
+        rems.push(rem);
+        base_sum = checked_add_nonneg(base_sum, base)?;
+        i += 1;
+    }
+    let leftover = total_cents - base_sum;
+    distribute_remainders(&bases, &rems, leftover)
+}

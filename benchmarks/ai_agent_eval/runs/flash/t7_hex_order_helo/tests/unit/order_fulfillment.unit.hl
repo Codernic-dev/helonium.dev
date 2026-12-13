@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::order_fulfillment::OrderFulfillmentService;
+use domain::order_fulfillment::OrderReceipt;
+use ports::inventory::InventoryPort;
+use ports::payment::PaymentPort;
+
+struct StubInventory {
+    pub stock: i64,
+    pub reserve_calls: i64,
+    pub release_calls: i64,
+    pub last_released_sku: str,
+    pub last_released_qty: i64,
+    pub fail_release: bool,
+}
+
+impl InventoryPort for StubInventory {
+    pub fn reserve(&mut self, sku: str, qty: i64) -> Result<bool, str> {
+        self.reserve_calls += 1;
+        if sku == "MISSING" || self.stock < qty {
+            return Result::<bool, str>::Err("insufficient stock");
+        }
+        self.stock -= qty;
+        Result::<bool, str>::Ok(true)
+    }
+
+    pub fn release(&mut self, sku: str, qty: i64) -> Result<bool, str> {
+        self.release_calls += 1;
+        self.last_released_sku = sku;
+        self.last_released_qty = qty;
+        if self.fail_release {
+            return Result::<bool, str>::Err("inventory offline");
+        }
+        self.stock += qty;
+        Result::<bool, str>::Ok(true)
+    }
+}
+
+struct StubPayment {
+    pub calls: i64,
+    pub next_tx_id: i64,
+    pub should_fail: bool,
+}
+
+impl PaymentPort for StubPayment {
+    pub fn charge(&mut self, order_id: str, amount_cents: i64) -> Result<i64, str> {
+        self.calls += 1;
+        if self.should_fail || order_id == "BAD" || amount_cents <= 0 {
+            return Result::<i64, str>::Err("card declined");
+        }
+        let tx = self.next_tx_id;
+        self.next_tx_id += 1;
+        Result::<i64, str>::Ok(tx)
+    }
+}
+
+fn new_inventory(stock: i64, fail_release: bool) -> StubInventory {
+    StubInventory {
+        stock: stock,
+        reserve_calls: 0,
+        release_calls: 0,
+        last_released_sku: "",
+        last_released_qty: 0,
+        fail_release: fail_release,
+    }
+}
+
+fn new_payment(should_fail: bool) -> StubPayment {
+    StubPayment { calls: 0, next_tx_id: 100, should_fail: should_fail }
+}
+
+fn err_msg(res: Result<OrderReceipt, str>) -> str {
+    match res {
+        Result::Ok(_) => "",
+        Result::Err(msg) => msg,
+    }
+}
+
+#[test]
+fn test_fulfill_success() {
+    let mut inv = new_inventory(10, false);
+    let mut pay = new_payment(false);
+    let mut svc = OrderFulfillmentService::wire(&mut inv, &mut pay);
+    let res = svc.fulfill("ord-1", "SKU-A", 3, 2500);
+
+    assert_eq(res.is_ok(), true);
+    let receipt = res.unwrap_or(OrderReceipt { order_id: "", sku: "", qty: 0, tx_id: 0 });
+    assert_eq(receipt.order_id, "ord-1");
+    assert_eq(receipt.sku, "SKU-A");
+    assert_eq(receipt.qty, 3);
+    assert_eq(receipt.tx_id, 100);
+    assert_eq(inv.stock, 7);
+    assert_eq(inv.reserve_calls, 1);
+    assert_eq(inv.release_calls, 0);
+    assert_eq(pay.calls, 1);
+}
+
+#[test]
+fn test_fulfill_charge_failure_triggers_compensating_release() {
+    let mut inv = new_inventory(10, false);
+    let mut pay = new_payment(true);
+    let mut svc = OrderFulfillmentService::wire(&mut inv, &mut pay);
+    let res = svc.fulfill("ord-2", "SKU-B", 4, 4000);
+
+    assert_eq(res.is_err(), true);
+    assert_eq(err_msg(res), "card declined");
+    assert_eq(inv.reserve_calls, 1);
+    assert_eq(pay.calls, 1);
+    assert_eq(inv.release_calls, 1);
+    assert_eq(inv.last_released_sku, "SKU-B");
+    assert_eq(inv.last_released_qty, 4);
+    assert_eq(inv.stock, 10);
+}
+
+#[test]
+fn test_fulfill_reserve_failure_skips_charge_and_release() {
+    let mut inv = new_inventory(2, false);
+    let mut pay = new_payment(false);
+    let mut svc = OrderFulfillmentService::wire(&mut inv, &mut pay);
+    let res = svc.fulfill("ord-3", "SKU-C", 5, 5000);
+
+    assert_eq(res.is_err(), true);
+    assert_eq(err_msg(res), "insufficient stock");
+    assert_eq(inv.reserve_calls, 1);
+    assert_eq(pay.calls, 0);
+    assert_eq(inv.release_calls, 0);
+    assert_eq(inv.stock, 2);
+}
+
+#[test]
+fn test_fulfill_charge_and_release_both_fail() {
+    let mut inv = new_inventory(10, true);
+    let mut pay = new_payment(true);
+    let mut svc = OrderFulfillmentService::wire(&mut inv, &mut pay);
+    let res = svc.fulfill("ord-4", "SKU-D", 2, 1500);
+
+    assert_eq(res.is_err(), true);
+    assert_eq(err_msg(res), "card declined (release failed: inventory offline)");
+    assert_eq(inv.reserve_calls, 1);
+    assert_eq(pay.calls, 1);
+    assert_eq(inv.release_calls, 1);
+    assert_eq(inv.stock, 8);
+}

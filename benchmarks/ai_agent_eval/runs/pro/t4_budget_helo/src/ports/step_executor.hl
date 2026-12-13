@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[derive(Copy)]
+pub struct StepOutcome {
+    pub tokens_used: i64,
+    pub completed: bool,
+    pub failed: bool,
+    pub next_state: str,
+}
+
+pub port StepExecutorPort {
+    fn execute_step(&mut self, step_idx: i64, depth_left: i64, budget_left: i64, state: str) -> StepOutcome
+        requires step_idx >= 0 && depth_left > 0 && budget_left > 0;
+}

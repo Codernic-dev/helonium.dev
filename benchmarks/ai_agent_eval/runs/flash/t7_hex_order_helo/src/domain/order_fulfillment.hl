@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::inventory::InventoryPort;
+use ports::payment::PaymentPort;
+
+#[derive(Copy)]
+pub struct OrderReceipt {
+    pub order_id: str,
+    pub sku: str,
+    pub qty: i64,
+    pub tx_id: i64,
+}
+
+pub service OrderFulfillmentService {
+    inject inventory: &mut InventoryPort,
+    inject payment: &mut PaymentPort,
+}
+
+impl OrderFulfillmentService {
+    fn compensate_release(&mut self, sku: str, qty: i64, pay_err: str) -> Result<OrderReceipt, str>
+        requires sku.len() > 0 && qty > 0
+    {
+        match self.inventory.release(sku, qty) {
+            Result::Ok(released) => if released {
+                Result::<OrderReceipt, str>::Err(pay_err)
+            } else {
+                Result::<OrderReceipt, str>::Err(pay_err + " (release declined)")
+            },
+            Result::Err(rel_err) => Result::<OrderReceipt, str>::Err(
+                pay_err + " (release failed: " + rel_err + ")"
+            ),
+        }
+    }
+
+    fn charge_or_compensate(
+        &mut self,
+        order_id: str,
+        sku: str,
+        qty: i64,
+        amount_cents: i64,
+    ) -> Result<OrderReceipt, str>
+        requires order_id.len() > 0 && sku.len() > 0 && qty > 0 && amount_cents > 0
+    {
+        match self.payment.charge(order_id, amount_cents) {
+            Result::Ok(tx_id) => Result::<OrderReceipt, str>::Ok(OrderReceipt {
+                order_id: order_id,
+                sku: sku,
+                qty: qty,
+                tx_id: tx_id,
+            }),
+            Result::Err(pay_err) => self.compensate_release(sku, qty, pay_err),
+        }
+    }
+
+    pub fn fulfill(
+        &mut self,
+        order_id: str,
+        sku: str,
+        qty: i64,
+        amount_cents: i64,
+    ) -> Result<OrderReceipt, str>
+        requires order_id.len() > 0 && sku.len() > 0 && qty > 0 && amount_cents > 0
+    {
+        match self.inventory.reserve(sku, qty) {
+            Result::Ok(reserved) => if reserved {
+                self.charge_or_compensate(order_id, sku, qty, amount_cents)
+            } else {
+                Result::<OrderReceipt, str>::Err("inventory reserve declined")
+            },
+            Result::Err(inv_err) => Result::<OrderReceipt, str>::Err(inv_err),
+        }
+    }
+}

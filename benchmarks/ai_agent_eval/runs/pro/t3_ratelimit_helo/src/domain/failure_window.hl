@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::rate_limit_types::CircuitEvalOutcome;
+use domain::rate_limit_types::CircuitPhase;
+use domain::rate_limit_types::FailureWindowState;
+
+#[capabilities(pure)]
+#[pure]
+pub fn new_failure_window(
+    failure_threshold: i64,
+    window_ms: i64,
+    cooldown_ms: i64,
+    now_ms: i64,
+) -> FailureWindowState
+    requires failure_threshold > 0 && window_ms > 0 && cooldown_ms >= 0 && now_ms >= 0
+    ensures result.failures_in_window == 0 && result.failure_threshold > 0
+{
+    FailureWindowState {
+        phase: CircuitPhase::Closed,
+        failures_in_window: 0,
+        failure_threshold: failure_threshold,
+        window_start_ms: now_ms,
+        window_ms: window_ms,
+        opened_at_ms: 0,
+        cooldown_ms: cooldown_ms,
+        half_open_in_flight: false,
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn current_phase(state: FailureWindowState, now_ms: i64) -> CircuitPhase
+    requires now_ms >= 0 && now_ms >= state.opened_at_ms && state.cooldown_ms >= 0
+{
+    match state.phase {
+        CircuitPhase::Closed => CircuitPhase::Closed,
+        CircuitPhase::HalfOpen => CircuitPhase::HalfOpen,
+        CircuitPhase::Open => {
+            if now_ms - state.opened_at_ms >= state.cooldown_ms {
+                CircuitPhase::HalfOpen
+            } else {
+                CircuitPhase::Open
+            }
+        }
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+fn with_phase(state: FailureWindowState, phase: CircuitPhase, in_flight: bool) -> FailureWindowState {
+    FailureWindowState {
+        phase: phase,
+        failures_in_window: state.failures_in_window,
+        failure_threshold: state.failure_threshold,
+        window_start_ms: state.window_start_ms,
+        window_ms: state.window_ms,
+        opened_at_ms: state.opened_at_ms,
+        cooldown_ms: state.cooldown_ms,
+        half_open_in_flight: in_flight,
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+fn half_open_gate(state: FailureWindowState) -> CircuitEvalOutcome {
+    if state.half_open_in_flight {
+        return CircuitEvalOutcome {
+            phase: CircuitPhase::HalfOpen,
+            allow_attempt: false,
+            is_probe: false,
+            state: with_phase(state, CircuitPhase::HalfOpen, true),
+        };
+    }
+    CircuitEvalOutcome {
+        phase: CircuitPhase::HalfOpen,
+        allow_attempt: true,
+        is_probe: true,
+        state: with_phase(state, CircuitPhase::HalfOpen, false),
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn evaluate_circuit_gate(state: FailureWindowState, now_ms: i64) -> CircuitEvalOutcome
+    requires now_ms >= 0 && now_ms >= state.opened_at_ms
+        && state.failure_threshold > 0 && state.window_ms > 0 && state.cooldown_ms >= 0
+{
+    let effective = current_phase(state, now_ms);
+    match effective {
+        CircuitPhase::Closed => CircuitEvalOutcome {
+            phase: CircuitPhase::Closed, allow_attempt: true, is_probe: false, state: state,
+        },
+        CircuitPhase::Open => CircuitEvalOutcome {
+            phase: CircuitPhase::Open, allow_attempt: false, is_probe: false, state: state,
+        },
+        CircuitPhase::HalfOpen => half_open_gate(state),
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn mark_probe_in_flight(state: FailureWindowState) -> FailureWindowState {
+    with_phase(state, CircuitPhase::HalfOpen, true)
+}
+
+#[capabilities(pure)]
+#[pure]
+fn open_circuit(state: FailureWindowState, failures: i64, now_ms: i64) -> FailureWindowState
+    requires failures >= 0 && now_ms >= 0
+{
+    FailureWindowState {
+        phase: CircuitPhase::Open, failures_in_window: failures,
+        failure_threshold: state.failure_threshold, window_start_ms: now_ms,
+        window_ms: state.window_ms, opened_at_ms: now_ms,
+        cooldown_ms: state.cooldown_ms, half_open_in_flight: false,
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+fn record_closed_failure(state: FailureWindowState, now_ms: i64) -> FailureWindowState
+    requires now_ms >= state.window_start_ms && state.window_ms > 0
+        && state.failure_threshold > 0 && state.failures_in_window >= 0
+{
+    let expired = now_ms - state.window_start_ms >= state.window_ms;
+    let next_start = if expired { now_ms } else { state.window_start_ms };
+    let next_count = if expired { 1 } else { state.failures_in_window + 1 };
+    if next_count >= state.failure_threshold {
+        return open_circuit(state, next_count, now_ms);
+    }
+    FailureWindowState {
+        phase: CircuitPhase::Closed, failures_in_window: next_count,
+        failure_threshold: state.failure_threshold, window_start_ms: next_start,
+        window_ms: state.window_ms, opened_at_ms: state.opened_at_ms,
+        cooldown_ms: state.cooldown_ms, half_open_in_flight: false,
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn record_window_failure(state: FailureWindowState, now_ms: i64) -> FailureWindowState
+    requires now_ms >= 0 && now_ms >= state.window_start_ms && now_ms >= state.opened_at_ms
+        && state.failure_threshold > 0 && state.window_ms > 0
+        && state.cooldown_ms >= 0 && state.failures_in_window >= 0
+    ensures result.failures_in_window >= 0
+{
+    let effective = current_phase(state, now_ms);
+    match effective {
+        CircuitPhase::Closed => record_closed_failure(state, now_ms),
+        _ => open_circuit(state, state.failure_threshold, now_ms),
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn record_window_success(state: FailureWindowState, now_ms: i64) -> FailureWindowState
+    requires now_ms >= 0 && now_ms >= state.window_start_ms && now_ms >= state.opened_at_ms
+        && state.failure_threshold > 0 && state.window_ms > 0 && state.cooldown_ms >= 0
+    ensures result.failures_in_window >= 0
+{
+    let effective = current_phase(state, now_ms);
+    match effective {
+        CircuitPhase::HalfOpen => reset_failure_window(state, now_ms),
+        CircuitPhase::Open => state,
+        CircuitPhase::Closed => {
+            if now_ms - state.window_start_ms >= state.window_ms {
+                return reset_failure_window(state, now_ms);
+            }
+            state
+        }
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn reset_failure_window(state: FailureWindowState, now_ms: i64) -> FailureWindowState
+    requires now_ms >= 0 && state.failure_threshold > 0
+        && state.window_ms > 0 && state.cooldown_ms >= 0
+    ensures result.failures_in_window == 0 && result.window_start_ms == now_ms
+{
+    FailureWindowState {
+        phase: CircuitPhase::Closed, failures_in_window: 0,
+        failure_threshold: state.failure_threshold, window_start_ms: now_ms,
+        window_ms: state.window_ms, opened_at_ms: 0,
+        cooldown_ms: state.cooldown_ms, half_open_in_flight: false,
+    }
+}

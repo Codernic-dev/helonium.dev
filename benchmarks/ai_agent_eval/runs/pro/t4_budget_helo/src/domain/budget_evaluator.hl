@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::step_executor::StepExecutorPort;
+use ports::step_executor::StepOutcome;
+
+#[derive(Copy)]
+pub enum StopReason {
+    Completed,
+    DepthExhausted,
+    BudgetExhausted,
+    StepFailed,
+}
+
+#[derive(Copy)]
+pub struct EvalReport {
+    pub reason: StopReason,
+    pub steps_executed: i64,
+    pub tokens_spent: i64,
+    pub tokens_remaining: i64,
+    pub depth_remaining: i64,
+    pub final_state: str,
+    pub budget_exceeded: bool,
+}
+
+#[derive(Copy)]
+struct RunState {
+    depth_left: i64,
+    budget_left: i64,
+    steps_done: i64,
+    spent: i64,
+    state: str,
+    budget_exceeded: bool,
+}
+
+#[derive(Copy)]
+struct StepStopCheck {
+    stop: bool,
+    reason: StopReason,
+}
+
+#[derive(Copy)]
+struct StepTransition {
+    stop: bool,
+    reason: StopReason,
+    next: RunState,
+}
+
+#[pure]
+pub fn clamp_non_neg(v: i64) -> i64
+    ensures result >= 0
+{
+    if v < 0 { 0 } else { v }
+}
+
+#[pure]
+pub fn stop_reason_name(r: StopReason) -> str {
+    match r {
+        StopReason::Completed => "COMPLETED",
+        StopReason::DepthExhausted => "DEPTH_EXHAUSTED",
+        StopReason::BudgetExhausted => "BUDGET_EXHAUSTED",
+        StopReason::StepFailed => "STEP_FAILED",
+    }
+}
+
+#[pure]
+fn init_run_state(max_depth: i64, token_budget: i64, initial_state: str) -> RunState {
+    RunState {
+        depth_left: clamp_non_neg(max_depth),
+        budget_left: clamp_non_neg(token_budget),
+        steps_done: 0,
+        spent: 0,
+        state: initial_state,
+        budget_exceeded: false,
+    }
+}
+
+#[pure]
+fn build_eval_report(acc: RunState, reason: StopReason) -> EvalReport {
+    EvalReport {
+        reason: reason,
+        steps_executed: acc.steps_done,
+        tokens_spent: acc.spent,
+        tokens_remaining: acc.budget_left,
+        depth_remaining: acc.depth_left,
+        final_state: acc.state,
+        budget_exceeded: acc.budget_exceeded,
+    }
+}
+
+#[pure]
+fn check_step_stop(out: StepOutcome, overshot: bool, new_budget: i64, new_depth: i64) -> StepStopCheck {
+    if out.failed {
+        return StepStopCheck { stop: true, reason: StopReason::StepFailed };
+    }
+    if overshot {
+        return StepStopCheck { stop: true, reason: StopReason::BudgetExhausted };
+    }
+    if out.completed {
+        return StepStopCheck { stop: true, reason: StopReason::Completed };
+    }
+    if new_budget <= 0 {
+        return StepStopCheck { stop: true, reason: StopReason::BudgetExhausted };
+    }
+    if new_depth <= 0 {
+        return StepStopCheck { stop: true, reason: StopReason::DepthExhausted };
+    }
+    StepStopCheck { stop: false, reason: StopReason::Completed }
+}
+
+#[pure]
+fn advance_step(acc: RunState, out: StepOutcome) -> StepTransition {
+    let raw_cost = clamp_non_neg(out.tokens_used);
+    let overshot = raw_cost > acc.budget_left;
+    let charge = if overshot { acc.budget_left } else { raw_cost };
+    let new_budget = acc.budget_left - charge;
+    let new_depth = acc.depth_left - 1;
+    let next_text = if out.failed || overshot { acc.state } else { out.next_state };
+    let next_acc = RunState {
+        depth_left: new_depth,
+        budget_left: new_budget,
+        steps_done: acc.steps_done + 1,
+        spent: acc.spent + charge,
+        state: next_text,
+        budget_exceeded: acc.budget_exceeded || overshot,
+    };
+    let chk = check_step_stop(out, overshot, new_budget, new_depth);
+    StepTransition { stop: chk.stop, reason: chk.reason, next: next_acc }
+}
+
+pub service BudgetEvaluator {
+    inject executor: &mut StepExecutorPort,
+}
+
+impl BudgetEvaluator {
+    pub fn run_steps(&mut self, max_depth: i64, token_budget: i64, initial_state: str) -> EvalReport {
+        let mut acc = init_run_state(max_depth, token_budget, initial_state);
+        if acc.depth_left <= 0 {
+            return build_eval_report(acc, StopReason::DepthExhausted);
+        }
+        if acc.budget_left <= 0 {
+            return build_eval_report(acc, StopReason::BudgetExhausted);
+        }
+        let mut final_reason = StopReason::Completed;
+        while acc.depth_left > 0 && acc.budget_left > 0 {
+            let out = self.executor.execute_step(acc.steps_done, acc.depth_left, acc.budget_left, acc.state);
+            let tr = advance_step(acc, out);
+            acc = tr.next;
+            if tr.stop {
+                final_reason = tr.reason;
+                break;
+            }
+        }
+        build_eval_report(acc, final_reason)
+    }
+}

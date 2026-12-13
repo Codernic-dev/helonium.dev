@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port DecisionAuditPort {
+    fn record_decision(&mut self, decision_code: i64, now_ms: i64, remaining_milli: i64) -> bool
+        requires now_ms >= 0 && remaining_milli >= 0;
+
+    fn record_transition(&mut self, event_tag: str, failures: i64, now_ms: i64) -> bool
+        requires event_tag.len() > 0 && failures >= 0 && now_ms >= 0;
+}

@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[derive(Copy)]
+pub struct BucketState {
+    pub tokens_milli: i64,
+    pub capacity_milli: i64,
+    pub refill_per_sec: i64,
+    pub last_ms: i64,
+}
+
+#[derive(Copy)]
+pub struct BucketOutcome {
+    pub allowed: bool,
+    pub state: BucketState,
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn new_bucket(capacity_tokens: i64, refill_per_sec: i64, now_ms: i64) -> BucketState
+    requires capacity_tokens > 0 && capacity_tokens <= 1000000
+        && refill_per_sec >= 0 && refill_per_sec <= 1000000
+        && now_ms >= 0
+    ensures result.tokens_milli == result.capacity_milli
+        && result.capacity_milli > 0
+        && result.last_ms == now_ms
+{
+    let cap_milli = capacity_tokens * 1000;
+    BucketState {
+        tokens_milli: cap_milli,
+        capacity_milli: cap_milli,
+        refill_per_sec: refill_per_sec,
+        last_ms: now_ms,
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn compute_refilled_milli(
+    tokens_milli: i64,
+    capacity_milli: i64,
+    refill_per_sec: i64,
+    dt_ms: i64,
+) -> i64
+    requires tokens_milli >= 0 && capacity_milli > 0
+        && tokens_milli <= capacity_milli
+        && refill_per_sec >= 0 && dt_ms >= 0
+    ensures result >= tokens_milli && result <= capacity_milli
+{
+    if refill_per_sec == 0 || dt_ms == 0 {
+        return tokens_milli;
+    }
+    let deficit = capacity_milli - tokens_milli;
+    if deficit <= 0 {
+        return capacity_milli;
+    }
+    let max_dt = (deficit / refill_per_sec) + 1;
+    if dt_ms >= max_dt {
+        return capacity_milli;
+    }
+    let next = tokens_milli + dt_ms * refill_per_sec;
+    if next > capacity_milli { capacity_milli } else { next }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn refill_bucket(state: BucketState, now_ms: i64) -> BucketState
+    requires now_ms >= state.last_ms
+        && state.capacity_milli > 0
+        && state.tokens_milli >= 0
+        && state.tokens_milli <= state.capacity_milli
+        && state.refill_per_sec >= 0
+    ensures result.tokens_milli >= 0
+        && result.tokens_milli <= result.capacity_milli
+        && result.last_ms == now_ms
+{
+    let dt_ms = now_ms - state.last_ms;
+    let next_tokens = compute_refilled_milli(
+        state.tokens_milli,
+        state.capacity_milli,
+        state.refill_per_sec,
+        dt_ms,
+    );
+    BucketState {
+        tokens_milli: next_tokens,
+        capacity_milli: state.capacity_milli,
+        refill_per_sec: state.refill_per_sec,
+        last_ms: now_ms,
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn consume_tokens(state: BucketState, now_ms: i64, cost_tokens: i64) -> BucketOutcome
+    requires now_ms >= state.last_ms
+        && cost_tokens >= 0 && cost_tokens <= 1000000
+        && state.capacity_milli > 0
+        && state.tokens_milli >= 0
+        && state.tokens_milli <= state.capacity_milli
+        && state.refill_per_sec >= 0
+    ensures result.state.tokens_milli >= 0
+        && result.state.tokens_milli <= result.state.capacity_milli
+        && result.state.last_ms == now_ms
+{
+    let refilled = refill_bucket(state, now_ms);
+    let cost_milli = cost_tokens * 1000;
+    if refilled.tokens_milli < cost_milli {
+        return BucketOutcome { allowed: false, state: refilled };
+    }
+    let next_state = BucketState {
+        tokens_milli: refilled.tokens_milli - cost_milli,
+        capacity_milli: refilled.capacity_milli,
+        refill_per_sec: refilled.refill_per_sec,
+        last_ms: now_ms,
+    };
+    BucketOutcome { allowed: true, state: next_state }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn reset_bucket(state: BucketState, now_ms: i64) -> BucketState
+    requires now_ms >= 0 && state.capacity_milli > 0 && state.refill_per_sec >= 0
+    ensures result.tokens_milli == result.capacity_milli && result.last_ms == now_ms
+{
+    BucketState {
+        tokens_milli: state.capacity_milli,
+        capacity_milli: state.capacity_milli,
+        refill_per_sec: state.refill_per_sec,
+        last_ms: now_ms,
+    }
+}

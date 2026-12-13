@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[capabilities(pure)]
+#[pure]
+pub fn checked_add_i64(a: i64, b: i64) -> Result<i64, str> {
+    let max_v = 9223372036854775807;
+    let min_v = -9223372036854775807 - 1;
+    if b > 0 && a > max_v - b {
+        return Result::<i64, str>::Err("integer overflow in add");
+    }
+    if b < 0 && a < min_v - b {
+        return Result::<i64, str>::Err("integer underflow in add");
+    }
+    Result::<i64, str>::Ok(a + b)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn checked_sub_i64(a: i64, b: i64) -> Result<i64, str> {
+    let max_v = 9223372036854775807;
+    let min_v = -9223372036854775807 - 1;
+    if b < 0 && a > max_v + b {
+        return Result::<i64, str>::Err("integer overflow in sub");
+    }
+    if b > 0 && a < min_v + b {
+        return Result::<i64, str>::Err("integer underflow in sub");
+    }
+    Result::<i64, str>::Ok(a - b)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn checked_mul_i64(a: i64, b: i64) -> Result<i64, str> {
+    if a == 0 || b == 0 {
+        return Result::<i64, str>::Ok(0);
+    }
+    let max_v = 9223372036854775807;
+    let min_v = -9223372036854775807 - 1;
+    if a > 0 && b > 0 && a > max_v / b {
+        return Result::<i64, str>::Err("integer overflow in mul");
+    }
+    if a < 0 && b < 0 && a < max_v / b {
+        return Result::<i64, str>::Err("integer overflow in mul");
+    }
+    if a > 0 && b < 0 && b < min_v / a {
+        return Result::<i64, str>::Err("integer underflow in mul");
+    }
+    if a < 0 && b > 0 && a < min_v / b {
+        return Result::<i64, str>::Err("integer underflow in mul");
+    }
+    Result::<i64, str>::Ok(a * b)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn sum_nonneg_checked(items: &Vec<i64>) -> Result<i64, str> {
+    let mut acc = 0;
+    let mut i = 0;
+    while i < items.len() {
+        let v = items.get(i);
+        if v < 0 {
+            return Result::<i64, str>::Err("negative value in sum");
+        }
+        acc = checked_add_i64(acc, v)?;
+        i += 1;
+    }
+    Result::<i64, str>::Ok(acc)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn prorate_ratio_cents(amount_cents: i64, numerator: i64, divisor: i64) -> Result<i64, str>
+    requires amount_cents >= 0 && numerator >= 0 && divisor > 0
+{
+    let prod = checked_mul_i64(amount_cents, numerator)?;
+    Result::<i64, str>::Ok(prod / divisor)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn compute_tax_cents(subtotal_cents: i64, tax_bps: i64) -> Result<i64, str>
+    requires subtotal_cents >= 0 && tax_bps >= 0
+{
+    if tax_bps == 0 || subtotal_cents == 0 {
+        return Result::<i64, str>::Ok(0);
+    }
+    let scaled = checked_mul_i64(subtotal_cents, tax_bps)?;
+    let rounded = checked_add_i64(scaled, 5000)?;
+    Result::<i64, str>::Ok(rounded / 10000)
+}
+
+#[capabilities(pure)]
+#[pure]
+fn init_zeros(n: i64) -> Vec<i64>
+    requires n >= 0
+{
+    let mut out = Vec::<i64>::new();
+    let mut i = 0;
+    while i < n {
+        out.push(0);
+        i += 1;
+    }
+    out
+}
+
+#[capabilities(pure)]
+#[pure]
+fn pick_best_remainder_idx(rems: &Vec<i64>, used: &Vec<i64>) -> i64
+    requires rems.len() > 0 && rems.len() == used.len()
+{
+    let mut best_idx = -1;
+    let mut best_rem = -1;
+    let mut i = 0;
+    while i < rems.len() {
+        if used.get(i) == 0 && rems.get(i) > best_rem {
+            best_rem = rems.get(i);
+            best_idx = i;
+        }
+        i += 1;
+    }
+    best_idx
+}
+
+#[capabilities(pure)]
+#[pure]
+fn add_bonuses(shares: &Vec<i64>, used: &Vec<i64>) -> Vec<i64>
+    requires shares.len() == used.len()
+{
+    let mut out = Vec::<i64>::new();
+    let mut i = 0;
+    while i < shares.len() {
+        out.push(shares.get(i) + used.get(i));
+        i += 1;
+    }
+    out
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn apply_remainder_bonuses(shares: &Vec<i64>, rems: &Vec<i64>, leftover: i64) -> Vec<i64>
+    requires shares.len() == rems.len() && leftover >= 0
+{
+    let n = shares.len();
+    if n == 0 {
+        return Vec::<i64>::new();
+    }
+    let mut used = init_zeros(n);
+    let mut rem_left = leftover;
+    while rem_left > 0 {
+        let best = pick_best_remainder_idx(rems, &used);
+        if best < 0 {
+            break;
+        }
+        used.set(best, 1);
+        rem_left -= 1;
+    }
+    add_bonuses(shares, &used)
+}

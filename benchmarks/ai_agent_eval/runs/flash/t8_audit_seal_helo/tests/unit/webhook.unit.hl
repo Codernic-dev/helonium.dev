@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::webhook::SealedSigningKey;
+use domain::webhook::WebhookVerifierService;
+use domain::webhook::constant_time_tag_eq;
+use domain::webhook::format_signed_payload;
+use domain::webhook::is_timestamp_within_skew;
+use ports::webhook::AuditLogPort;
+use ports::webhook::ReplayWindowPort;
+use ports::webhook::SigningKeyPort;
+
+pub struct TestKeyProvider {
+    pub env_var: str,
+}
+
+impl SigningKeyPort for TestKeyProvider {
+    pub fn load_key(&self) -> Secret<str> {
+        argon::secret_env(self.env_var)
+    }
+
+    pub fn key_label(&self) -> str {
+        "[REDACTED]"
+    }
+}
+
+pub struct TestReplayWindow {
+    pub current_sec: i64,
+    pub seen: Set<str>,
+}
+
+impl ReplayWindowPort for TestReplayWindow {
+    pub fn now_sec(&self) -> i64 {
+        self.current_sec
+    }
+
+    pub fn has_seen(&self, event_id: str) -> bool {
+        self.seen.contains(event_id)
+    }
+
+    pub fn mark_seen(&mut self, event_id: str, _ts_sec: i64) -> bool {
+        self.seen.insert(event_id)
+    }
+}
+
+pub struct TestAuditSink {
+    pub calls: i64,
+    pub last_event: str,
+    pub last_accepted: bool,
+    pub last_reason: str,
+    pub last_label: str,
+}
+
+impl AuditLogPort for TestAuditSink {
+    pub fn record_event(&mut self, event_id: str, accepted: bool, reason: str, key_label: str) -> bool {
+        self.calls += 1;
+        self.last_event = event_id;
+        self.last_accepted = accepted;
+        self.last_reason = reason;
+        self.last_label = key_label;
+        true
+    }
+}
+
+fn new_audit_sink() -> TestAuditSink {
+    TestAuditSink {
+        calls: 0,
+        last_event: "",
+        last_accepted: false,
+        last_reason: "",
+        last_label: "",
+    }
+}
+
+fn compute_expected_tag(keys: &TestKeyProvider, ts_sec: i64, payload: str) -> str {
+    let sealed = SealedSigningKey::wrap(keys.load_key());
+    sealed.sign_message(format_signed_payload(ts_sec, payload))
+}
+
+#[test]
+fn test_webhook_valid_signature_accepted() {
+    let keys = TestKeyProvider { env_var: "HELO_TEST_WEBHOOK_KEY" };
+    let mut replay = TestReplayWindow { current_sec: 1700000100, seen: Set::new() };
+    let mut audit = new_audit_sink();
+    let payload = "{\"event\":\"invoice.paid\"}";
+    let tag = compute_expected_tag(&keys, 1700000050, payload);
+    let mut svc = WebhookVerifierService::wire(&keys, &mut replay, &mut audit);
+    let res = svc.verify("evt_001", 1700000050, 300, payload, tag);
+    assert_eq(res.accepted, true);
+    assert_eq(res.reason, "verified");
+    assert_eq(res.key_label, "[REDACTED]");
+    assert_eq(audit.calls, 1);
+    assert_eq(audit.last_accepted, true);
+}
+
+#[test]
+fn test_webhook_expired_timestamp_rejected() {
+    let keys = TestKeyProvider { env_var: "HELO_TEST_WEBHOOK_KEY" };
+    let mut replay = TestReplayWindow { current_sec: 1700001000, seen: Set::new() };
+    let mut audit = new_audit_sink();
+    let payload = "{\"event\":\"invoice.paid\"}";
+    let old_tag = compute_expected_tag(&keys, 1700000100, payload);
+    let future_tag = compute_expected_tag(&keys, 1700002000, payload);
+    let mut svc = WebhookVerifierService::wire(&keys, &mut replay, &mut audit);
+    let expired = svc.verify("evt_old", 1700000100, 300, payload, old_tag);
+    assert_eq(expired.accepted, false);
+    assert_eq(expired.reason, "expired_timestamp");
+    let future = svc.verify("evt_fut", 1700002000, 300, payload, future_tag);
+    assert_eq(future.accepted, false);
+    assert_eq(future.reason, "expired_timestamp");
+    assert_eq(is_timestamp_within_skew(1700001000, 1700000700, 300), true);
+    assert_eq(is_timestamp_within_skew(1700001000, 1700000699, 300), false);
+}
+
+#[test]
+fn test_webhook_bad_signature_rejected() {
+    let keys = TestKeyProvider { env_var: "HELO_TEST_WEBHOOK_KEY" };
+    let mut replay = TestReplayWindow { current_sec: 1700000100, seen: Set::new() };
+    let mut audit = new_audit_sink();
+    let payload = "{\"event\":\"invoice.paid\"}";
+    let valid_tag = compute_expected_tag(&keys, 1700000050, payload);
+    let mut svc = WebhookVerifierService::wire(&keys, &mut replay, &mut audit);
+    let bad_tag = "0000000000000000000000000000000000000000000000000000000000000000";
+    let r1 = svc.verify("evt_bad1", 1700000050, 300, payload, bad_tag);
+    assert_eq(r1.accepted, false);
+    assert_eq(r1.reason, "bad_signature");
+    let r2 = svc.verify("evt_bad2", 1700000050, 300, "{\"event\":\"tampered\"}", valid_tag);
+    assert_eq(r2.accepted, false);
+    assert_eq(r2.reason, "bad_signature");
+    assert_eq(constant_time_tag_eq(valid_tag, "short"), false);
+}
+
+#[test]
+fn test_webhook_replay_and_redaction() {
+    let keys = TestKeyProvider { env_var: "HELO_TEST_WEBHOOK_KEY" };
+    let mut replay = TestReplayWindow { current_sec: 1700000100, seen: Set::new() };
+    let mut audit = new_audit_sink();
+    let payload = "{\"event\":\"charge.succeeded\"}";
+    let tag = compute_expected_tag(&keys, 1700000050, payload);
+    let mut svc = WebhookVerifierService::wire(&keys, &mut replay, &mut audit);
+    let first = svc.verify("evt_dup", 1700000050, 300, payload, tag);
+    assert_eq(first.accepted, true);
+    let second = svc.verify("evt_dup", 1700000050, 300, payload, tag);
+    assert_eq(second.accepted, false);
+    assert_eq(second.reason, "replayed");
+    assert_eq(keys.key_label(), "[REDACTED]");
+    assert_eq(audit.last_label, "[REDACTED]");
+}

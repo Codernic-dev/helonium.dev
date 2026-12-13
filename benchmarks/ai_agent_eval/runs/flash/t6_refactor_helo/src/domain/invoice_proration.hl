@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0
+use domain::invoice_math::checked_add_nonneg;
+use domain::invoice_math::checked_mul_nonneg;
+use domain::invoice_math::prorate_by_weights;
+use domain::invoice_math::sum_nonneg;
+use ports::invoice_audit::InvoiceAuditPort;
+
+pub struct InvoiceSplit {
+    pub net_lines: Vec<i64>,
+    pub tax_lines: Vec<i64>,
+    pub gross_lines: Vec<i64>,
+    pub net_total: i64,
+    pub tax_total: i64,
+    pub gross_total: i64,
+}
+
+#[pure]
+fn copy_lines(xs: &Vec<i64>) -> Vec<i64> {
+    let n = xs.len();
+    let mut out: Vec<i64> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        out.push(xs.get(i));
+        i += 1;
+    }
+    out
+}
+
+#[pure]
+pub fn prorate_net_after_discount(line_amounts: &Vec<i64>, discount_cents: i64) -> Result<Vec<i64>, str>
+    requires line_amounts.len() > 0 && discount_cents >= 0
+{
+    let subtotal = sum_nonneg(line_amounts)?;
+    if discount_cents > subtotal {
+        return Result::<Vec<i64>, str>::Err("discount exceeds subtotal");
+    }
+    if discount_cents == 0 {
+        return Result::<Vec<i64>, str>::Ok(copy_lines(line_amounts));
+    }
+    let discounts = prorate_by_weights(discount_cents, line_amounts)?;
+    let n = line_amounts.len();
+    let mut net_lines: Vec<i64> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        net_lines.push(line_amounts.get(i) - discounts.get(i));
+        i += 1;
+    }
+    Result::<Vec<i64>, str>::Ok(net_lines)
+}
+
+#[pure]
+pub fn compute_tax_cents(net_cents: i64, tax_bps: i64) -> Result<i64, str>
+    requires net_cents >= 0 && tax_bps >= 0
+{
+    if tax_bps == 0 || net_cents == 0 {
+        return Result::<i64, str>::Ok(0);
+    }
+    let scaled = checked_mul_nonneg(net_cents, tax_bps)?;
+    let rounded = checked_add_nonneg(scaled, 5000)?;
+    Result::<i64, str>::Ok(rounded / 10000)
+}
+
+#[pure]
+pub fn split_tax_across_lines(net_lines: &Vec<i64>, tax_total: i64) -> Result<Vec<i64>, str>
+    requires net_lines.len() > 0 && tax_total >= 0
+{
+    if tax_total == 0 {
+        let n = net_lines.len();
+        let mut zeros: Vec<i64> = Vec::new();
+        let mut i = 0;
+        while i < n {
+            zeros.push(0);
+            i += 1;
+        }
+        return Result::<Vec<i64>, str>::Ok(zeros);
+    }
+    prorate_by_weights(tax_total, net_lines)
+}
+
+#[pure]
+pub fn build_gross_lines(net_lines: &Vec<i64>, tax_lines: &Vec<i64>) -> Result<Vec<i64>, str>
+    requires net_lines.len() == tax_lines.len()
+{
+    let n = net_lines.len();
+    let mut gross_lines: Vec<i64> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let net = net_lines.get(i);
+        let tax = tax_lines.get(i);
+        if net < 0 || tax < 0 {
+            return Result::<Vec<i64>, str>::Err("negative line or tax amount");
+        }
+        let line_gross = checked_add_nonneg(net, tax)?;
+        gross_lines.push(line_gross);
+        i += 1;
+    }
+    Result::<Vec<i64>, str>::Ok(gross_lines)
+}
+
+#[pure]
+pub fn split_invoice_stages(
+    line_amounts: &Vec<i64>,
+    discount_cents: i64,
+    tax_bps: i64,
+) -> Result<InvoiceSplit, str>
+    requires line_amounts.len() > 0 && discount_cents >= 0 && tax_bps >= 0
+{
+    let net_lines = prorate_net_after_discount(line_amounts, discount_cents)?;
+    let net_total = sum_nonneg(&net_lines)?;
+    let tax_total = compute_tax_cents(net_total, tax_bps)?;
+    let tax_lines = split_tax_across_lines(&net_lines, tax_total)?;
+    let gross_lines = build_gross_lines(&net_lines, &tax_lines)?;
+    let gross_total = checked_add_nonneg(net_total, tax_total)?;
+    Result::<InvoiceSplit, str>::Ok(InvoiceSplit {
+        net_lines: net_lines,
+        tax_lines: tax_lines,
+        gross_lines: gross_lines,
+        net_total: net_total,
+        tax_total: tax_total,
+        gross_total: gross_total,
+    })
+}
+
+pub service InvoiceProrationService {
+    inject audit: &mut InvoiceAuditPort,
+}
+
+impl InvoiceProrationService {
+    pub fn split_and_record(
+        &mut self,
+        line_amounts: &Vec<i64>,
+        discount_cents: i64,
+        tax_bps: i64,
+    ) -> Result<InvoiceSplit, str>
+        requires line_amounts.len() > 0 && discount_cents >= 0 && tax_bps >= 0
+    {
+        let split = split_invoice_stages(line_amounts, discount_cents, tax_bps)?;
+        let count = split.net_lines.len();
+        if count <= 0 || split.net_total < 0 || split.tax_total < 0 {
+            return Result::<InvoiceSplit, str>::Err("invalid split invariant");
+        }
+        let ok = self.audit.record_split(split.net_total, split.tax_total, count);
+        if !ok {
+            return Result::<InvoiceSplit, str>::Err("audit sink rejected split");
+        }
+        Result::<InvoiceSplit, str>::Ok(split)
+    }
+}

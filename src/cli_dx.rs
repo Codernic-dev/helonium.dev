@@ -42,6 +42,11 @@ pub fn cmd_lsp(_args: &[String]) -> ExitCode {
     ExitCode::from(code as u8)
 }
 
+pub fn cmd_mcp(_args: &[String]) -> ExitCode {
+    let code = helonium::mcp::run_stdio();
+    ExitCode::from(code as u8)
+}
+
 pub fn cmd_ast(args: &[String]) -> ExitCode {
     let from_json = args.iter().any(|a| a == "--from-json");
     let json_mode = args.iter().any(|a| a == "--json");

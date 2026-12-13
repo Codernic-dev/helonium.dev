@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::account_repo::AccountRepo;
+use domain::transfer::TransferReceipt;
+use domain::transfer::TransferService;
+use domain::transfer::validate_transfer_request;
+
+struct InMemoryAccountRepo {
+    balances: Map<str, i64>,
+    fail_on_id: str,
+}
+
+impl InMemoryAccountRepo {
+    fn new() -> InMemoryAccountRepo {
+        InMemoryAccountRepo {
+            balances: Map::<str, i64>::new(),
+            fail_on_id: "",
+        }
+    }
+
+    fn seed(&mut self, account_id: str, balance: i64) {
+        self.balances.insert(account_id, balance);
+    }
+}
+
+impl AccountRepo for InMemoryAccountRepo {
+    pub fn get_balance(&self, account_id: str) -> Option<i64> {
+        self.balances.get(account_id)
+    }
+
+    pub fn update_balance(&mut self, account_id: str, new_balance: i64) -> Result<bool, str> {
+        if self.fail_on_id.len() > 0 && account_id == self.fail_on_id {
+            return Result::Err("simulated write failure");
+        }
+        if !self.balances.contains_key(account_id) {
+            return Result::Err("account not found");
+        }
+        self.balances.insert(account_id, new_balance);
+        Result::Ok(true)
+    }
+}
+
+fn err_reason(res: Result<TransferReceipt, str>) -> str {
+    match res {
+        Result::Ok(_r) => "OK_UNEXPECTED",
+        Result::Err(msg) => msg,
+    }
+}
+
+fn empty_receipt() -> TransferReceipt {
+    TransferReceipt {
+        from_balance: -1,
+        to_balance: -1,
+        amount: -1,
+    }
+}
+
+#[test]
+fn test_validate_transfer_request_pure() {
+    assert_eq(validate_transfer_request("a", "b", 50).is_ok(), true);
+    assert_eq(validate_transfer_request("a", "b", 0).is_err(), true);
+    assert_eq(validate_transfer_request("a", "a", 10).is_err(), true);
+    assert_eq(validate_transfer_request("", "b", 10).is_err(), true);
+}
+
+#[test]
+fn test_transfer_success_and_exact_drain() {
+    let mut repo = InMemoryAccountRepo::new();
+    repo.seed("alice", 500);
+    repo.seed("bob", 150);
+
+    let mut svc = TransferService::wire(&mut repo);
+    let r1 = svc.transfer("alice", "bob", 200);
+    assert_eq(r1.is_ok(), true);
+    let rec1 = r1.unwrap_or(empty_receipt());
+    assert_eq(rec1.from_balance, 300);
+    assert_eq(rec1.to_balance, 350);
+    assert_eq(rec1.amount, 200);
+
+    let r2 = svc.transfer("alice", "bob", 300);
+    assert_eq(r2.is_ok(), true);
+    let rec2 = r2.unwrap_or(empty_receipt());
+    assert_eq(rec2.from_balance, 0);
+    assert_eq(rec2.to_balance, 650);
+
+    assert_eq(repo.get_balance("alice").unwrap_or(-1), 0);
+    assert_eq(repo.get_balance("bob").unwrap_or(-1), 650);
+}
+
+#[test]
+fn test_transfer_rejects_invalid_amount_and_same_account() {
+    let mut repo = InMemoryAccountRepo::new();
+    repo.seed("alice", 500);
+    repo.seed("bob", 100);
+
+    let mut svc = TransferService::wire(&mut repo);
+    assert_eq(
+        err_reason(svc.transfer("alice", "bob", 0)),
+        "amount must be greater than zero",
+    );
+    assert_eq(
+        err_reason(svc.transfer("alice", "bob", -25)),
+        "amount must be greater than zero",
+    );
+    assert_eq(
+        err_reason(svc.transfer("alice", "alice", 50)),
+        "source and destination accounts must differ",
+    );
+    assert_eq(
+        err_reason(svc.transfer("", "bob", 50)),
+        "account id must not be empty",
+    );
+
+    assert_eq(repo.get_balance("alice").unwrap_or(-1), 500);
+    assert_eq(repo.get_balance("bob").unwrap_or(-1), 100);
+}
+
+#[test]
+fn test_transfer_rejects_insufficient_balance_and_missing_account() {
+    let mut repo = InMemoryAccountRepo::new();
+    repo.seed("alice", 100);
+    repo.seed("bob", 200);
+
+    let mut svc = TransferService::wire(&mut repo);
+    assert_eq(
+        err_reason(svc.transfer("alice", "bob", 101)),
+        "insufficient balance",
+    );
+    assert_eq(
+        err_reason(svc.transfer("unknown", "bob", 10)),
+        "source account not found",
+    );
+    assert_eq(
+        err_reason(svc.transfer("alice", "unknown", 10)),
+        "destination account not found",
+    );
+
+    assert_eq(repo.get_balance("alice").unwrap_or(-1), 100);
+    assert_eq(repo.get_balance("bob").unwrap_or(-1), 200);
+}
+
+#[test]
+fn test_transfer_rolls_back_debit_on_credit_failure() {
+    let mut repo = InMemoryAccountRepo::new();
+    repo.seed("alice", 400);
+    repo.seed("bob", 100);
+    repo.fail_on_id = "bob";
+
+    let mut svc = TransferService::wire(&mut repo);
+    assert_eq(
+        err_reason(svc.transfer("alice", "bob", 150)),
+        "simulated write failure",
+    );
+
+    assert_eq(repo.get_balance("alice").unwrap_or(-1), 400);
+    assert_eq(repo.get_balance("bob").unwrap_or(-1), 100);
+}

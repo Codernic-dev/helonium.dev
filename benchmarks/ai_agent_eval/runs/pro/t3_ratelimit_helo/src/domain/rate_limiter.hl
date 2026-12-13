@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::failure_window::evaluate_circuit_gate;
+use domain::failure_window::mark_probe_in_flight;
+use domain::failure_window::new_failure_window;
+use domain::failure_window::record_window_failure;
+use domain::failure_window::record_window_success;
+use domain::failure_window::reset_failure_window;
+use domain::rate_limit_types::AllowDecision;
+use domain::rate_limit_types::CircuitEvalOutcome;
+use domain::rate_limit_types::CircuitPhase;
+use domain::rate_limit_types::DecisionKind;
+use domain::rate_limit_types::FailureWindowState;
+use domain::rate_limit_types::RateLimiterConfig;
+use domain::rate_limit_types::RateLimiterState;
+use domain::token_bucket::BucketState;
+use domain::token_bucket::consume_tokens;
+use domain::token_bucket::new_bucket;
+use domain::token_bucket::refill_bucket;
+use domain::token_bucket::reset_bucket;
+
+#[capabilities(pure)]
+#[pure]
+pub fn init_rate_limiter(cfg: RateLimiterConfig, now_ms: i64) -> RateLimiterState
+    requires cfg.capacity_tokens > 0 && cfg.capacity_tokens <= 1000000
+        && cfg.refill_per_sec >= 0 && cfg.refill_per_sec <= 1000000
+        && cfg.failure_threshold > 0 && cfg.window_ms > 0
+        && cfg.cooldown_ms >= 0 && now_ms >= 0
+    ensures result.last_eval_ms == now_ms
+        && result.bucket.tokens_milli == result.bucket.capacity_milli
+        && result.circuit.failures_in_window == 0
+{
+    RateLimiterState {
+        bucket: new_bucket(cfg.capacity_tokens, cfg.refill_per_sec, now_ms),
+        circuit: new_failure_window(cfg.failure_threshold, cfg.window_ms, cfg.cooldown_ms, now_ms),
+        last_eval_ms: now_ms,
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+fn build_decision(
+    allowed: bool,
+    decision: DecisionKind,
+    bucket: BucketState,
+    circuit: FailureWindowState,
+    now_ms: i64,
+) -> AllowDecision {
+    AllowDecision {
+        allowed: allowed,
+        decision: decision,
+        next_state: RateLimiterState {
+            bucket: bucket,
+            circuit: circuit,
+            last_eval_ms: now_ms,
+        },
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+fn apply_bucket_check(
+    state: RateLimiterState,
+    gate: CircuitEvalOutcome,
+    now_ms: i64,
+    cost_tokens: i64,
+) -> AllowDecision
+    requires now_ms >= state.bucket.last_ms
+        && cost_tokens >= 0 && cost_tokens <= 1000000
+        && state.bucket.capacity_milli > 0
+        && state.bucket.tokens_milli >= 0
+        && state.bucket.tokens_milli <= state.bucket.capacity_milli
+        && state.bucket.refill_per_sec >= 0
+{
+    let bucket_out = consume_tokens(state.bucket, now_ms, cost_tokens);
+    if !bucket_out.allowed {
+        return build_decision(false, DecisionKind::RateLimited, bucket_out.state, gate.state, now_ms);
+    }
+    if gate.is_probe {
+        let next_circuit = mark_probe_in_flight(gate.state);
+        return build_decision(true, DecisionKind::AllowedProbe, bucket_out.state, next_circuit, now_ms);
+    }
+    build_decision(true, DecisionKind::Allowed, bucket_out.state, gate.state, now_ms)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn should_allow(state: RateLimiterState, now_ms: i64, cost_tokens: i64) -> AllowDecision
+    requires now_ms >= state.last_eval_ms
+        && now_ms >= state.bucket.last_ms
+        && now_ms >= state.circuit.window_start_ms
+        && now_ms >= state.circuit.opened_at_ms
+        && cost_tokens >= 0 && cost_tokens <= 1000000
+        && state.bucket.capacity_milli > 0
+        && state.bucket.tokens_milli >= 0
+        && state.bucket.tokens_milli <= state.bucket.capacity_milli
+        && state.bucket.refill_per_sec >= 0
+        && state.circuit.failure_threshold > 0
+        && state.circuit.window_ms > 0
+        && state.circuit.cooldown_ms >= 0
+    ensures result.next_state.last_eval_ms == now_ms
+        && result.next_state.bucket.tokens_milli >= 0
+        && result.next_state.bucket.tokens_milli <= result.next_state.bucket.capacity_milli
+{
+    let gate = evaluate_circuit_gate(state.circuit, now_ms);
+    if !gate.allow_attempt {
+        let refilled = refill_bucket(state.bucket, now_ms);
+        let denied = match gate.phase {
+            CircuitPhase::HalfOpen => DecisionKind::HalfOpenBusy,
+            _ => DecisionKind::CircuitOpen,
+        };
+        return build_decision(false, denied, refilled, gate.state, now_ms);
+    }
+    apply_bucket_check(state, gate, now_ms, cost_tokens)
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn record_failure(state: RateLimiterState, now_ms: i64) -> RateLimiterState
+    requires now_ms >= state.last_eval_ms
+        && now_ms >= state.bucket.last_ms
+        && now_ms >= state.circuit.window_start_ms
+        && now_ms >= state.circuit.opened_at_ms
+        && state.bucket.capacity_milli > 0
+        && state.bucket.tokens_milli >= 0
+        && state.bucket.tokens_milli <= state.bucket.capacity_milli
+        && state.bucket.refill_per_sec >= 0
+        && state.circuit.failure_threshold > 0
+        && state.circuit.window_ms > 0
+        && state.circuit.cooldown_ms >= 0
+        && state.circuit.failures_in_window >= 0
+    ensures result.last_eval_ms == now_ms && result.circuit.failures_in_window >= 0
+{
+    RateLimiterState {
+        bucket: refill_bucket(state.bucket, now_ms),
+        circuit: record_window_failure(state.circuit, now_ms),
+        last_eval_ms: now_ms,
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn record_success(state: RateLimiterState, now_ms: i64) -> RateLimiterState
+    requires now_ms >= state.last_eval_ms
+        && now_ms >= state.bucket.last_ms
+        && now_ms >= state.circuit.window_start_ms
+        && now_ms >= state.circuit.opened_at_ms
+        && state.bucket.capacity_milli > 0
+        && state.bucket.tokens_milli >= 0
+        && state.bucket.tokens_milli <= state.bucket.capacity_milli
+        && state.bucket.refill_per_sec >= 0
+        && state.circuit.failure_threshold > 0
+        && state.circuit.window_ms > 0
+        && state.circuit.cooldown_ms >= 0
+    ensures result.last_eval_ms == now_ms && result.circuit.failures_in_window >= 0
+{
+    RateLimiterState {
+        bucket: refill_bucket(state.bucket, now_ms),
+        circuit: record_window_success(state.circuit, now_ms),
+        last_eval_ms: now_ms,
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn reset(state: RateLimiterState, now_ms: i64) -> RateLimiterState
+    requires now_ms >= 0
+        && state.bucket.capacity_milli > 0
+        && state.bucket.refill_per_sec >= 0
+        && state.circuit.failure_threshold > 0
+        && state.circuit.window_ms > 0
+        && state.circuit.cooldown_ms >= 0
+    ensures result.last_eval_ms == now_ms
+        && result.bucket.tokens_milli == result.bucket.capacity_milli
+        && result.circuit.failures_in_window == 0
+{
+    RateLimiterState {
+        bucket: reset_bucket(state.bucket, now_ms),
+        circuit: reset_failure_window(state.circuit, now_ms),
+        last_eval_ms: now_ms,
+    }
+}

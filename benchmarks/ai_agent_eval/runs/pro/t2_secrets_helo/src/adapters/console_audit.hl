@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::api_key_ports::AuthAuditPort;
+
+pub struct ConsoleAuditAdapter {
+    pub events_logged: i64,
+    pub last_event: str,
+}
+
+impl AuthAuditPort for ConsoleAuditAdapter {
+    pub fn record_event(&mut self, event: str) -> bool {
+        println("[AUDIT] " + event);
+        self.last_event = event;
+        self.events_logged += 1;
+        true
+    }
+}

@@ -52,12 +52,14 @@ pub fn render_oracle_report_json(
     rows.sort_by(|a, b| a.display_name.cmp(&b.display_name));
     let files_json: Vec<String> = rows.into_iter().map(render_file_row_json).collect();
     let ok = diags.is_empty();
+    let tiers = "\"rule_tiers\":{\"non_negotiable_security\":[\"O101\",\"O201-O203\",\"O403\",\"O501-O504\"],\"configurable_budgets\":[\"O001\",\"O002\",\"O003\",\"O004\"]}";
     format!(
-        "{{\"ok\":{},\"project_name\":\"{}\",\"limits\":{},\"counts\":{},\"files\":[{}],\"diagnostics\":{}}}",
+        "{{\"ok\":{},\"project_name\":\"{}\",\"limits\":{},\"counts\":{},{},\"files\":[{}],\"diagnostics\":{}}}",
         ok,
         escape_json_string(&report.project_name),
         render_limits_json(&report.limits),
         render_counts_json(&report.counts),
+        tiers,
         files_json.join(","),
         diagnostics_to_json_array(sm, diags)
     )

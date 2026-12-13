@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::rate_limit_types::CircuitPhase;
+use domain::rate_limit_types::DecisionKind;
+use domain::rate_limit_types::RateLimiterState;
+use domain::rate_limit_types::decision_code;
+use domain::rate_limit_types::decision_tag;
+use domain::rate_limiter::record_failure;
+use domain::rate_limiter::record_success;
+use domain::rate_limiter::reset;
+use domain::rate_limiter::should_allow;
+use ports::rate_limit_port::DecisionAuditPort;
+
+pub service RateLimiterService {
+    inject audit: &mut DecisionAuditPort,
+}
+
+impl RateLimiterService {
+    #[capabilities(pure)]
+    pub fn should_allow(
+        &mut self,
+        state: &mut RateLimiterState,
+        now_ms: i64,
+        cost_tokens: i64,
+    ) -> DecisionKind
+        requires now_ms >= state.last_eval_ms
+            && now_ms >= state.bucket.last_ms
+            && now_ms >= state.circuit.window_start_ms
+            && now_ms >= state.circuit.opened_at_ms
+            && cost_tokens >= 0 && cost_tokens <= 1000000
+            && state.bucket.capacity_milli > 0
+            && state.bucket.tokens_milli >= 0
+            && state.bucket.tokens_milli <= state.bucket.capacity_milli
+            && state.bucket.refill_per_sec >= 0
+            && state.circuit.failure_threshold > 0
+            && state.circuit.window_ms > 0
+            && state.circuit.cooldown_ms >= 0
+    {
+        let out = should_allow(*state, now_ms, cost_tokens);
+        *state = out.next_state;
+        let code = decision_code(out.decision);
+        let tag = decision_tag(out.decision);
+        let _d = self.audit.record_decision(code, now_ms, state.bucket.tokens_milli);
+        if !out.allowed {
+            let _t = self.audit.record_transition(tag, state.circuit.failures_in_window, now_ms);
+        }
+        out.decision
+    }
+
+    #[capabilities(pure)]
+    pub fn record_failure(&mut self, state: &mut RateLimiterState, now_ms: i64) -> CircuitPhase
+        requires now_ms >= state.last_eval_ms
+            && now_ms >= state.bucket.last_ms
+            && now_ms >= state.circuit.window_start_ms
+            && now_ms >= state.circuit.opened_at_ms
+            && state.bucket.capacity_milli > 0
+            && state.bucket.tokens_milli >= 0
+            && state.bucket.tokens_milli <= state.bucket.capacity_milli
+            && state.bucket.refill_per_sec >= 0
+            && state.circuit.failure_threshold > 0
+            && state.circuit.window_ms > 0
+            && state.circuit.cooldown_ms >= 0
+            && state.circuit.failures_in_window >= 0
+    {
+        let next = record_failure(*state, now_ms);
+        *state = next;
+        let _t = self.audit.record_transition("FAILURE", state.circuit.failures_in_window, now_ms);
+        state.circuit.phase
+    }
+
+    #[capabilities(pure)]
+    pub fn record_success(&mut self, state: &mut RateLimiterState, now_ms: i64) -> CircuitPhase
+        requires now_ms >= state.last_eval_ms
+            && now_ms >= state.bucket.last_ms
+            && now_ms >= state.circuit.window_start_ms
+            && now_ms >= state.circuit.opened_at_ms
+            && state.bucket.capacity_milli > 0
+            && state.bucket.tokens_milli >= 0
+            && state.bucket.tokens_milli <= state.bucket.capacity_milli
+            && state.bucket.refill_per_sec >= 0
+            && state.circuit.failure_threshold > 0
+            && state.circuit.window_ms > 0
+            && state.circuit.cooldown_ms >= 0
+    {
+        let next = record_success(*state, now_ms);
+        *state = next;
+        let _t = self.audit.record_transition("SUCCESS", state.circuit.failures_in_window, now_ms);
+        state.circuit.phase
+    }
+
+    #[capabilities(pure)]
+    pub fn reset(&mut self, state: &mut RateLimiterState, now_ms: i64)
+        requires now_ms >= 0
+            && state.bucket.capacity_milli > 0
+            && state.bucket.refill_per_sec >= 0
+            && state.circuit.failure_threshold > 0
+            && state.circuit.window_ms > 0
+            && state.circuit.cooldown_ms >= 0
+    {
+        let next = reset(*state, now_ms);
+        *state = next;
+        let _t = self.audit.record_transition("RESET", 0, now_ms);
+    }
+}

@@ -1,0 +1,40 @@
+use adapters::console_notifier::ConsoleNotifier;
+use adapters::ledger_payment::AccountPaymentGateway;
+use adapters::memory_inventory::InMemoryInventory;
+use domain::onboarding::OnboardingService;
+use domain::order::OrderFulfillmentService;
+use domain::order::OrderRequest;
+
+fn verify_order_fulfillment() {
+    let mut inv = InMemoryInventory::new();
+    inv.set_stock("SKU-A", 10);
+    let mut pay = AccountPaymentGateway::new(5000, 3000);
+    let mut orders = OrderFulfillmentService::wire(&mut inv, &mut pay);
+
+    let ok_res = orders.fulfill(OrderRequest {
+        order_id: "ord-1",
+        sku: "SKU-A",
+        qty: 3,
+        unit_price_cents: 500,
+    });
+    assert_eq(ok_res.is_ok(), true);
+
+    let fail_res = orders.fulfill(OrderRequest {
+        order_id: "ord-2",
+        sku: "SKU-A",
+        qty: 2,
+        unit_price_cents: 2000,
+    });
+    assert_eq(fail_res.is_err(), true);
+    assert_eq(inv.available("SKU-A"), 7);
+    assert_eq(inv.reserved_qty("SKU-A"), 3);
+    assert_eq(pay.remaining_balance(), 3500);
+    assert_eq(pay.charged_total(), 1500);
+}
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+    verify_order_fulfillment();
+}

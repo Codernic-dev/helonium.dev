@@ -1,0 +1,32 @@
+use adapters::bounded_executor::BoundedTaskExecutor;
+use adapters::console_notifier::ConsoleNotifier;
+use domain::budget_evaluator::BudgetEvaluator;
+use domain::budget_evaluator::stop_reason_name;
+use domain::onboarding::OnboardingService;
+
+fn verify_budget_flow() {
+    let mut ex_done = BoundedTaskExecutor { tokens_per_step: 10, target_steps: 2, executed_calls: 0 };
+    let mut eval_done = BudgetEvaluator::wire(&mut ex_done);
+    let rep_done = eval_done.run_steps(5, 50, "init");
+    assert_eq(stop_reason_name(rep_done.reason), "COMPLETED");
+    assert_eq(rep_done.steps_executed, 2);
+    assert_eq(rep_done.tokens_spent, 20);
+    assert_eq(ex_done.executed_calls, 2);
+
+    let mut ex_zero = BoundedTaskExecutor { tokens_per_step: 10, target_steps: 2, executed_calls: 0 };
+    let mut eval_zero = BudgetEvaluator::wire(&mut ex_zero);
+    let rep_depth = eval_zero.run_steps(0, 50, "init");
+    let rep_budget = eval_zero.run_steps(4, 0, "init");
+    assert_eq(stop_reason_name(rep_depth.reason), "DEPTH_EXHAUSTED");
+    assert_eq(rep_depth.steps_executed, 0);
+    assert_eq(stop_reason_name(rep_budget.reason), "BUDGET_EXHAUSTED");
+    assert_eq(rep_budget.tokens_remaining, 0);
+    assert_eq(ex_zero.executed_calls, 0);
+}
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+    verify_budget_flow();
+}

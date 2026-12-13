@@ -1,0 +1,11 @@
+use adapters::console_notifier::ConsoleNotifier;
+use domain::onboarding::OnboardingService;
+use domain::window::window_checksum;
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+    let sample = Bytes::from_str("Helonium");
+    assert_eq(window_checksum(sample.as_slice(), 0, 4).is_ok(), true);
+}

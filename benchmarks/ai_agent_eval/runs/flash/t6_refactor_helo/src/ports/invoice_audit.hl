@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+pub port InvoiceAuditPort {
+    fn record_split(&mut self, net_total: i64, tax_total: i64, line_count: i64) -> bool
+        requires net_total >= 0 && tax_total >= 0 && line_count > 0;
+}

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port WebhookKeyPort {
+    fn signing_key(&self) -> Secret<str>;
+    fn key_id(&self) -> str
+        ensures result.len() > 0;
+}
+
+pub port AuditSealPort {
+    fn record_outcome(&mut self, key_id: str, accepted: bool, reason: str) -> bool
+        requires key_id.len() > 0 && reason.len() > 0;
+}

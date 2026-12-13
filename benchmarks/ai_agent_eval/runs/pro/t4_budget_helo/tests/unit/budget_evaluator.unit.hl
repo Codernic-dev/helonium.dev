@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::budget_evaluator::BudgetEvaluator;
+use domain::budget_evaluator::clamp_non_neg;
+use domain::budget_evaluator::stop_reason_name;
+use ports::step_executor::StepExecutorPort;
+use ports::step_executor::StepOutcome;
+
+struct ScriptedStepDouble {
+    first_cost: i64,
+    next_cost: i64,
+    done_step: i64,
+    fail_step: i64,
+    calls: i64,
+}
+
+fn make_step_double(first_cost: i64, next_cost: i64, done_step: i64, fail_step: i64) -> ScriptedStepDouble {
+    ScriptedStepDouble {
+        first_cost: first_cost,
+        next_cost: next_cost,
+        done_step: done_step,
+        fail_step: fail_step,
+        calls: 0,
+    }
+}
+
+impl StepExecutorPort for ScriptedStepDouble {
+    pub fn execute_step(&mut self, step_idx: i64, _depth_left: i64, _budget_left: i64, _state: str) -> StepOutcome {
+        self.calls += 1;
+        let step_num = step_idx + 1;
+        let cost = if step_idx == 0 { self.first_cost } else { self.next_cost };
+        let is_fail = self.fail_step > 0 && step_num == self.fail_step;
+        let is_done = self.done_step > 0 && step_num >= self.done_step;
+        StepOutcome {
+            tokens_used: cost,
+            completed: is_done,
+            failed: is_fail,
+            next_state: "step_" + to_str(step_num),
+        }
+    }
+}
+
+#[test]
+fn test_depth_zero_stops_cleanly() {
+    let mut dbl = make_step_double(10, 10, 0, 0);
+    let mut eval = BudgetEvaluator::wire(&mut dbl);
+    let rep = eval.run_steps(0, 100, "init");
+    assert_eq(stop_reason_name(rep.reason), "DEPTH_EXHAUSTED");
+    assert_eq(rep.steps_executed, 0);
+    assert_eq(rep.tokens_spent, 0);
+    assert_eq(rep.tokens_remaining, 100);
+    assert_eq(rep.depth_remaining, 0);
+    assert_eq(rep.final_state, "init");
+    assert_eq(dbl.calls, 0);
+}
+
+#[test]
+fn test_negative_limits_and_zero_budget() {
+    assert_eq(clamp_non_neg(-7), 0);
+    assert_eq(clamp_non_neg(9), 9);
+    let mut dbl = make_step_double(10, 10, 0, 0);
+    let mut eval = BudgetEvaluator::wire(&mut dbl);
+    let rep_neg_d = eval.run_steps(-3, 40, "s0");
+    let rep_zero_b = eval.run_steps(4, 0, "s0");
+    let rep_neg_b = eval.run_steps(4, -15, "s0");
+    assert_eq(stop_reason_name(rep_neg_d.reason), "DEPTH_EXHAUSTED");
+    assert_eq(rep_neg_d.depth_remaining, 0);
+    assert_eq(stop_reason_name(rep_zero_b.reason), "BUDGET_EXHAUSTED");
+    assert_eq(rep_zero_b.tokens_remaining, 0);
+    assert_eq(stop_reason_name(rep_neg_b.reason), "BUDGET_EXHAUSTED");
+    assert_eq(rep_neg_b.tokens_remaining, 0);
+    assert_eq(dbl.calls, 0);
+}
+
+#[test]
+fn test_depth_limit_reached_before_budget() {
+    let mut dbl = make_step_double(10, 10, 0, 0);
+    let mut eval = BudgetEvaluator::wire(&mut dbl);
+    let rep = eval.run_steps(3, 100, "init");
+    assert_eq(stop_reason_name(rep.reason), "DEPTH_EXHAUSTED");
+    assert_eq(rep.steps_executed, 3);
+    assert_eq(rep.tokens_spent, 30);
+    assert_eq(rep.tokens_remaining, 70);
+    assert_eq(rep.depth_remaining, 0);
+    assert_eq(rep.budget_exceeded, false);
+    assert_eq(rep.final_state, "step_3");
+    assert_eq(dbl.calls, 3);
+}
+
+#[test]
+fn test_budget_exact_exhaustion() {
+    let mut dbl = make_step_double(10, 15, 0, 0);
+    let mut eval = BudgetEvaluator::wire(&mut dbl);
+    let rep = eval.run_steps(10, 25, "init");
+    assert_eq(stop_reason_name(rep.reason), "BUDGET_EXHAUSTED");
+    assert_eq(rep.steps_executed, 2);
+    assert_eq(rep.tokens_spent, 25);
+    assert_eq(rep.tokens_remaining, 0);
+    assert_eq(rep.depth_remaining, 8);
+    assert_eq(rep.budget_exceeded, false);
+    assert_eq(rep.final_state, "step_2");
+    assert_eq(dbl.calls, 2);
+}
+
+#[test]
+fn test_budget_overshoot_clamped_without_panic() {
+    let mut dbl = make_step_double(12, 15, 2, 0);
+    let mut eval = BudgetEvaluator::wire(&mut dbl);
+    let rep = eval.run_steps(5, 20, "init");
+    assert_eq(stop_reason_name(rep.reason), "BUDGET_EXHAUSTED");
+    assert_eq(rep.steps_executed, 2);
+    assert_eq(rep.tokens_spent, 20);
+    assert_eq(rep.tokens_remaining, 0);
+    assert_eq(rep.budget_exceeded, true);
+    assert_eq(rep.final_state, "step_1");
+    assert_eq(dbl.calls, 2);
+}
+
+#[test]
+fn test_completes_within_bounds() {
+    let mut dbl = make_step_double(12, 12, 3, 0);
+    let mut eval = BudgetEvaluator::wire(&mut dbl);
+    let rep = eval.run_steps(5, 100, "init");
+    assert_eq(stop_reason_name(rep.reason), "COMPLETED");
+    assert_eq(rep.steps_executed, 3);
+    assert_eq(rep.tokens_spent, 36);
+    assert_eq(rep.tokens_remaining, 64);
+    assert_eq(rep.depth_remaining, 2);
+    assert_eq(rep.final_state, "step_3");
+    assert_eq(dbl.calls, 3);
+}
+
+#[test]
+fn test_completes_on_exact_last_depth_and_token() {
+    let mut dbl = make_step_double(10, 10, 2, 0);
+    let mut eval = BudgetEvaluator::wire(&mut dbl);
+    let rep = eval.run_steps(2, 20, "init");
+    assert_eq(stop_reason_name(rep.reason), "COMPLETED");
+    assert_eq(rep.steps_executed, 2);
+    assert_eq(rep.tokens_spent, 20);
+    assert_eq(rep.tokens_remaining, 0);
+    assert_eq(rep.depth_remaining, 0);
+    assert_eq(dbl.calls, 2);
+}
+
+#[test]
+fn test_negative_step_cost_sanitized_by_depth_limit() {
+    let mut dbl = make_step_double(-5, -5, 0, 0);
+    let mut eval = BudgetEvaluator::wire(&mut dbl);
+    let rep = eval.run_steps(3, 10, "init");
+    assert_eq(stop_reason_name(rep.reason), "DEPTH_EXHAUSTED");
+    assert_eq(rep.steps_executed, 3);
+    assert_eq(rep.tokens_spent, 0);
+    assert_eq(rep.tokens_remaining, 10);
+    assert_eq(dbl.calls, 3);
+}
+
+#[test]
+fn test_step_failure_halts_cleanly() {
+    let mut dbl = make_step_double(10, 7, 0, 2);
+    let mut eval = BudgetEvaluator::wire(&mut dbl);
+    let rep = eval.run_steps(5, 50, "init");
+    assert_eq(stop_reason_name(rep.reason), "STEP_FAILED");
+    assert_eq(rep.steps_executed, 2);
+    assert_eq(rep.tokens_spent, 17);
+    assert_eq(rep.tokens_remaining, 33);
+    assert_eq(rep.final_state, "step_1");
+    assert_eq(dbl.calls, 2);
+}

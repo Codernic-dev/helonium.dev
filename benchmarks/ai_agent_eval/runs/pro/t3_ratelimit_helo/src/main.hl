@@ -1,0 +1,36 @@
+use adapters::audit_sink::InMemoryAuditSink;
+use adapters::console_notifier::ConsoleNotifier;
+use domain::onboarding::OnboardingService;
+use domain::rate_limit_types::RateLimiterConfig;
+use domain::rate_limit_types::decision_code;
+use domain::rate_limit_types::phase_code;
+use domain::rate_limiter::init_rate_limiter;
+use domain::rate_limiter_service::RateLimiterService;
+
+fn run_ratelimit_smoke() {
+    let mut sink = InMemoryAuditSink::new();
+    let mut limiter = RateLimiterService::wire(&mut sink);
+    let cfg = RateLimiterConfig {
+        capacity_tokens: 2,
+        refill_per_sec: 1,
+        failure_threshold: 2,
+        window_ms: 1000,
+        cooldown_ms: 500,
+    };
+    let mut state = init_rate_limiter(cfg, 0);
+    let d1 = limiter.should_allow(&mut state, 0, 1);
+    assert_eq(decision_code(d1), 1);
+    let p1 = limiter.record_failure(&mut state, 10);
+    assert_eq(phase_code(p1), 0);
+    let p2 = limiter.record_success(&mut state, 20);
+    assert_eq(phase_code(p2), 0);
+    limiter.reset(&mut state, 30);
+    assert_eq(sink.allowed_count, 1);
+}
+
+fn main() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Helonium"), true);
+    run_ratelimit_smoke();
+}

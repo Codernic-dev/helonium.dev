@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[capabilities(pure)]
+#[pure]
+pub fn is_valid_window(total_len: i64, offset: i64, len: i64) -> bool
+    requires total_len >= 0
+{
+    if offset < 0 || len < 0 || offset > total_len {
+        false
+    } else {
+        len <= total_len - offset
+    }
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn window_checksum_unchecked(data: &[u8], offset: i64, len: i64) -> i64
+    requires offset >= 0 && len >= 0 && offset <= data.len() && len <= data.len() - offset
+    ensures result >= 0
+{
+    let mut sum: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len {
+        let b = data.get(offset + i).to_i64();
+        sum = (sum * 31 + b + 1) % 2147483647;
+        i += 1;
+    }
+    sum
+}
+
+#[capabilities(pure)]
+#[pure]
+pub fn window_checksum(data: &[u8], offset: i64, len: i64) -> Result<i64, str> {
+    if is_valid_window(data.len(), offset, len) {
+        Result::<i64, str>::Ok(window_checksum_unchecked(data, offset, len))
+    } else {
+        Result::<i64, str>::Err("window out of bounds")
+    }
+}

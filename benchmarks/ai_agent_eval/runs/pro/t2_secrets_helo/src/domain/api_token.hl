@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[pure]
+pub fn is_allowed_key_byte(b: i64) -> bool {
+    let is_digit = b >= 48 && b <= 57;
+    let is_upper = b >= 65 && b <= 90;
+    let is_lower = b >= 97 && b <= 122;
+    is_digit || is_upper || is_lower || b == 95 || b == 45
+}
+
+#[pure]
+pub fn prefix_len_for(raw: str) -> i64
+    ensures result >= 0 && result <= 8
+{
+    if raw.starts_with("ak_live_") || raw.starts_with("ak_test_") {
+        return 8;
+    }
+    if raw.starts_with("sk_live_") || raw.starts_with("sk_test_") {
+        return 8;
+    }
+    if raw.starts_with("tok_") {
+        return 4;
+    }
+    if raw.starts_with("sk-") {
+        return 3;
+    }
+    0
+}
+
+#[pure]
+pub fn check_key_bytes(raw: str) -> bool {
+    let buf = Bytes::from_str(raw);
+    let total = buf.len();
+    let mut idx = 0;
+    while idx < total {
+        if !is_allowed_key_byte(buf.get(idx)) {
+            return false;
+        }
+        idx += 1;
+    }
+    true
+}
+
+#[pure]
+pub fn validate_api_key(raw: str) -> Result<i64, str> {
+    if raw.len() == 0 {
+        return Result::<i64, str>::Err("empty api key");
+    }
+    if raw.trim().len() != raw.len() {
+        return Result::<i64, str>::Err("malformed api key: surrounding whitespace");
+    }
+    let p_len = prefix_len_for(raw);
+    if p_len == 0 {
+        return Result::<i64, str>::Err("malformed api key: unsupported prefix");
+    }
+    if raw.len() < 20 || (raw.len() - p_len) < 8 {
+        return Result::<i64, str>::Err("api key too short");
+    }
+    if raw.len() > 256 {
+        return Result::<i64, str>::Err("api key too long");
+    }
+    if !check_key_bytes(raw) {
+        return Result::<i64, str>::Err("malformed api key: invalid character");
+    }
+    Result::<i64, str>::Ok(raw.len())
+}
+
+pub struct ApiToken {
+    secret: Secret<str>,
+    key_len: i64,
+}
+
+impl ApiToken {
+    #[pure]
+    pub fn from_secret(secret: Secret<str>) -> Result<ApiToken, str> {
+        let raw = secret.expose_for_auth();
+        match validate_api_key(raw) {
+            Result::Err(msg) => Result::<ApiToken, str>::Err(msg),
+            Result::Ok(n) => Result::<ApiToken, str>::Ok(ApiToken {
+                secret: secret,
+                key_len: n,
+            }),
+        }
+    }
+
+    #[pure]
+    pub fn display_redacted(&self) -> str
+        ensures result.len() > 0
+    {
+        "ApiToken([REDACTED])"
+    }
+
+    #[pure]
+    pub fn debug_redacted(&self) -> str
+        ensures result.len() > 0
+    {
+        "ApiToken { secret: [REDACTED] }"
+    }
+
+    #[pure]
+    pub fn redacted_header(&self) -> str
+        ensures result.starts_with("Authorization: Bearer ")
+    {
+        "Authorization: Bearer [REDACTED]"
+    }
+
+    #[pure]
+    pub fn key_len(&self) -> i64
+        ensures result >= 20
+    {
+        self.key_len
+    }
+
+    #[pure]
+    pub fn authorization_header_value(&self) -> str
+        ensures result.starts_with("Bearer ")
+    {
+        "Bearer " + self.secret.expose_for_auth()
+    }
+
+    #[pure]
+    pub fn authorization_header(&self) -> str
+        ensures result.starts_with("Authorization: Bearer ")
+    {
+        "Authorization: Bearer " + self.secret.expose_for_auth()
+    }
+}

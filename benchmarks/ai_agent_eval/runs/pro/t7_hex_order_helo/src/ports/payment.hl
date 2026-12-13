@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port PaymentPort {
+    fn charge(&mut self, order_id: str, amount_cents: i64) -> Result<i64, str>
+        requires order_id.len() > 0 && amount_cents > 0;
+}

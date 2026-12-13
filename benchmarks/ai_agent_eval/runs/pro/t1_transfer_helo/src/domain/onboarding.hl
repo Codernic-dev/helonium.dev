@@ -1,0 +1,16 @@
+use ports::notifier::NotifierPort;
+
+#[pure]
+pub fn format_welcome(name: str) -> str requires name.len() > 0 {
+    "Welcome, " + name
+}
+
+pub service OnboardingService {
+    inject notifier: &mut NotifierPort,
+}
+
+impl OnboardingService {
+    pub fn welcome(&mut self, name: str) -> bool {
+        self.notifier.notify(format_welcome(name))
+    }
+}

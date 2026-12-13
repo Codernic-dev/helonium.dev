@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port AccountRepo {
+    fn get_balance(&self, account_id: str) -> Option<i64>
+        requires account_id.len() > 0;
+
+    fn update_balance(&mut self, account_id: str, new_balance: i64) -> Result<bool, str>
+        requires account_id.len() > 0 && new_balance >= 0;
+}

@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::inventory::InventoryPort;
+use ports::payment::PaymentPort;
+
+#[derive(Copy)]
+pub struct OrderRequest {
+    pub order_id: str,
+    pub sku: str,
+    pub qty: i64,
+    pub unit_price_cents: i64,
+}
+
+#[derive(Copy)]
+pub struct FulfillmentReceipt {
+    pub order_id: str,
+    pub reservation_id: i64,
+    pub payment_tx_id: i64,
+    pub total_cents: i64,
+}
+
+#[pure]
+pub fn compute_order_total(qty: i64, unit_price_cents: i64) -> i64
+    requires qty > 0 && unit_price_cents > 0
+    ensures result > 0
+{
+    qty * unit_price_cents
+}
+
+pub service OrderFulfillmentService {
+    inject inventory: &mut InventoryPort,
+    inject payment: &mut PaymentPort,
+}
+
+impl OrderFulfillmentService {
+    fn compensate_inventory(&mut self, sku: str, qty: i64, charge_err: str) -> str
+        requires sku.len() > 0 && qty > 0
+    {
+        let rel_res = self.inventory.release(sku, qty);
+        match rel_res {
+            Result::Ok(_remaining) => charge_err,
+            Result::Err(rel_err) => charge_err + "; release failed: " + rel_err,
+        }
+    }
+
+    fn charge_or_rollback(
+        &mut self,
+        order_id: str,
+        sku: str,
+        qty: i64,
+        reservation_id: i64,
+        total_cents: i64,
+    ) -> Result<FulfillmentReceipt, str>
+        requires order_id.len() > 0 && sku.len() > 0 && qty > 0 && total_cents > 0
+    {
+        let pay_res = self.payment.charge(order_id, total_cents);
+        match pay_res {
+            Result::Ok(tx_id) => Result::<FulfillmentReceipt, str>::Ok(FulfillmentReceipt {
+                order_id: order_id,
+                reservation_id: reservation_id,
+                payment_tx_id: tx_id,
+                total_cents: total_cents,
+            }),
+            Result::Err(charge_err) => {
+                Result::<FulfillmentReceipt, str>::Err(
+                    self.compensate_inventory(sku, qty, charge_err),
+                )
+            }
+        }
+    }
+
+    pub fn fulfill(&mut self, req: OrderRequest) -> Result<FulfillmentReceipt, str> {
+        if req.order_id.len() == 0
+            || req.sku.len() == 0
+            || req.qty <= 0
+            || req.unit_price_cents <= 0
+        {
+            return Result::Err("invalid order request");
+        }
+        let total_cents = compute_order_total(req.qty, req.unit_price_cents);
+        let res_res = self.inventory.reserve(req.sku, req.qty);
+        match res_res {
+            Result::Err(inv_err) => Result::<FulfillmentReceipt, str>::Err(inv_err),
+            Result::Ok(reservation_id) => {
+                self.charge_or_rollback(req.order_id, req.sku, req.qty, reservation_id, total_cents)
+            }
+        }
+    }
+}

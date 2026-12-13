@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+use domain::invoice_math::checked_add_nonneg;
+use domain::invoice_math::checked_mul_nonneg;
+use domain::invoice_math::prorate_by_weights;
+use domain::invoice_math::prorate_equal;
+use domain::invoice_math::prorate_ratio;
+use domain::invoice_math::sum_nonneg;
+use domain::invoice_proration::InvoiceProrationService;
+use domain::invoice_proration::InvoiceSplit;
+use domain::invoice_proration::build_gross_lines;
+use domain::invoice_proration::compute_tax_cents;
+use domain::invoice_proration::prorate_net_after_discount;
+use domain::invoice_proration::split_invoice_stages;
+use domain::invoice_proration::split_tax_across_lines;
+use ports::invoice_audit::InvoiceAuditPort;
+
+struct AuditRecorder {
+    calls: i64,
+    last_net: i64,
+    last_tax: i64,
+    last_lines: i64,
+}
+
+impl InvoiceAuditPort for AuditRecorder {
+    pub fn record_split(&mut self, net_total: i64, tax_total: i64, line_count: i64) -> bool {
+        self.calls += 1;
+        self.last_net = net_total;
+        self.last_tax = tax_total;
+        self.last_lines = line_count;
+        true
+    }
+}
+
+fn unwrap_i64(res: Result<i64, str>) -> i64 {
+    match res {
+        Result::Ok(v) => v,
+        Result::Err(_) => -1,
+    }
+}
+
+fn is_err_i64(res: Result<i64, str>) -> bool {
+    match res {
+        Result::Ok(_) => false,
+        Result::Err(_) => true,
+    }
+}
+
+fn is_err_vec(res: Result<Vec<i64>, str>) -> bool {
+    match res {
+        Result::Ok(_) => false,
+        Result::Err(_) => true,
+    }
+}
+
+fn unwrap_vec(res: Result<Vec<i64>, str>) -> Vec<i64> {
+    match res {
+        Result::Ok(v) => v,
+        Result::Err(_) => Vec::new(),
+    }
+}
+
+fn unwrap_split(res: Result<InvoiceSplit, str>) -> InvoiceSplit {
+    match res {
+        Result::Ok(s) => s,
+        Result::Err(_) => InvoiceSplit {
+            net_lines: Vec::new(),
+            tax_lines: Vec::new(),
+            gross_lines: Vec::new(),
+            net_total: -1,
+            tax_total: -1,
+            gross_total: -1,
+        },
+    }
+}
+
+fn is_err_split(res: Result<InvoiceSplit, str>) -> bool {
+    match res {
+        Result::Ok(_) => false,
+        Result::Err(_) => true,
+    }
+}
+
+#[test]
+fn test_prorate_equal_and_ratio() {
+    let eq = unwrap_vec(prorate_equal(100, 3));
+    assert_eq(eq.len(), 3);
+    assert_eq(eq.get(0), 34);
+    assert_eq(eq.get(1), 33);
+    assert_eq(eq.get(2), 33);
+    assert_eq(unwrap_i64(sum_nonneg(&eq)), 100);
+
+    let zeros = unwrap_vec(prorate_equal(0, 3));
+    assert_eq(zeros.get(0), 0);
+    assert_eq(zeros.get(1), 0);
+    assert_eq(zeros.get(2), 0);
+
+    assert_eq(unwrap_i64(prorate_ratio(1000, 1, 3)), 333);
+    assert_eq(unwrap_i64(prorate_ratio(250, 2, 5)), 100);
+}
+
+#[test]
+fn test_prorate_by_weights_and_guards() {
+    let mut weights: Vec<i64> = Vec::new();
+    weights.push(1);
+    weights.push(2);
+    weights.push(0);
+    let shares = unwrap_vec(prorate_by_weights(10, &weights));
+    assert_eq(shares.get(0), 3);
+    assert_eq(shares.get(1), 7);
+    assert_eq(shares.get(2), 0);
+    assert_eq(unwrap_i64(sum_nonneg(&shares)), 10);
+
+    let mut zero_weights: Vec<i64> = Vec::new();
+    zero_weights.push(0);
+    zero_weights.push(0);
+    assert_eq(is_err_vec(prorate_by_weights(100, &zero_weights)), true);
+
+    let mut neg_weights: Vec<i64> = Vec::new();
+    neg_weights.push(10);
+    neg_weights.push(-1);
+    assert_eq(is_err_vec(prorate_by_weights(100, &neg_weights)), true);
+}
+
+#[test]
+fn test_overflow_guards() {
+    let big = 9223372036854775807;
+    assert_eq(is_err_i64(checked_add_nonneg(big, 1)), true);
+    assert_eq(unwrap_i64(checked_add_nonneg(100, 250)), 350);
+    assert_eq(is_err_i64(checked_mul_nonneg(big, 2)), true);
+    assert_eq(unwrap_i64(checked_mul_nonneg(big, 0)), 0);
+    assert_eq(is_err_i64(prorate_ratio(big, 2, 3)), true);
+    assert_eq(is_err_i64(compute_tax_cents(big, 500)), true);
+}
+
+#[test]
+fn test_zero_tax_and_multi_stage_split() {
+    let mut lines: Vec<i64> = Vec::new();
+    lines.push(1000);
+    lines.push(2000);
+
+    let zero_tax = unwrap_split(split_invoice_stages(&lines, 100, 0));
+    assert_eq(zero_tax.net_total, 2900);
+    assert_eq(zero_tax.tax_total, 0);
+    assert_eq(zero_tax.gross_total, 2900);
+    assert_eq(zero_tax.net_lines.get(0), 967);
+    assert_eq(zero_tax.net_lines.get(1), 1933);
+    assert_eq(zero_tax.tax_lines.get(0), 0);
+    assert_eq(zero_tax.tax_lines.get(1), 0);
+    assert_eq(zero_tax.gross_lines.get(0), 967);
+    assert_eq(zero_tax.gross_lines.get(1), 1933);
+
+    let mut equal_lines: Vec<i64> = Vec::new();
+    equal_lines.push(100);
+    equal_lines.push(100);
+    equal_lines.push(100);
+    let taxed = unwrap_split(split_invoice_stages(&equal_lines, 0, 1000));
+    assert_eq(taxed.net_total, 300);
+    assert_eq(taxed.tax_total, 30);
+    assert_eq(taxed.gross_total, 330);
+    assert_eq(unwrap_i64(sum_nonneg(&taxed.tax_lines)), 30);
+    assert_eq(unwrap_i64(sum_nonneg(&taxed.gross_lines)), 330);
+}
+
+#[test]
+fn test_service_and_edge_cases() {
+    let mut lines: Vec<i64> = Vec::new();
+    lines.push(1000);
+    lines.push(2000);
+
+    assert_eq(is_err_vec(prorate_net_after_discount(&lines, 3001)), true);
+    assert_eq(is_err_split(split_invoice_stages(&lines, 3001, 825)), true);
+
+    let tax_zero = unwrap_vec(split_tax_across_lines(&lines, 0));
+    assert_eq(tax_zero.get(0), 0);
+    assert_eq(tax_zero.get(1), 0);
+    let gross_direct = unwrap_vec(build_gross_lines(&lines, &tax_zero));
+    assert_eq(gross_direct.get(0), 1000);
+    assert_eq(gross_direct.get(1), 2000);
+
+    let mut recorder = AuditRecorder { calls: 0, last_net: 0, last_tax: 0, last_lines: 0 };
+    let mut svc = InvoiceProrationService::wire(&mut recorder);
+    let split = unwrap_split(svc.split_and_record(&lines, 100, 825));
+    assert_eq(split.net_total, 2900);
+    assert_eq(split.tax_total, 239);
+    assert_eq(split.gross_total, 3139);
+    assert_eq(unwrap_i64(sum_nonneg(&split.tax_lines)), 239);
+    assert_eq(unwrap_i64(sum_nonneg(&split.gross_lines)), 3139);
+    assert_eq(recorder.calls, 1);
+    assert_eq(recorder.last_net, 2900);
+    assert_eq(recorder.last_tax, 239);
+    assert_eq(recorder.last_lines, 2);
+}

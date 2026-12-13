@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::account_repo::AccountRepo;
+
+#[derive(Copy, Json)]
+pub struct TransferReceipt {
+    pub from_balance: i64,
+    pub to_balance: i64,
+    pub amount: i64,
+}
+
+#[pure]
+pub fn validate_transfer_request(from_id: str, to_id: str, amount: i64) -> Result<bool, str> {
+    if amount <= 0 {
+        return Result::Err("amount must be greater than zero");
+    }
+    if from_id.len() == 0 || to_id.len() == 0 {
+        return Result::Err("account id must not be empty");
+    }
+    if from_id == to_id {
+        return Result::Err("source and destination accounts must differ");
+    }
+    Result::Ok(true)
+}
+
+#[pure]
+fn unwrap_balance(opt: Option<i64>, missing_err: str) -> Result<i64, str> {
+    match opt {
+        Option::Some(bal) => Result::<i64, str>::Ok(bal),
+        Option::None => Result::<i64, str>::Err(missing_err),
+    }
+}
+
+pub service TransferService {
+    inject repo: &mut AccountRepo,
+}
+
+impl TransferService {
+    pub fn transfer(
+        &mut self,
+        from_id: str,
+        to_id: str,
+        amount: i64,
+    ) -> Result<TransferReceipt, str> {
+        let _valid = validate_transfer_request(from_id, to_id, amount)?;
+        let from_bal = unwrap_balance(
+            self.repo.get_balance(from_id),
+            "source account not found",
+        )?;
+        let to_bal = unwrap_balance(
+            self.repo.get_balance(to_id),
+            "destination account not found",
+        )?;
+        if from_bal < amount {
+            return Result::Err("insufficient balance");
+        }
+        if to_bal < 0 {
+            return Result::Err("invalid destination balance");
+        }
+        let next_from = from_bal - amount;
+        let next_to = to_bal + amount;
+        let _debited = self.repo.update_balance(from_id, next_from)?;
+        let receipt = TransferReceipt {
+            from_balance: next_from,
+            to_balance: next_to,
+            amount: amount,
+        };
+        self.credit_with_rollback(from_id, to_id, from_bal, receipt)
+    }
+
+    fn credit_with_rollback(
+        &mut self,
+        from_id: str,
+        to_id: str,
+        prev_from: i64,
+        receipt: TransferReceipt,
+    ) -> Result<TransferReceipt, str> {
+        match self.repo.update_balance(to_id, receipt.to_balance) {
+            Result::Ok(_ok) => Result::<TransferReceipt, str>::Ok(receipt),
+            Result::Err(err) => {
+                let _rb = self.repo.update_balance(from_id, prev_from);
+                Result::<TransferReceipt, str>::Err(err)
+            }
+        }
+    }
+}

@@ -1,0 +1,10 @@
+use adapters::console_notifier::ConsoleNotifier;
+use domain::onboarding::OnboardingService;
+
+#[test]
+fn test_welcome_e2e() {
+    let mut n = ConsoleNotifier { sent: 0 };
+    let mut svc = OnboardingService::wire(&mut n);
+    assert_eq(svc.welcome("Production"), true);
+    assert_eq(n.sent, 1);
+}

@@ -1,5 +1,5 @@
 [workspace]
-exclude = ["tools/helo-migrate", "examples/rust_checkout_crate"]
+exclude = ["tools/helo-migrate", "examples/rust_checkout_crate", "benchmarks/ai_agent_eval/runs"]
 
 [package]
 name = "helonium"
