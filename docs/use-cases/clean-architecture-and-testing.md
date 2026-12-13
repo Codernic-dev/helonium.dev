@@ -163,7 +163,7 @@ Integration tests verify adapter interactions against ephemeral database contain
 
 End-to-end tests exercise the compiled binary against live system services, validating user journeys from HTTP entry point to database persistence.
 
-## Running the Sovereign Verification Suite
+## Running the Architecture Verification Suite
 
 Execute the entire architecture verification and testing pyramid:
 

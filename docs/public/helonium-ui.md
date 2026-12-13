@@ -1,13 +1,21 @@
-# Helonium UI (`helo ui`) — Deterministic Agentic Frontend Backbone
+# Helonium UI (`helo ui`) — AI & CLI Quick Reference
 
-Helonium UI extends Helonium v2.0 (`.hl`) into a **compiled Single Source of Truth (SSOT)** frontend backbone. Agents author strictly typed UI modules inside a project side-folder (`ui/`), the compiler enforces FSD/Atomic/Design-System/A11y/State invariants (`O701`–`O708`), lowers to canonical `UiModuleIr` (`helo-ui-ir/v1`), and delegates emission to pluggable target emitters (`react-ts`, `synetics`, `wasm32-web`, or `--emitter <exe|.hplug>`).
+Helonium UI compiles typed components in `ui/` (authored directly in `.hl` or generated from XML/JSON blueprints) against design-system rules (`O701`–`O708`), lowers them to `helo-ui-ir/v1`, and emits verified target files (`react-ts`, `wasm32-web`, or `--emitter <exe|.hplug>`).
 
-## 1. Two-Axis Decoupling
+## 1. Quick Workflow
 
-1. **Rendering Frameworks ($N$ Pluggable Emitters)**: Built-in reference emitters (`react-ts`, `synetics`, `wasm32-web`) or any external executable / `.hplug` capsule accepting `UiModuleIr` v1 JSON via `stdin` (or sandboxed bytes ABI) and returning `{ "files": [{ "rel_path", "content" }], "diagnostics": [] }`.
-2. **Design Systems & Component Libraries ($M$ Declarative Manifests)**: Bound via `ui-registry.json` (`helo ui sync-registry`) without writing custom compiler emitters.
+```bash
+helo ui init my-ui --target react-ts
+cd my-ui
+helo ui guide --json
+helo ui catalog --json
+helo ui assemble ui/blueprints/welcome.xml --write --build --json
+helo ui verify --json
+```
 
-## 2. File Roles & FSD / Atomic Layers
+Use `helo ui sync-registry --design-system <dir> --components <dir> -o ui-registry.json` to connect your own design-system components and token import path.
+
+## 2. FSD / Atomic Folder Layers
 
 - `ui/shared/` (`atoms/`, `*.atom.hl`, `*.shared.hl`) — Rank 0
 - `ui/entities/` (`*.entity.hl`) — Rank 1
@@ -16,29 +24,29 @@ Helonium UI extends Helonium v2.0 (`.hl`) into a **compiled Single Source of Tru
 - `ui/pages/` (`templates/`, `*.page.hl`, `*.template.hl`) — Rank 4
 - `ui/app/` (`*.app.hl`) — Rank 5
 
-## 3. UI Attributes & Official Package (`helo-ui`)
+## 3. UI Attributes & Official Package (`packages/helo-ui`)
 
 - `#[component(atom | molecule | organism | template | page)]`
 - `#[state_machine]` on `enum` / `struct` state models
-- `#[effect_port]` on `port` side-effect interfaces (emitted as Redux-Sagas with `#[circuit_breaker(max_retries=3, backoff_ms=250, timeout_ms=5000)]` or Synetics resources)
-- `#[extern_component(pkg = "...", symbol = "...")]` for heavy interactive host engines
-- Standard package `packages/helo-ui/`: `tokens` (`ColorToken`, `SpaceToken`, `RadiusToken`, `FontSizeToken`, `FontWeightToken`, `ShadowToken`, `TransitionToken`), `node` (`VNode`, `StyleSpec`, `A11yProps`, `stack`, `row`, `text`, `button`, `button_action`, `input`, `input_bound`, `link`, `badge`, `card`, `modal`, `image`, `slot`, `extern_mount`, `brick`), `state` (`AsyncState<T, E>`, `CircuitBreakerSpec`).
+- `#[effect_port]` on `port` side-effect interfaces (emitted with `#[circuit_breaker(max_retries=3, backoff_ms=250, timeout_ms=5000)]`)
+- `#[extern_component(pkg = "...", symbol = "...")]` for heavy interactive host widgets
+- Built-in tokens & primitives: `ColorToken`, `SpaceToken`, `RadiusToken`, `FontSizeToken`, `FontWeightToken`, `ShadowToken`, `TransitionToken`, `VNode`, `StyleSpec`, `A11yProps`, `AsyncState<T, E>`, `CircuitBreakerSpec`.
 
-## 4. Frontend Oracles (`O701`–`O708`)
+## 4. UI Static Checks (`O701`–`O708`)
 
-- `O701`: Enforces downward FSD imports (`app -> pages -> widgets -> features -> entities -> shared`) and blocks cross-slice sibling imports in `features/` and `widgets/`.
-- `O702`: Blocks raw `ui::el(...)` outside `shared/`/`atoms/` and rejects local atom reinvention of components registered in `ui-registry.json`.
-- `O703`: Rejects hardcoded CSS hex colors, `rgb()`/`hsl()`, raw dimension strings (`px`, `rem`, `em`, `vh`, `vw`), and inline `style` attributes.
-- `O704`: Confines views to pure/UI capabilities (blocks `http::`, `fs::`, `db::`, `ai::`, `sys::`, `extern "C"` inside `#[component]`).
-- `O705`: Forbids `_ =>` catch-all wildcards in `match` over `AsyncState` or `#[state_machine]` enums inside components.
+- `O701`: Enforces downward FSD imports (`app -> pages -> widgets -> features -> entities -> shared`) and blocks sibling imports in `features/` and `widgets/`.
+- `O702`: Blocks raw `ui::el(...)` outside `shared/`/`atoms/` and forbids duplicating components listed in `ui-registry.json`.
+- `O703`: Rejects hardcoded CSS hex colors, `rgb()`/`hsl()`, raw dimensions (`px`, `rem`, `em`, `vh`, `vw`), and inline `style` strings.
+- `O704`: Keeps UI views pure/UI-only (blocks `http::`, `fs::`, `db::`, `ai::`, `sys::`, `extern "C"` inside `#[component]`).
+- `O705`: Forbids `_ =>` catch-all wildcards on `AsyncState` or `#[state_machine]` matches.
 - `O706`: Requires non-empty `A11yProps` (`aria_label` or `alt`) on `button`, `input`, `link`, `modal`, and `image`.
-- `O707`: Enforces Protocol C-02 single public component/state-machine export per UI module, explicit `-> VNode` return type, and explicit `*Props` parameter.
-- `O708`: Verifies BLAKE3 anti-drift stamps (`@generated by helo-ui — DO NOT EDIT (blake3: ...)`) on all emitted output files.
+- `O707`: Enforces one public component or state-machine export per UI module, explicit `-> VNode` return type, and explicit `*Props` parameter.
+- `O708`: Verifies BLAKE3 integrity comments (`@generated by helo-ui — DO NOT EDIT (blake3: ...)`) on all emitted files.
 
 ## 5. Essential Commands
 
 ```bash
-helo ui init <dir> [--target react-ts|synetics|wasm32-web] [--emitter <path>]
+helo ui init <dir> [--target react-ts|wasm32-web] [--emitter <path>]
 helo ui guide --json
 helo ui catalog [--level atom|molecule|organism] [--search <q>] --json
 helo ui assemble <blueprint.xml|json> --write --build [--json]

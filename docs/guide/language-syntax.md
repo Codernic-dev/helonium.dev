@@ -1,27 +1,24 @@
 # Language Syntax & Type System (v2.0)
 
-Helonium v2.0 combines strict Rust-inspired ownership with compact numeric primitives for neuromorphic/SIMD compute, user generics, linear OS memory handles, typed holes (`??`), Design-by-Contract (`requires` / `ensures`), and native hexagonal primitives (`port`, `service`, `inject`, `mock`).
+Helonium uses clean, Rust-inspired syntax. If you start with `i64`, `f64`, `bool`, `str`, `struct`, `enum`, and `fn`, you already know the core language. From there, Helonium adds slices, secrets, generics, contracts (`requires`/`ensures`), and first-class dependency injection (`port`/`service`/`inject`).
 
-## 1. Type System Overview
+## 1. Everyday Basics (Types, Structs, Control Flow)
 
-Helonium enforces strict static typing without implicit precision loss.
-
-### Compact & Standard Scalar Primitives
-- **Signed & Unsigned Integers**: `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64` (default integer type), `u64`, `isize`, `usize`.
+### Scalar Primitives
+- **Integers**: `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64` (default integer type), `u64`, `isize`, `usize`.
 - **Floating Point**: `f32` (32-bit IEEE 754) and `f64` (64-bit IEEE 754).
-- **Boolean & String**: `bool` (`true` / `false`) and `str` (UTF-8 immutable string).
+- **Boolean & String**: `bool` (`true` / `false`) and `str` (UTF-8 string).
+- **Secrets (`Secret<str>`)**: Sealed credential wrapper; printing, stringifying, or serializing it is rejected at compile time (`O503`).
 
-### Contiguous Slices, Buffers & Linear OS Regions
-- **Slices**: `&[T]` and `&mut [T]` — contiguous pointer + length slices directly lowered into native ARM64/x86_64 codegen without per-byte global locks.
-- **`Bytes`**: Heap byte buffer exposing `.as_slice()`, `.as_i8_slice()`, and `.as_mut_i32_slice()` for SIMD/BitNet kernels and zero-copy plugin ABIs.
-- **`MmapRegion`**: Linear read-only memory-mapped file handle opened via `sys::mmap_open(path)` (`CAP_FS`).
-- **`ShmRegion`**: Linear POSIX shared-memory IPC handle opened via `sys::shm_region_create` / `sys::shm_region_open` (`CAP_SYS`).
+### Standard Containers & Error Handling
+- **Collections**: `Vec<T>`, `Map<K, V>`, `Set<T>`.
+- **Null/Errors**: `Option<T>` (`Some`, `None`) and `Result<T, E>` (`Ok`, `Err`) with `?` early return.
+- **Slices & Buffers**: `&[T]`, `&mut [T]`, and heap-owned `Bytes` (exposes `.as_slice()`, `.as_i8_slice()`, and `.as_mut_i32_slice()`).
 
-### Structured, Opaque & Algebraic Types
-- **`Secret<str>`**: Argon-sealed credential handle; printing, formatting, or JSON-serializing it is rejected at compile time (`O503`).
-- **`Vec<T>`, `Map<K, V>`, `Set<T>`**: Standard linear collections.
-- **`Option<T>`, `Result<T, E>`**: Algebraic presence/error types supporting `Some`, `None`, `Ok`, `Err`, and `?` early-return propagation.
-- **Domain Objects**: `Json`, `Db`, `QueryRows`, `Server`, `Request`, `HttpResponse`, `SseSink`, `Channel<T>`, `Task<T>`, `Shared<T>`, `Mutex<T>`, `RwLock<T>`, `Fn(A) -> R`, `AiModel`, `Tensor`, `Tape`, `PdcaTrainer`, `Plugin`.
+### System & Domain Types
+- **I/O & Data**: `Json`, `Db`, `QueryRows`, `Server`, `Request`, `HttpResponse`, `SseSink`, `MmapRegion`, `ShmRegion`.
+- **Concurrency & Runtime**: `Channel<T>`, `Task<T>`, `Shared<T>`, `Mutex<T>`, `RwLock<T>`, `Fn(A) -> R`, `Plugin`.
+- **AI & Compute**: `AiModel`, `Tensor`, `Tape`, `PdcaTrainer`.
 
 ## 2. User Generics & Turbofish
 
@@ -74,9 +71,9 @@ pub fn safe_debit(balance: i64, amount: i64) -> i64
 }
 ```
 
-Sema's static interval analysis (`O403`) tracks numeric bounds from `requires` clauses and branch conditions to prove array/slice indexing and range invariants statically at compile time, while `smt_collections` exports/verifies `QF_UFLIA` collection length/membership invariants (`.len()`, `.is_empty()`, `.contains()`, `.contains_key()`).
+Sema's static interval analysis (`O403`) tracks numeric bounds from `requires` clauses and branch conditions to prove array/slice indexing and range invariants at compile time, while collection SMT checks verify `QF_UFLIA` length/membership invariants (`.len()`, `.is_empty()`, `.contains()`, `.contains_key()`).
 
-### Agentic Recursion Budgets (`#[budget]`)
+### Recursion Budgets (`#[budget]`)
 
 Recursive functions that invoke `spawn` or `ai::*` must declare explicit execution bounds (`O601`/`O602`):
 

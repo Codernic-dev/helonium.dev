@@ -1,13 +1,13 @@
-# Helonium CLI & Sovereign Packaging (v2.0)
+# Helonium CLI & Packaging (v2.0)
 
-The unified `helo` binary provides compilation, native benchmarking, AST export/import, Pirsig/Argon audits, hermetic test tiers, JSON diagnostics, C/Rust/TS bindgen, and a zero-dependency Language Server.
+The unified `helo` binary handles script execution (`run`), compilation (`build`), static checking (`check`, `oracle`), testing (`test`), formatting (`fmt`), UI compilation (`ui`), SDK generation (`sdk`), and IDE LSP (`lsp`).
 
 ## Command Reference
 
 ```bash
 helo run    [path] [--receipt <out.json>] [-- <args>...]   # W^X JIT execution + receipt
 helo build  [path] [-o out] [--target <t>] [--emit cdylib] [--plugin] [--universal]
-helo ui     <init|guide|catalog|assemble|sync-registry|build|verify|ir>  # Brick-First UI
+helo ui     <init|guide|catalog|assemble|sync-registry|build|verify|ir>  # Typed UI compiler
 helo check  [path] [--json]                                # Typecheck + NLL + interval/SMT proofs + Oracles
 helo fix    [path] [--dry-run] [--json]                    # Deterministic safe auto-fixes
 helo test   [path] [--unit | --integ | --e2e | --all | --mutate | --fuzz] [--json]
@@ -16,7 +16,7 @@ helo ast    <file.hl> [--json | --from-json]               # Canonical AST JSON 
 helo lsp                                                   # Zero-dep JSON-RPC 2.0 Language Server
 helo oracle [path] [--compliance[=eu-ai-act,iso42001,nist]] [--json]
 helo init   <dir>  [--lib | --app]                         # Scaffold clean-architecture project
-helo pack   [path] [--cpk | --caf] [-o out]                # CompileGate + BLAKE3 deterministic bundle
+helo pack   [path] [--cpk | --caf] [-o out]                # Deterministic BLAKE3 bundle
 helo bundle [path] [--universal] [-o out.caf]              # Universal multi-device .caf v2 bundle
 helo inspect <app.caf> [--json]                            # Verify and inspect .caf v2 bundle
 helo symbols [path] [--json]                               # Symbol table & port ABI hashes
@@ -34,9 +34,9 @@ helo targets                                               # List supported CPU,
 - **`helo test --unit --json` / `--mutate`**: Hermetic unit test pass/fail status, or isolated child-worker AST mutation testing (`--min-score`).
 - **`helo bench kernels --json`**: Compares single-thread and multi-thread NEON/AVX2 `simd::ternary_matvec_par` vs Rust scalar reference throughput.
 
-## Sovereign Manifests & Receipts
+## Manifests & Receipts
 
-- **`codernic-manifest.json` / `codernic-app.json`**: Package entry, capability envelope (`CAP_*`), and sandbox quotas.
-- **`coc-lock.json`**: Deterministic BLAKE3 content lockfile.
+- **`helo.toml` / project manifest**: Configures entry point, capability bounds, and execution quotas (`codernic-manifest.json` / `codernic-app.json` are also recognized).
+- **`helo.lock`**: Deterministic BLAKE3 content lockfile.
 - **`helo run --receipt <file.json>`**: Writes BLAKE3 execution digest, exit code, duration, and oracle attestation.
 - **DWARF v4 & Mach-O Symbols**: Native builds emit `.debug_line` / `__DWARF`, symbol tables (`LC_SYMTAB`), and SHA-256 Mach-O `LC_CODE_SIGNATURE` superblobs automatically.

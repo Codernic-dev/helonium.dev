@@ -1,27 +1,20 @@
-# Getting Started
+# Getting Started (5-Minute Tour)
 
-This guide covers using the Helonium (`helo`) toolchain: running scripts via W^X JIT, scaffolding a Clean Architecture project, running Pirsig/Argon Oracles (`--json` supported), executing the 3-tier test pyramid, inspecting ASTs / typed holes `??`, and emitting native standalone release binaries.
+Start with a single file, then add structure, compiler checks, tests, and native release builds step by step.
 
-## 1. Toolchain Overview
-
-Helonium ships as a self-contained Rust `std` binary (`helo`) with zero external runtime, crate, or LLVM dependencies:
+## 1. Verify Your Installation
 
 ```bash
-# Build/run from source repository
-cargo run --bin helo -- --help
-
-# Or if installed on PATH
 helo --version
+# Expected: Helonium (helo) v2.0.0
 ```
 
-## 2. Single-File JIT Execution
-
-For rapid iteration, testing, and AI-assisted synthesis, Helonium compiles and executes source files in sub-millisecond time through a W^X-protected JIT engine:
+## 2. Step 1 — Run Your First File (`helo run`)
 
 Create `calc.hl`:
 
 ```hl
-/// Pure modular factorial helper
+/// Pure summation helper (0 side effects)
 #[capabilities(pure)]
 fn sum_up_to(n: i64) -> i64
     requires n >= 0
@@ -44,80 +37,84 @@ fn main() -> i64 {
 }
 ```
 
-Execute immediately with `helo run`:
+Execute immediately with the built-in JIT:
 
 ```bash
 helo run calc.hl
 ```
 
-## 3. Scaffolding a Clean Architecture Project
+Two concepts show up immediately:
+- **Explicit capabilities**: `sum_up_to` is marked `#[capabilities(pure)]`, so the compiler guarantees it cannot read files, access sockets, or allocate system resources. `main` declares `stdio` to log output.
+- **Inline contracts**: `requires n >= 0` and `ensures result >= 0` sit directly between the return type and `{`.
 
-Initialize a clean hexagonal project with `helo init`:
+## 3. Step 2 — Check Rules & Clean Structure (`helo check`, `helo oracle`)
+
+Once your project grows beyond a single file, scaffold a structured Clean Architecture workspace:
 
 ```bash
 helo init my-service --app
 cd my-service
 ```
 
-### Architectural Layering
-
-Helonium maps directories to structural compiler enforcement:
-- `src/domain/`: Pure business logic and value objects (`#[capabilities(pure)]`). Direct I/O is blocked (`O304`).
-- `src/ports/`: Native `port` interfaces with `requires` / `ensures` contracts.
-- `src/adapters/`: Concrete implementations (`impl Port for Adapter`) interacting with SQL `Db`, HTTP, files, or `sys::*` linear memory (`O504`).
-- `mocks/*.mock.hl`: Deterministic test doubles (`mock Name for Port`), banned in production builds (`O302`/`O303`).
+Helonium maps folders to clear architectural rules:
+- `src/domain/`: Pure business logic (`#[capabilities(pure)]`). Direct I/O is blocked (`O304`).
+- `src/ports/`: Abstract `port` interfaces with `requires` / `ensures` contracts.
+- `src/adapters/`: Concrete implementations talking to SQL databases, HTTP, files, or sockets (`O504`).
+- `mocks/*.mock.hl`: Deterministic test doubles (`mock Name for Port`), excluded from production builds (`O302`/`O303`).
 - `src/main.hl`: Composition root wiring dependencies with `inject`.
 
-## 4. Compiler Checks, Oracles & JSON Diagnostics
-
-Run typechecking, NLL borrow checking, static interval proofs (`O403`), and Pirsig/Argon Oracles (`O001`–`O601`):
+Run compiler validation anytime:
 
 ```bash
-# Human-readable audit
+# Typecheck + borrow check + static checks
 helo check src/
+
+# Architectural & security audit
 helo oracle src/
 
-# Deterministic machine-readable JSON (for CI & RLVR loops)
+# Machine-readable JSON output for editors and automation
 helo check src/ --json
 helo oracle src/ --json
-helo oracle src/ --compliance=eu-ai-act,iso42001,nist --json
-helo fix src/ --dry-run
 ```
 
-If an expression is incomplete during development, insert a typed hole `??` and run `helo check --json` (or open in your LSP-enabled editor) to inspect expected types and in-scope bindings (`E0901`).
+Tip: Need a placeholder while drafting a function? Write `??` instead of a dummy return. `helo check --json` reports `E0901` with the expected type and variables in scope.
 
-## 5. Three-Tier Hermetic Test Pyramid (`helo test`)
+## 4. Step 3 — Run Tests (`helo test`)
+
+Helonium separates fast isolated tests from adapter and full end-to-end runs:
 
 ```bash
-# 1. Hermetic unit tests (O307: zero real fs/net/db/ai/ffi)
+# 1. Fast unit tests (real I/O blocked)
 helo test --unit --json
 
 # 2. Adapter integration tests
 helo test --integ
 
-# 3. Real production end-to-end tests (O308: zero mocks permitted)
+# 3. End-to-end tests (mocks blocked)
 helo test --e2e
 
-# 4. Run all tiers, contract fuzzing, or isolated AST mutation testing
+# 4. Run all tests, contract fuzzing, or mutation score checks
 helo test --all
 helo test --fuzz
 helo test --mutate --min-score 0.80 --json
 ```
 
-## 6. Release AOT Compilation & Execution Receipts
+## 5. Step 4 — Compile a Standalone Native Binary (`helo build`)
 
-Generate standalone native binaries (`<35 KB` zero-runtime Mach-O / ELF / PE with DWARF v4 debug info) or deterministic execution receipts:
+Compile ahead-of-time to a tiny native binary (or signed `.hplug` plugin):
 
 ```bash
-# Release native executable
+# Standalone native executable
 helo build src/main.hl --release -o bin/my-service
 
-# Subprocess cross-target or signed plugin capsule
+# Signed plugin capsule
 helo build plugins/tool.hl --plugin -o dist/tool.hplug
 
-# Execute with BLAKE3 cryptographic receipt
+# Optional signed execution receipt
 helo run src/main.hl --receipt receipt.json
 ```
+
+Next: Learn [Language Syntax](/guide/language-syntax) or jump to [Helonium UI](/tooling/helonium-ui).
 
 ## 7. IDE & AI Editor Recognition
 

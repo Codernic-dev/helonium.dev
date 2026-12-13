@@ -1,6 +1,6 @@
 # Helonium v2.0 — Complete Language & Compiler Specification for AI Models (llms.txt)
 
-Helonium (`.hl`) is a statically typed, Rust-syntax native programming language built with zero external dependencies (100% pure Rust `std`). It combines linear ownership with NLL borrows, architectural Hexagonal IoC (`port`, `service`, `inject`, `mock`), formal Design-by-Contract (`requires`, `ensures`), compile-time static interval bounds elimination (`O403`), Pirsig & Argon static verification Oracles (`O001`–`O503`), BitNet b1.58 SIMD/GPU kernels (`#[kernel]`, NEON/AVX2, Metal/SPIR-V), Ed25519-signed `.hplug` v2 sandboxes, and an in-memory parallel RLVR verification API (`verify_source_in_memory`, `helo check --json`, `helo ast --json`, typed holes `??`).
+Helonium (`.hl`) is a statically typed, Rust-syntax native programming language built with zero external dependencies (100% pure Rust `std`). It combines linear ownership with NLL borrows, architectural Hexagonal IoC (`port`, `service`, `inject`, `mock`), formal Design-by-Contract (`requires`, `ensures`), compile-time static interval bounds elimination (`O403`), static verification Oracles (`O001`–`O708`), ternary SIMD/GPU kernels (`#[kernel]`, NEON/AVX2, Metal/SPIR-V), Ed25519-signed `.hplug` sandboxes, and an in-memory parallel verification API (`verify_source_in_memory`, `helo check --json`, `helo ast --json`, typed holes `??`).
 
 ## 1. File Extensions & Project Layout
 - `.hl` — Production source modules (`src/main.hl`, `src/domain/*.hl`, `src/ports/*.hl`, `src/adapters/*.hl`)
@@ -32,17 +32,17 @@ Helonium (`.hl`) is a statically typed, Rust-syntax native programming language 
 - `#[pure]`, `#[test]`, `#[export]`, `#[kernel]`, `#[repr(C)]`, `#[repr(packed)]`, `#[derive(Copy, Json)]`, `#[budget(tokens = ..., fuel = ..., max_depth = ...)]`
 
 ## 5. Oracles Quick Reference (`O001`–`O708`)
-- `O001`–`O004`: Pirsig limits (`<= 200` LOC/file, `<= 40` LOC/fn, nesting/complexity `O003`, param count `O004`)
-- `O101`–`O103`: Anti-cheat (`#[allow]`/`#[ignore]`), dead/unreachable code (`O102`), tautological `assert_eq`/`==` (`O103`)
+- `O001`–`O004`: File & function bounds (`<= 200` LOC/file, `<= 40` LOC/fn, nesting/complexity `O003`, param count `O004`)
+- `O101`–`O103`: Anti-suppression (`#[allow]`/`#[ignore]`), dead/unreachable code (`O102`), tautological `assert_eq`/`==` (`O103`)
 - `O201`–`O203`: Anti-stub (`todo!()`), anti-vaporware, empty/unreachable production functions
 - `O301`–`O308`: Hexagonal purity (`domain/` cannot invoke `fs`, `db`, `net`, `ai`, `stdio`), mocks excluded from prod
 - `O401`–`O403`: Design-by-Contract enforcement + static interval & `QF_UFLIA` collection SMT proofs
-- `O501`–`O504`: Argon secret hygiene (no secret literals, no printing/serializing `Secret<str>`) + `sys::*` confinement (`O504`)
+- `O501`–`O504`: Secret hygiene (no secret literals, no printing/serializing `Secret<str>`) + `sys::*` confinement (`O504`)
 - `O601`–`O603`: GPU kernel purity / recursive `#[budget]` (`O601`), SIMT kernel portability / budget bounds (`O602`), and `targets` vs capabilities (`O603`)
 - Compliance & Testing: `helo oracle --compliance[=eu-ai-act,iso42001,nist] --json` (`blake3_compliance_seal`), `helo test --mutate --min-score X --json`
 
 ## 6. Stdlib Namespaces & Float Math Intrinsics
-`fs::`, `db::`, `http::`, `ws::`, `pg::`, `redis::`, `crypto::`, `auth::`, `json::`, `toml::`, `csv::`, `regex::`, `encoding::`, `zip::`, `doc::`, `time::`, `uuid::`, `log::`, `sys::`, `deming::`, `io::`, `argon::`, `ai::`, `ui::`, `simd::`, `gpu::`, `cli::`, `async::`, `plugin::`, `ockham::`
+`fs::`, `db::`, `http::`, `ws::`, `pg::`, `redis::`, `crypto::`, `auth::`, `json::`, `toml::`, `csv::`, `regex::`, `encoding::`, `zip::`, `doc::`, `time::`, `uuid::`, `log::`, `sys::`, `deming::`, `io::`, `argon::`, `ai::`, `ui::`, `simd::`, `gpu::`, `cli::`, `async::`, `plugin::`
 - Pure `f64`/`f32` math intrinsics (`0` caps, JIT + Metal MSL): `.sin()`, `.cos()`, `.tan()`, `.exp()`, `.ln()`, `.floor()`, `.ceil()`, `.round()`, `.powf(y)`, `.atan2(x)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.sqrt()`, `.abs()`.
 - Compression, Archives & Docs (`0` caps): `Bytes.{deflate, inflate, lz4_pack, lz4_unpack}`, `zip::{pack_entries, unpack_entries}`, `doc::{docx_render, pdf_render_text}`.
 - Crypto & Auth: `crypto::{aes_256_gcm_seal, aes_256_gcm_open, chacha20_poly1305_*, blake3, sha256, hmac_sha256, ed25519_*, password_hash (Argon2id), stripe_verify_sig, zeroize_bytes, random_bytes}`.
@@ -63,16 +63,16 @@ Zero-config resolution from `HELO_PACKAGES_DIR`, `~/.helonium/packages`, `<exe>/
 - **`helo-compute`** (`pure`): `dsp` (Hann/Hamming/DFT/Radix-2 FFT/Biquad), `graph_csr` (BFS/Dijkstra/PageRank), `prob` (Bloom/Count-Min/HyperLogLog), `ecs` (`SparseSetI64`), `eval_metrics`
 - **`helo-agent`** (`pure`): `mcp` (JSON-RPC 2.0 MCP), `schema_guard`, `workflow_gate`, `plugin_policy`, `tool_router`, `harness_lock`, `risk_gate`, `bands_monitor`
 
-## 8. Security, BitNet & DNA Integration
-- **In-Memory RLVR API & Runtime Scorer (`src/lib.rs`, `ai::*`)**: `verify_source_in_memory`, `verify_batch_parallel`, `ai::rlvr_score(src)`, BLAKE3 Trace Audit & Replay (`ai::tar_{start_record,start_replay,record,replay,hash}`), and `ai::budget_{enter,consume,remaining}`.
+## 8. Security, SIMD Kernels & AI Verification Integration
+- **In-Memory Verification API & Runtime Scorer (`src/lib.rs`, `ai::*`)**: `verify_source_in_memory`, `verify_batch_parallel`, `ai::rlvr_score(src)`, BLAKE3 execution trace recording (`ai::tar_{start_record,start_replay,record,replay,hash}`), and `ai::budget_{enter,consume,remaining}`.
 - **Signed `.hplug` v2/v3 Capsules**: Ed25519 RFC 8032 signature verification, deterministic fuel/memory traps via `setjmp`/`longjmp`, metered stdlib, W^X guard pages, OS worker sandbox (`HELO_SANDBOX_WORKER`).
 - **BitNet b1.58 SIMD, Accelerate/AMX, Metal 3 & Multi-GPU**: `simd::{ternary_matvec, ternary_matvec_par, ternary_gemm_batch, rmsnorm_*, swiglu_*, rope_apply_f64, bidir_mha_*, gpu_bitnet_*}`, `deming::{quant_q4_*, quant_q6_*, kv_prefix_*, grpo_advantages, pppo_prefix_weights, grpo_step}`, `gpu::{backend_name, device_count, cpu_isa, ternary_matvec}`; unified `GpuIrModule` emitting CUDA PTX (`cuda-ptx`), WebGPU (`wgsl`), Metal (`metal`), and SPIR-V (`spirv`).
 - **Build Once, Deploy Anywhere**: `helo build --emit cdylib`, `helo build --plugin --universal` (`.hplug` v3 multi-arch + WASM32 fallback + GPU payloads), `helo bundle --universal -o app.caf` (`.caf` v2), `helo inspect app.caf --json`, `helo run app.caf`, and `macos-universal` fat Mach-O.
 - **Self-Hosting & DWARF**: `selfhost/` compiles Helonium -> ELF64 (Linux x86_64 / ARM64) & Mach-O64 (macOS ARM64 with SHA-256 code directory) + DWARF v4 `__DWARF`/`LC_SYMTAB`/`LC_CODE_SIGNATURE`.
 
-## 9. Helonium UI (`helo ui`) — Mandatory Brick-First Frontend Backbone
-Whenever generating UI in a Helonium project, **ALWAYS** use Helonium UI (`ui/`):
+## 9. Helonium UI (`helo ui`) — Typed Component Compiler
+Whenever generating UI in a Helonium project, use Helonium UI (`ui/`):
 - **Workflow**: `helo ui guide --json` -> `helo ui catalog --json` -> author XML/JSON blueprint (`<brick use="..." a11y="..." />`) -> `helo ui assemble <bp.xml|json> --write --build` -> `helo ui verify --json`.
 - **FSD Layers**: `shared/` -> `entities/` -> `features/` -> `widgets/` -> `pages/` -> `app/`.
 - **Packages & Attributes**: `use helo_ui::{tokens::*, node::*, state::*};`, `#[component(atom|molecule|organism|template|page)]`, `#[state_machine]`, `#[effect_port]`, `#[circuit_breaker(max_retries=3, backoff_ms=250, timeout_ms=5000)]`, `#[extern_component(pkg="...", symbol="...")]`.
-- **UI Oracles (`O701`–`O708`)**: `O701` FSD layers, `O702` no raw DOM or atom reinvention, `O703` Design System tokens only, `O704` pure views, `O705` exhaustive state matches, `O706` `A11yProps` required, `O707` single `*Props -> VNode` export, `O708` BLAKE3 anti-drift stamps.
+- **UI Oracles (`O701`–`O708`)**: `O701` FSD layers, `O702` no raw DOM or brick reinvention, `O703` Design System tokens only, `O704` pure views, `O705` exhaustive state matches, `O706` `A11yProps` required, `O707` single `*Props -> VNode` export, `O708` BLAKE3 integrity stamps.

@@ -91,20 +91,20 @@
         </div>
         <div class="grid-2">
           <article class="card">
-            <h3>1. Static Capabilities, Argon Secrets &amp; Crypto</h3>
-            <p>Every side effect is gated behind an 11-bit static mask (<code>#[capabilities(...)]</code>) with unprintable <code>Secret&lt;str&gt;</code> (<code>O502</code>/<code>O503</code>), pure-<code>std</code> <code>AES-256-GCM</code>, <code>ChaCha20-Poly1305</code>, <code>Argon2id</code>, and <code>crypto::zeroize_bytes</code>.</p>
+            <h3>1. Static Capabilities, Secrets &amp; Crypto</h3>
+            <p>Every side effect is gated behind an 11-bit static mask (<code>#[capabilities(...)]</code>) with unprintable <code>Secret&lt;str&gt;</code> (<code>O502</code>/<code>O503</code>), built-in <code>AES-256-GCM</code>, <code>ChaCha20-Poly1305</code>, key derivation, and zeroized byte buffers.</p>
           </article>
           <article class="card">
-            <h3>2. Compiler Oracles, <code>#[budget]</code> &amp; SMT Proofs</h3>
-            <p>Hard-enforces <code>&lt;= 200</code> LOC/file, <code>&lt;= 40</code> LOC/fn, zero suppressions (<code>O101</code>), <code>port</code>/<code>service</code>/<code>inject</code>, <code>requires</code>/<code>ensures</code> with <code>O403</code> interval &amp; <code>QF_UFLIA</code> collection SMT proofs, recursive <code>#[budget]</code> limits, and <code>helo oracle --compliance</code>.</p>
+            <h3>2. Built-In Oracles, <code>#[budget]</code> &amp; Contract Proofs</h3>
+            <p>Enforces <code>&lt;= 200</code> LOC/file, <code>&lt;= 40</code> LOC/fn, zero suppressions (<code>O101</code>), hexagonal <code>port</code>/<code>service</code>/<code>inject</code> boundaries, <code>requires</code>/<code>ensures</code> contracts with range &amp; collection SMT checks, recursive <code>#[budget]</code> limits, and compliance reports.</p>
           </article>
           <article class="card">
             <h3>3. Zero-LLVM Optimizer, RAII &amp; Mutation Testing</h3>
-            <p>Pure-<code>std</code> IR optimizer (<code>mem2reg</code>, <code>devirt</code>, <code>licm</code>, <code>bce</code>, <code>unroll</code>, linear-scan regalloc) and deterministic RAII drops emit ARM64, x86_64, and WASM32 directly—plus <code>??</code> typed holes, <code>helo lsp</code>, and isolated <code>helo test --mutate</code>.</p>
+            <p>Pure Rust <code>std</code> IR optimizer (<code>mem2reg</code>, <code>devirt</code>, <code>licm</code>, <code>bce</code>, <code>unroll</code>, linear-scan register allocator) and deterministic RAII drops emit ARM64, x86_64, and WASM32 directly—plus <code>??</code> typed holes, <code>helo lsp</code>, and isolated <code>helo test --mutate</code>.</p>
           </article>
           <article class="card">
-            <h3>4. Fullstack Runtime, Metal 3 BitNet &amp; Signed SDKs</h3>
-            <p>Built-in TLS/HTTP/1.1/SSE/WebSocket (<code>epoll</code> reactor), PostgreSQL RLS pools, <code>zip::</code>/<code>doc::</code> PDF/DOCX, Apple AMX &amp; Metal 3 BitNet/GRPO kernels, Ed25519 <code>.hplug</code> v3 capsules, and closed-source <code>cdylib</code> + <code>helo sdk</code> bindings.</p>
+            <h3>4. Fullstack Runtime, SIMD Kernels &amp; Signed SDKs</h3>
+            <p>Built-in TLS/HTTP/1.1/SSE/WebSocket server, PostgreSQL RLS pools, <code>zip::</code>/<code>doc::</code> documents, NEON/AVX2/Metal ternary AI kernels, Ed25519-signed <code>.hplug</code> plugins, and redistributable native libraries via <code>helo sdk</code>.</p>
           </article>
         </div>
       </div>
@@ -139,39 +139,39 @@
       <div class="container">
         <div class="section-head">
           <span class="pill">Download · v2.0.0 Release</span>
-          <h2>Install the Sovereign Toolchain in one command.</h2>
-          <p>Zero-dependency, symbol-stripped compiler bundles with all 7 official packages, Tree-sitter, LSP, and IDE plugins. Hosted on the public <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer" style="color: var(--cyan);">Codernic-dev/helonium.dev</a> repository.</p>
+          <h2>Install Helonium v2.0.0</h2>
+          <p>Zero-dependency, symbol-stripped compiler bundles with <code>helo</code>, <code>helo-host</code>, <code>helo-migrate</code>, all 7 official packages, Tree-sitter, LSP, and IDE plugins. Hosted on <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer" style="color: var(--cyan);">Codernic-dev/helonium.dev</a>.</p>
         </div>
         <div class="grid-3">
           <article class="card">
-            <span class="pain-tag" style="color: var(--cyan);">Linux · x86_64 &amp; ARM64</span>
-            <h3>Native ELF Toolchain</h3>
-            <p>Includes <code>helo</code>, <code>helo-host</code>, <code>helo-migrate</code>, <code>packages/helo-*</code>, and Tree-sitter/VS Code/Zed/Neovim configs.</p>
+            <span class="pain-tag" style="color: var(--cyan);">Linux x86_64 · Prebuilt v2.0.0 Binary</span>
+            <h3>One-Line Installer (.tar.gz)</h3>
+            <p>Downloads the verified Linux x86_64 release bundle (<code>helo</code>, <code>helo-host</code>, <code>helo-migrate</code>, <code>packages/helo-*</code>, and editor grammars/plugins).</p>
             <div class="install-bar" style="margin-top: 14px; width: 100%; justify-content: space-between;">
               <code id="dl-linux">curl -fsSL https://helonium.dev/install.sh | sh -s -- --modify-path</code>
               <button class="copy-btn" type="button" data-copy-target="dl-linux">Copy</button>
             </div>
-            <p class="fix-line"><a href="https://github.com/Codernic-dev/helonium.dev/releases/latest" target="_blank" rel="noreferrer">GitHub Releases (.tar.gz + SHA256SUMS.txt) &rarr;</a></p>
+            <p class="fix-line"><a href="https://github.com/Codernic-dev/helonium.dev/releases/tag/v2.0.0" target="_blank" rel="noreferrer">GitHub Release v2.0.0 (.tar.gz + SHA256SUMS.txt) &rarr;</a></p>
           </article>
           <article class="card">
-            <span class="pain-tag" style="color: var(--cyan);">macOS · Apple Silicon &amp; Intel</span>
-            <h3>Metal 3 &amp; Accelerate Ready</h3>
-            <p>Native Mach-O64 compiler, AMX/Accelerate &amp; Metal 3 BitNet kernels, plus universal <code>.hplug</code> &amp; <code>.caf</code> packaging.</p>
+            <span class="pain-tag" style="color: var(--cyan);">macOS &amp; Linux ARM64 · Build from Source</span>
+            <h3>Zero-LLVM Cargo Build</h3>
+            <p>Prebuilt macOS &amp; ARM64 archives are not yet attached to <code>v2.0.0</code>. Because the compiler has zero C/LLVM dependencies, any Rust toolchain builds the full bundle cleanly.</p>
             <div class="install-bar" style="margin-top: 14px; width: 100%; justify-content: space-between;">
-              <code id="dl-macos">curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.sh | sh</code>
+              <code id="dl-macos">git clone https://github.com/Codernic-dev/helonium.dev &amp;&amp; cd helonium.dev &amp;&amp; ./scripts/package-release.sh</code>
               <button class="copy-btn" type="button" data-copy-target="dl-macos">Copy</button>
             </div>
-            <p class="fix-line"><a href="./wiki/guide/download">macOS &amp; Offline Install Guide &rarr;</a></p>
+            <p class="fix-line"><a href="./wiki/guide/download">macOS, ARM64 &amp; Source Guide &rarr;</a></p>
           </article>
           <article class="card">
-            <span class="pain-tag" style="color: var(--cyan);">Windows · x86_64 &amp; ARM64</span>
-            <h3>PowerShell Installer (.zip)</h3>
-            <p>Verifies SHA-256 checksums, installs into <code>%USERPROFILE%\.helonium\bin</code>, updates <code>PATH</code>, and registers IDE extensions.</p>
+            <span class="pain-tag" style="color: var(--cyan);">Windows · Build from Source</span>
+            <h3>PowerShell Packager (.zip)</h3>
+            <p>Prebuilt Windows <code>.zip</code> archives are not yet attached to <code>v2.0.0</code>. Clone the repository and package <code>helo.exe</code>, <code>helo-host.exe</code>, and <code>helo-migrate.exe</code> with Cargo.</p>
             <div class="install-bar" style="margin-top: 14px; width: 100%; justify-content: space-between;">
-              <code id="dl-win">irm https://helonium.dev/install.ps1 | iex</code>
+              <code id="dl-win">git clone https://github.com/Codernic-dev/helonium.dev; cd helonium.dev; .\scripts\package-release.ps1</code>
               <button class="copy-btn" type="button" data-copy-target="dl-win">Copy</button>
             </div>
-            <p class="fix-line"><a href="https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.ps1" target="_blank" rel="noreferrer">Direct install.ps1 &rarr;</a></p>
+            <p class="fix-line"><a href="./wiki/guide/download">Windows Build Instructions &rarr;</a></p>
           </article>
         </div>
       </div>
@@ -181,17 +181,17 @@
       <div class="container">
         <div class="section-head">
           <span class="pill pill-amber">Open-Core v2.0.0 · Ready to Ship</span>
-          <h2>Built in the open. Production-hardened stack.</h2>
-          <p>Helonium v2.0.0 ships under Apache-2.0 Open Core with stripped release binaries, 7 official packages, and multi-OS installers.</p>
+          <h2>Built in the open. Deterministic from compiler to runtime.</h2>
+          <p>Helonium v2.0.0 ships under Apache-2.0 Open Core with zero external Rust crate dependencies in the compiler.</p>
         </div>
         <div class="grid-2">
           <article class="card">
             <h3>Working Today</h3>
-            <p>Zero-LLVM native/WASM/GPU codegen with RAII &amp; IR optimizer, Pirsig/Argon Oracles (<code>O001</code>–<code>O708</code>), <code>QF_UFLIA</code> SMT proofs, TLS/SSE/WS <code>epoll</code> server, PostgreSQL RLS pools, <code>AES-256-GCM</code>/<code>Argon2id</code>, <code>zip::</code>/<code>doc::</code>, Metal 3 BitNet/GRPO, <code>helo ui</code>, <code>helo test --mutate</code>, and <code>helo lsp</code>.</p>
+            <p>Zero-LLVM native/WASM/GPU codegen with RAII &amp; IR optimizer, static compiler oracles (<code>O001</code>–<code>O708</code>), interval &amp; collection SMT checks, TLS/SSE/WebSocket server, PostgreSQL pools, <code>zip::</code>/<code>doc::</code>, SIMD/Metal 3 BitNet kernels, <code>helo ui</code>, <code>helo test --mutate</code>, and <code>helo lsp</code>.</p>
           </article>
           <article class="card">
             <h3>Open-Core Distribution &amp; SDKs</h3>
-            <p>Install stripped multi-OS bundles (<code>helo</code>, <code>helo-host</code>, <code>helo-migrate</code>, Tree-sitter, VS Code/Zed/Neovim) or emit closed-source native <code>cdylib</code> + ABI-hashed C/Rust/TS/WIT SDKs and signed <code>.hplug</code> v3 capsules. Explore the <a href="./wiki/" style="color: var(--cyan);">VitePress Wiki</a> or <a href="./wiki/llms.txt" style="color: var(--cyan);">llms.txt</a>.</p>
+            <p>Download the prebuilt Linux x86_64 bundle (or build cleanly from source on macOS/ARM64/Windows) including <code>helo</code>, <code>helo-host</code>, <code>helo-migrate</code>, Tree-sitter, and IDE extensions—or emit closed-source native libraries with <code>helo sdk</code> and signed <code>.hplug</code> plugins. Browse the <a href="./wiki/" style="color: var(--cyan);">Technical Wiki</a> or <a href="./wiki/llms.txt" style="color: var(--cyan);">llms.txt</a>.</p>
           </article>
         </div>
       </div>
@@ -200,7 +200,7 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span>Helonium v2.0.0 · Apache-2.0 Open-Core Sovereign Systems Language</span>
+      <span>Helonium v2.0.0 · Apache-2.0 Open-Core Systems Language</span>
       <span><a href="#download">Download</a> · <a href="./wiki/">Technical Wiki</a> · <a href="./wiki/guide/oracles-reference">Oracles</a> · <a href="./wiki/llms.txt">llms.txt</a> · <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer">GitHub</a></span>
     </div>
   </footer>

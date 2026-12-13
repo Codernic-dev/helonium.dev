@@ -1,43 +1,10 @@
-# AI-Native Architecture: DNA & RLVR Integration
+# AI Agents, Typed Holes & RLVR Verification
 
-Helonium v2.0 is designed from the ground up as a first-class compilation target for autonomous code synthesis, **DNA (BitNet b1.58 neuromorphic architecture)**, non-autoregressive structural synthesis, and high-throughput **RLVR (`CompileGate`)** reinforcement loops.
+Helonium provides structured JSON compiler feedback, typed holes (`??`), lossless AST exchange, and high-throughput in-memory verification so coding agents and reinforcement-learning loops can write, check, and repair code deterministically.
 
-## 1. Lock-Free In-Memory Batch Verification (`src/lib.rs`)
+## 1. Everyday Agent Workflow: Typed Holes (`??`) + JSON Errors
 
-Spawning a CLI subprocess for every RLVR candidate `.hl` sample introduces milliseconds of OS fork/exec overhead. Helonium exposes a pure in-memory, thread-safe Rust API in `src/lib.rs` and `src/verify/`:
-
-- `verify_source_in_memory(source: &str, opts: &VerifyOptions) -> VerifyReport`
-- `verify_files_in_memory(files: &[(&str, &str)], opts: &VerifyOptions) -> VerifyReport`
-- `verify_batch_parallel(sources: &[&str], opts: &VerifyOptions, threads: usize) -> Vec<VerifyReport>`
-
-Each verification runs lexing, parsing, generic monomorphization, Sema, NLL borrow checking, Pirsig/Argon Oracles, and optionally IR lowering + hermetic in-memory JIT unit test execution (`run_unit_tests: true`) with zero disk I/O and no global `Mutex` blocking the hot path.
-
-## 2. Deterministic Machine-Readable Diagnostics (`--json`)
-
-Every verifier pass (`helo check --json`, `helo oracle --json`, `helo test --unit --json`) emits structured JSON containing:
-
-- Error/oracle `code` (e.g., `E0382`, `E0901`, `O001`, `O403`, `O503`)
-- `severity` and exact `span` (byte offset + 1-based `line` / `col`)
-- Structured `expected_type` / `found_type` pairs and `suggested_fix` metadata
-- In-scope `holes` report whenever `??` typed holes are present
-
-## 3. Canonical AST JSON Round-Trip (`helo ast --json`)
-
-Rather than generating fragile character-by-character tokens, structural synthesis engines can emit or inspect canonical AST JSON aligned with `helo fmt`:
-
-```bash
-# Export source AST as canonical deterministic JSON
-helo ast src/main.hl --json > ast.json
-
-# Import AST JSON and render formatted Helonium source
-helo ast ast.json --from-json
-```
-
-In Rust library callers, `export_source_ast_json` and `import_ast_json` enable direct non-autoregressive AST construction and lossless round-tripping.
-
-## 4. Typed Holes (`??`) for Guided Synthesis
-
-Writing `??` anywhere in expression position allows partial programs to typecheck up to the hole and return exact compiler guidance (`E0901`) in both `VerifyReport::holes_json` and `helo lsp`:
+When generating a function incrementally, AI agents can place `??` wherever an implementation is not finished yet instead of writing bogus stubs:
 
 ```hl
 #[capabilities(pure)]
@@ -47,16 +14,37 @@ pub fn apply_discount(price_cents: i32, pct: i32) -> i32 {
 }
 ```
 
-Sema records `expected_type: "i32"` together with all `in_scope` bindings (`price_cents: i32`, `pct: i32`, `scaled: i32`) so synthesis models or IDE users can complete the expression deterministically.
+Running `helo check file.hl --json` (or opening the file via `helo lsp`) returns error code `E0901` with `expected_type: "i32"` and every binding in scope (`price_cents`, `pct`, `scaled`), plus exact spans (`line`, `col`, `byte_start`, `byte_end`) and `suggested_fix` metadata.
 
-## 5. Static Interval & Collection SMT Proofs (`O403`)
+---
 
-Sema performs interval arithmetic over `requires` preconditions and control-flow branch refinements, proving array/slice index and arithmetic ranges statically at compile time without sacrificing runtime safety. `smt_collections` extends verification with `QF_UFLIA` SMT-LIB export and proving over `.len()`, `.is_empty()`, `.contains()`, and `.contains_key()`.
+## 2. Canonical AST JSON Round-Trip (`helo ast --json`)
 
-## 6. Runtime RLVR Scoring, TAR Replay & `#[budget]` Governance
+Tooling that operates on syntax trees instead of raw tokens can export or import Helonium ASTs cleanly:
 
-- **Native RLVR Scorer (`ai::rlvr_score`)**: Evaluates candidate `.hl` source in memory and returns `Json` `{ compiles, oracle_clean, error_count, warning_count, score }`.
-- **Trace Audit & Replay (`ai::tar_*`)**: `ai::tar_start_record(path)`, `ai::tar_start_replay(path)`, `ai::tar_record(kind, input, output)`, `ai::tar_replay(kind, input)`, and `ai::tar_hash()` maintain a BLAKE3-chained execution trace (`HELO_TAR_RECORD` / `HELO_TAR_REPLAY`).
-- **Budget Enforcement (`#[budget]` & `ai::budget_*`)**: Recursive agentic/spawn functions must carry `#[budget(tokens = ..., fuel = ..., max_depth = ...)]` (`O601`/`O602`), backed at runtime by `ai::budget_enter(tokens, fuel, max_depth)`, `ai::budget_consume(tokens, fuel)`, and `ai::budget_remaining()`.
-- **Deming Quantization, KV Prefix & GRPO**: `deming::quant_q4_pack`/`dot`, `quant_q6_pack`/`dequant`, `kv_prefix_{new,put,get,stats}`, `grpo_advantages`, `pppo_prefix_weights`, and `grpo_step`.
-- **Isolated Mutation & Compliance**: `helo test --mutate --min-score 0.80 --json` scores unit test effectiveness in isolated child workers, and `helo oracle --compliance=eu-ai-act,iso42001,nist --json` emits BLAKE3-sealed compliance attestations.
+```bash
+# Export source AST as deterministic JSON
+helo ast src/main.hl --json > ast.json
+
+# Render formatted .hl source back from AST JSON
+helo ast ast.json --from-json
+```
+
+In Rust host programs, `export_source_ast_json` and `import_ast_json` provide zero-shell-overhead round-tripping.
+
+## 3. Fast In-Memory Batch Verification (`src/lib.rs`)
+
+For reinforcement-learning or evaluation harnesses testing thousands of generated `.hl` snippets per second, spawning CLI processes adds OS fork overhead. Helonium exposes a lock-free Rust library API:
+
+- `verify_source_in_memory(source: &str, opts: &VerifyOptions) -> VerifyReport`
+- `verify_files_in_memory(files: &[(&str, &str)], opts: &VerifyOptions) -> VerifyReport`
+- `verify_batch_parallel(sources: &[&str], opts: &VerifyOptions, threads: usize) -> Vec<VerifyReport>`
+
+Each call runs parsing, monomorphization, typechecking, NLL borrow checking, static oracle rules (`O001`–`O708`), and optionally in-memory unit tests (`run_unit_tests: true`) without touching disk.
+
+## 4. Bounds Proofs, Budgets, Replay & Mutation Scoring
+
+- **Static Range & Collection Proofs (`O403`)**: `requires` preconditions and `if` checks let Sema verify slice bounds and collection properties statically.
+- **Recursion & Cost Budgets (`#[budget]`)**: Recursive functions using `spawn` or `ai::*` must bound cost via `#[budget(tokens = ..., fuel = ..., max_depth = ...)]` (`O601`/`O602`), enforced at runtime by `ai::budget_enter`, `ai::budget_consume`, and `ai::budget_remaining`.
+- **Native Verification Scoring & Replay**: `ai::rlvr_score` evaluates candidate `.hl` code directly in memory, while `ai::tar_start_record` / `ai::tar_start_replay` / `ai::tar_hash` provide BLAKE3-hashed execution trace recording for reproducible agent runs.
+- **Test Strength & Compliance**: `helo test --mutate --min-score 0.80 --json` evaluates unit test coverage against code mutations, and `helo oracle --compliance=eu-ai-act,iso42001,nist --json` outputs signed audit metadata.

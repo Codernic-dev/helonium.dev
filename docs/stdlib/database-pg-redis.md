@@ -1,6 +1,6 @@
 # Database Drivers: PostgreSQL, Redis, and Embedded Db
 
-Helonium provides native database connectivity through sovereign protocol implementations. Database network sessions and disk-backed engines require `#[capabilities("db")]`. Pure wire protocol encoding and decoding routines operate without capabilities (`0 Caps`).
+Helonium provides native database connectivity through pure-Rust protocol implementations. Database network sessions and disk-backed engines require `#[capabilities("db")]`. Pure wire protocol encoding and decoding routines operate without capabilities (`0 Caps`).
 
 ## Capability Requirements
 

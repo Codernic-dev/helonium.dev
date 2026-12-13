@@ -75,7 +75,7 @@ fn train_step_epoch(batch_x: &Vec<f64>, lr: f64) -> Result<bool, str> {
     // Execute AdamW optimization step
     deming::adamw_step(&mut weights, &grad, &mut m_state, &mut v_state, lr, 1);
 
-    // Persist model weights to sovereign format (.dmg)
+    // Persist model weights to portable checkpoint format (.dmg)
     let saved: bool = deming::save_dmg("checkpoints/model.dmg", &weights);
     if !saved {
         return Err("Failed to checkpoint weights");

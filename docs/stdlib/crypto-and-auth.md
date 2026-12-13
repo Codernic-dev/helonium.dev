@@ -1,6 +1,6 @@
 # Cryptography and Authentication Reference
 
-The `crypto` and `auth` modules implement sovereign cryptographic primitives and authentication workflows without external native dependencies. All hashing, AEAD, and digital signature routines operate directly on `&Bytes` buffers.
+The `crypto` and `auth` modules implement built-in cryptographic primitives and authentication workflows with zero external native dependencies. All hashing, AEAD, and digital signature routines operate directly on `&Bytes` buffers.
 
 ## Capability Matrix
 

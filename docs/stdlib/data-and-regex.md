@@ -110,7 +110,7 @@ doc::pdf_render_text(title: str, body: str) -> Bytes
 
 ## Binary Buffer Operations (`Bytes`)
 
-`Bytes` is Helonium's sovereign byte buffer type, providing safe slicing, mutation, and BLAKE3 checksumming.
+`Bytes` is Helonium's owned heap byte buffer type, providing safe slicing, mutation, and BLAKE3 checksumming.
 
 ### Verified Signatures
 

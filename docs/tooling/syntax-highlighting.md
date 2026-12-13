@@ -42,7 +42,7 @@ Queries in `editors/tree-sitter/queries/`:
 
 ## 3. Native LSP Server (`helo lsp`) & VS Code Extension v2.0
 
-The built-in zero-dependency Language Server (`helo lsp`) runs in-memory Sema + NLL + Pirsig/Argon Oracle checks on every open/edit/save:
+The built-in zero-dependency Language Server (`helo lsp`) runs in-memory typechecking, borrow checking, and static oracle checks on every open/edit/save:
 - **Live Oracles & Errors**: Surfaces `E0382`, `O503`, `O403`, `O502`, and `E0901` (`??` typed-hole expected type + in-scope candidates) directly in your editor.
 - **Navigation & Hover**: Jump to `fn`, `pub fn`, `struct`, `enum`, `port`, `service`, `mock`, and inspect hover docs on v2.0 types (`MmapRegion`, `ShmRegion`, `i8`, `simd`).
 - **Formatting & Completions**: AST-backed formatting (`helo fmt`) and v2.0 completions.

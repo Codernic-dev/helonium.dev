@@ -51,7 +51,7 @@ pub fn first_entry(items: &Vec<i64>) -> i64
 {
     items.len()
 }`,
-    badge: "Contracts & QF_UFLIA SMT · O402 / O403",
+    badge: "Contracts & Static Proofs · O402 / O403",
     output: `helo check --json -> 0 errors, 0 warnings
 - O304: domain/ contains zero raw fs/http/db/ai calls
 - O402: requires/ensures woven across all LedgerPort impls
@@ -62,13 +62,13 @@ pub fn first_entry(items: &Vec<i64>) -> i64
 #[budget(tokens = 4096, fuel = 64, max_depth = 4)]
 pub fn agent_step(depth: i64, prompt: str) -> str {
     if depth <= 0 { return "done"; }
-    let reply = ai::tar_replay("ask", prompt);
-    agent_step(depth - 1, reply)
+    let clean = ai::sanitize_prompt(prompt);
+    agent_step(depth - 1, clean)
 }`,
-    badge: "Agentic Budget & TAR · O601 / Compliance",
+    badge: "Execution Budget & Compliance · O601",
     output: `helo oracle --compliance=eu-ai-act,iso42001,nist --json
 - O601/O602: recursive AI/spawn fn bounded by #[budget]
-- TAR: BLAKE3-chained trace hash recorded for replay
+- Static budget limits tokens=4096, fuel=64, max_depth=4
 - blake3_compliance_seal: "verified"`
   }
 };
@@ -111,16 +111,14 @@ error[O705]: wildcard "_" forbidden on AsyncState match
 error[O706]: button(...) requires non-empty A11yProps::label(...)`
   },
   emitters: {
-    code: `// Canonical IR: helo-ui-ir/v1
+    code: `// Compile UI modules to React/TS, WebAssembly, or custom plugins:
 helo ui build --target react-ts   -o src/generated-ui
-helo ui build --target synetics   -o src/generated-ui
 helo ui build --target wasm32-web -o src/generated-ui
 helo ui build --emitter ./my_emitter.hplug`,
-    badge: "UiModuleIr v1 + O708 BLAKE3 Seal",
-    output: `- react-ts   -> .tsx + .types.ts + Redux .slice.ts + .saga.ts
-- synetics   -> .syn + .types.ts + .signal.ts + .resource.ts
+    badge: "Multi-Target Output + O708 Integrity Check",
+    output: `- react-ts   -> .tsx + .types.ts + async-state.types.ts
 - wasm32-web -> app.wasm.b64 + app.mjs + app.ui-bridge.hl
-- All files stamped with @generated (blake3: ...)`
+- All generated files sealed with BLAKE3 (helo ui verify)`
   }
 };
 

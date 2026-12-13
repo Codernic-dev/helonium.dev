@@ -127,7 +127,7 @@ helo sdk wit my_sdk -o dist/sdk/my_sdk.wit
 
 ## Legacy Migration Engine (`helo migrate`)
 
-The `migrate` subsystem guides modernization of legacy Rust, Go, or C codebases into sovereign Helonium modules.
+The `helo migrate` tool helps convert existing Rust, Go, or C codebases into capability-safe Helonium modules.
 
 ### 1. Capability Audit (`helo migrate audit`)
 

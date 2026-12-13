@@ -1,63 +1,61 @@
-# Download & Install Helonium v2.0 (Linux / macOS / Windows)
+# Download & Install Helonium v2.0
 
-Helonium distributes **self-contained, zero-dependency release bundles** for **macOS** (Apple Silicon & Intel), **Linux** (x86_64 & ARM64), and **Windows** (PC x86_64 & ARM64). Each bundle contains native `helo` + `helo-host` binaries alongside every IDE, Tree-sitter, and AI-agent integration.
+Helonium v2.0.0 distributes **zero-dependency, stripped compiler bundles** containing `helo`, `helo-host`, `helo-migrate`, all 7 official packages, and editor integrations (Tree-sitter, VS Code, Zed, Neovim, AI skills).
 
----
-
-## 1. One-Command Install
-
-### macOS & Linux
-
-```bash
-curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.sh | sh
-```
-
-*(When deployed on `https://helonium.dev` / GitHub Pages, `/install.sh` is also served directly from the site root: `curl -fsSL https://helonium.dev/install.sh | sh`.)*
-
-To automatically append `~/.helonium/bin` to your shell `PATH`:
-
-```bash
-curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.sh | sh -s -- --modify-path
-```
-
-### Windows (PowerShell)
-
-```powershell
-irm https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.ps1 | iex
-```
-
-The PowerShell installer verifies the SHA-256 digest, installs binaries into `%USERPROFILE%\.helonium\bin`, updates your User `PATH`, and configures VS Code / Cursor / Antigravity / Claude Code automatically.
+> **Current Prebuilt Availability (`v2.0.0`)**
+> - **Linux x86_64**: Prebuilt `.tar.gz` + `SHA256SUMS.txt` available now on [GitHub Releases v2.0.0](https://github.com/Codernic-dev/helonium.dev/releases/tag/v2.0.0).
+> - **macOS, Linux ARM64 & Windows**: Build directly from source using Cargo (takes seconds—zero LLVM or C toolchain dependencies required).
 
 ---
 
-## 2. Installing from a Private Repository (`GITHUB_TOKEN`)
+## 1. Quick Install (Linux x86_64)
 
-While your repository is private, pass a `GITHUB_TOKEN` (or `GH_TOKEN`) with `repo` / `contents:read` scope so the installer fetches release assets via the GitHub Releases API:
+```bash
+curl -fsSL https://helonium.dev/install.sh | sh -s -- --modify-path
+```
+
+Or pull directly from GitHub Releases:
+
+```bash
+curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/download/v2.0.0/install.sh | sh -s -- --modify-path
+```
+
+This downloads `helonium-2.0.0-x86_64-unknown-linux-gnu.tar.gz`, verifies its SHA-256 checksum against `SHA256SUMS.txt`, extracts binaries into `~/.helonium/bin`, and installs editor integrations.
+
+Pass `--no-editors` if you only want the compiler CLI without IDE configs.
+
+---
+
+## 2. Build from Source (macOS, Linux ARM64 & Windows)
+
+Because the Helonium compiler is written in **100% pure Rust `std`** with zero external crates or LLVM, building from source requires only `git` and Rust (`cargo`).
 
 ::: code-group
-```bash [macOS / Linux]
-export GITHUB_TOKEN="ghp_..."
-curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
-  https://api.github.com/repos/Codernic-dev/helonium.dev/releases/latest | head -n 5
-# Or run directly from a cloned repo / downloaded install.sh:
-GITHUB_TOKEN="ghp_..." ./scripts/install.sh --modify-path
+```bash [macOS & Linux (all architectures)]
+git clone https://github.com/Codernic-dev/helonium.dev
+cd helonium.dev
+
+# Install into ~/.helonium/bin and configure PATH
+./scripts/install.sh --from-source --modify-path
+
+# Or build a local release tarball + SHA256SUMS.txt in dist/
+./scripts/package-release.sh --version 2.0.0
 ```
 
 ```powershell [Windows (PowerShell)]
-$env:GITHUB_TOKEN = "ghp_..."
-.\scripts\install.ps1
+git clone https://github.com/Codernic-dev/helonium.dev
+cd helonium.dev
+
+# Package helo.exe, helo-host.exe, and helo-migrate.exe into dist\
+.\scripts\package-release.ps1 -Version 2.0.0
 ```
 :::
-
----
-
-## 3. Offline & Source Installation
 
 ### Install from a Local Bundle (Air-Gapped / CI)
 
 ::: code-group
 ```bash [macOS / Linux]
-./scripts/install.sh --from-local dist/helonium-2.0.0-aarch64-apple-darwin.tar.gz --modify-path
+./scripts/install.sh --from-local dist/helonium-2.0.0-<target>.tar.gz --modify-path
 ```
 
 ```powershell [Windows (PowerShell)]
@@ -65,43 +63,22 @@ $env:GITHUB_TOKEN = "ghp_..."
 ```
 :::
 
-Pass `--no-editors` (`-NoEditors` on Windows) if you only want the compiler binaries without IDE/AI integrations.
-
-### Build & Package Locally from Source
-
-::: code-group
-```bash [macOS / Linux]
-# Install directly from a cloned repo
-./scripts/install.sh --from-source --modify-path
-
-# Or build a redistributable .tar.gz + SHA256SUMS.txt in dist/
-./scripts/package-release.sh --version 2.0.0
-```
-
-```powershell [Windows (PowerShell)]
-# Build a redistributable .zip + SHA256SUMS.txt in dist\
-.\scripts\package-release.ps1 -Version 2.0.0
-```
-:::
-
 ---
 
-## 4. What Is Inside Each Release Archive?
+## 3. What Is Inside the Bundle?
 
 | Bundle Path | Contents |
 | :--- | :--- |
-| `bin/helo`, `bin/helo-host`, `bin/helo-migrate` | Sovereign native compiler (symbol-stripped), W^X JIT, Oracle auditor, Helonium UI, 3-tier/mutation test runner, LSP & Rust-to-Helonium migrator |
-| `packages/helo-*` | Seven official std packages (`helo-math`, `helo-kernels`, `helo-patterns`, `helo-physics`, `helo-compute`, `helo-agent`, `helo-ui`) |
-| `editors/vscode/` | Extension `2.0.0` (TextMate grammar + zero-dep `helo lsp` stdio client + snippets + commands) |
-| `editors/antigravity-plugin/` | Global Antigravity plugin (`plugin.json`, `SKILL.md`, always-on `rules/AGENTS.md`) |
-| `editors/claude-code/` | Global Claude Code skill (`skills/helonium/SKILL.md`) |
-| `editors/tree-sitter/` | Complete `grammar.js`, compiled C11 `src/parser.c`, Rust/C bindings & `.scm` queries |
-| `editors/zed/`, `editors/neovim/` | Native Zed extension manifest & Neovim Lua configuration |
-| `docs/llms.txt` | Token-efficient Helonium v2.0 AI specification |
+| `bin/helo`, `bin/helo-host`, `bin/helo-migrate` | Stripped compiler, JIT runner, architecture auditor (`oracle`), Helonium UI (`helo ui`), test runner, LSP, and Rust-to-Helonium AST migrator |
+| `packages/helo-*` | Official std packages (`helo-math`, `helo-kernels`, `helo-patterns`, `helo-physics`, `helo-compute`, `helo-agent`, `helo-ui`) |
+| `editors/vscode/` | VS Code / Cursor extension (TextMate syntax highlighting + `helo lsp` client + snippets) |
+| `editors/antigravity-plugin/` | Global Antigravity plugin (`SKILL.md` + `AGENTS.md` rules) |
+| `editors/claude-code/` | Global Claude Code skill |
+| `editors/tree-sitter/` | Complete `grammar.js`, compiled C11 `src/parser.c`, bindings & highlight queries |
+| `editors/zed/`, `editors/neovim/` | Native Zed & Neovim language configurations |
+| `docs/llms.txt` | Concise Helonium v2.0 AI language reference |
 | `LICENSE` | Apache-2.0 Open-Core License |
 
-Every GitHub Release (`v*` tag via `.github/workflows/release.yml`) builds and attaches all 5 platform targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`) plus `SHA256SUMS.txt`.
+## 4. Open-Core Compiler vs. Closed-Source SDKs
 
-## 5. Open-Core & Closed Binary SDK Distribution
-
-Helonium's compiler, standard library, official packages, and editor integrations are distributed under **Apache-2.0**. When shipping proprietary Helonium libraries or SaaS engines without disclosing `.hl` source code, compile native shared libraries (`helo build --emit cdylib`) alongside generated polyglot ABI headers (`helo sdk bindings`), or package signed native `.hplug` v3 capsules (`helo build --plugin --sign-key <seed>`). Release compiler builds enable `strip = "symbols"` in `Cargo.toml`.
+Helonium's compiler, standard library, and editor integrations are open source under **Apache-2.0**. When distributing proprietary libraries or commercial plugins without shipping `.hl` source files, you can compile native shared libraries (`helo build --emit cdylib`) with generated bindings (`helo sdk bindings`) or signed `.hplug` plugin capsules (`helo build --plugin --sign-key <seed>`). See [Redistributable SDKs & Bindgen](/tooling/sdk-and-bindgen).

@@ -13,25 +13,30 @@ This public repository hosts the official website ([helonium.dev](https://heloni
 ## Install Helonium v2.0.0
 
 ```bash
-# Linux & macOS
-curl -fsSL https://helonium.dev/install.sh | sh
+# Linux x86_64 (prebuilt v2.0.0 release binary):
+curl -fsSL https://helonium.dev/install.sh | sh -s -- --modify-path
 # Or directly from GitHub Releases:
-curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.sh | sh -s -- --modify-path
+curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/download/v2.0.0/install.sh | sh -s -- --modify-path
+```
+
+```bash
+# macOS & Linux ARM64 (zero-LLVM Cargo build from source):
+git clone https://github.com/Codernic-dev/helonium.dev && cd helonium.dev && ./scripts/install.sh --from-source --modify-path
 ```
 
 ```powershell
-# Windows (PowerShell)
-irm https://helonium.dev/install.ps1 | iex
+# Windows (PowerShell build from source):
+git clone https://github.com/Codernic-dev/helonium.dev; cd helonium.dev; .\scripts\package-release.ps1
 ```
 
 ---
 
 ## Core Guarantees (v2.0.0)
 
-- **Hard Compiler Oracles (`O001`–`O708`)**: Enforces `<= 200` lines/file, `<= 40` lines/fn, zero suppressions (`O101`), zero stubs (`O201`–`O203`), static 11-bit capabilities (`O502`), unprintable `Secret<str>` (`O503`), recursive `#[budget]` governance (`O601`–`O602`), and Helonium UI Brick-First invariants (`O701`–`O708`).
+- **Hard Compiler Oracles (`O001`–`O708`)**: Enforces `<= 200` lines/file, `<= 40` lines/fn, zero suppressions (`O101`), zero stubs (`O201`–`O203`), static 11-bit capabilities (`O502`), unprintable `Secret<str>` (`O503`), recursive `#[budget]` governance (`O601`–`O602`), and Helonium UI rules (`O701`–`O708`).
 - **Deterministic RAII & IR Optimizer**: Zero-LLVM native ARM64, x86_64, WASM32, Metal 3, CUDA PTX, WGSL, and SPIR-V codegen with `mem2reg`, `devirt`, `licm`, `const_cse`, `bce`, `unroll`, and linear-scan regalloc.
 - **Hexagonal IoC, Contracts & SMT**: First-class `port`, `service`, `inject`, `mock`, `requires`/`ensures`, `O403` interval & `QF_UFLIA` collection SMT proofs, `Send` `DynPort` boxing, and isolated `helo test --mutate`.
-- **Fullstack & AI Runtime**: Built-in TLS/HTTP/1.1/SSE/WebSocket (`epoll` reactor), PostgreSQL pools & RLS transactions, `AES-256-GCM` & `Argon2id`, `zip::`/`doc::` PDF/DOCX, Apple AMX & Metal 3 BitNet/GRPO, and `ai::tar_*` BLAKE3 trace replay.
+- **Fullstack & AI Runtime**: Built-in TLS/HTTP/1.1/SSE/WebSocket (`epoll` reactor), PostgreSQL pools & RLS transactions, `AES-256-GCM` & `Argon2id`, `zip::`/`doc::` PDF/DOCX, Apple AMX & Metal 3 ternary kernels, and BLAKE3 execution traces.
 - **Compliance Attestations**: `helo oracle --compliance=eu-ai-act,iso42001,nist --json` with BLAKE3 compliance seals.
 
 ---
