@@ -75,9 +75,17 @@ impl IdleReactor {
 
     #[cfg(not(target_os = "linux"))]
     pub(super) fn park(&self, stream: TcpStream) -> Result<(), TcpStream> {
-        use std::os::unix::io::AsRawFd;
         if stream.set_nonblocking(true).is_err() { return Err(stream); }
-        let fd = stream.as_raw_fd();
+        #[cfg(unix)]
+        let fd = {
+            use std::os::unix::io::AsRawFd;
+            stream.as_raw_fd()
+        };
+        #[cfg(windows)]
+        let fd = {
+            use std::os::windows::io::AsRawSocket;
+            stream.as_raw_socket() as i32
+        };
         self.conns.lock().unwrap_or_else(|e| e.into_inner()).insert(fd, ParkedConn { stream, parked_at: Instant::now() });
         Ok(())
     }

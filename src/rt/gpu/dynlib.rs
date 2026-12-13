@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(unix)]
 use std::ffi::CString;
 use crate::rt::ffi::call_extern_c_i64;
 

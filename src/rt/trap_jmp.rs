@@ -38,7 +38,7 @@ pub fn call_jit_fn0_trapped(entry: usize) -> i32 {
         raw_trampoline(entry, buf.as_mut_ptr())
     }
     #[cfg(not(unix))]
-    { crate::rt::call_jit_fn0(entry) as i32 }
+    { crate::rt::ffi::call_jit_fn0(entry) as i32 }
 }
 
 pub fn trap_longjmp() {

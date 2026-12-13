@@ -151,6 +151,8 @@ pub unsafe fn resolve_symbol(sym_name: &str) -> Result<usize, String> {
     }
 }
 
+/// # Safety
+/// Resolves a host runtime symbol address; unsupported on non-Unix targets.
 #[cfg(not(unix))]
 pub unsafe fn resolve_symbol(_sym_name: &str) -> Result<usize, String> {
     Err("dynamic symbols unsupported on non-unix".to_string())

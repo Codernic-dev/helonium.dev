@@ -48,6 +48,7 @@ mod posix {
     }
 }
 
+#[cfg(unix)]
 fn insert_region(reg: MappedRegion) -> i64 {
     let mut g = mmaps().lock().unwrap_or_else(|e| e.into_inner());
     for (i, slot) in g.iter_mut().enumerate().skip(1) {

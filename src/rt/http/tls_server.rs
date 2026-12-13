@@ -11,7 +11,9 @@ use std::time::Duration;
 use crate::rt::ffi::{call_task_trampoline, read_arg, slice_to_str};
 use super::parser::{parse_query_params, ReqInstance};
 use super::server::{register_listener_slot, store_req_slot, take_req_slot};
-use super::tls_sys::{accept_server_ssl, create_server_ssl_ctx, SslHandle};
+#[cfg(unix)]
+use super::tls_sys::accept_server_ssl;
+use super::tls_sys::{create_server_ssl_ctx, SslHandle};
 
 static TLS_CTXS: OnceLock<Mutex<HashMap<usize, u64>>> = OnceLock::new();
 
