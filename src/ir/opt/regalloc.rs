@@ -42,8 +42,8 @@ fn build_intervals(func: &IrFunc) -> Vec<LiveInterval> {
     for (bi, blk) in blocks.iter().enumerate() {
         for &v in &lin[bi] { extend(&mut bounds, v, blk.start); }
         for &v in &lout[bi] { extend(&mut bounds, v, blk.end.saturating_sub(1)); }
-        for ip in blk.start..blk.end {
-            let inst = &func.insts[ip];
+        for (offset, inst) in func.insts[blk.start..blk.end].iter().enumerate() {
+            let ip = blk.start + offset;
             if let Some(d) = inst_def(inst) { extend(&mut bounds, d.0, ip); }
             uses.clear();
             push_uses(inst, &mut uses);
