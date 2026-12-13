@@ -110,7 +110,7 @@ pub fn run_unit_worker_main() -> i32 {
     crate::ensure_jit_plugin_compiler();
     rt::set_program_args(vec![program_name]);
     rt::set_suppress_jit_stdout(true);
-    let code = codegen::jit::execute_hosted_module(blob).unwrap_or(102);
+    let code = codegen::jit::execute_verified_blob(blob).unwrap_or(102);
     rt::set_suppress_jit_stdout(false);
     code
 }

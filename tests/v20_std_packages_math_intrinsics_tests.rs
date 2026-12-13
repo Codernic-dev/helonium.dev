@@ -2,8 +2,8 @@
 
 use std::fs;
 use helonium::codegen::metal::emit_metal_module;
-use helonium::codegen::jit::execute_hosted_module;
-use helonium::{check_project, check_source, compile_hosted_jit, run_project_jit};
+use helonium::codegen::jit::execute_verified_hosted_module;
+use helonium::{check_project, check_source, compile_verified_hosted_jit, run_project_jit};
 
 #[test]
 fn v20_float_math_intrinsics_f64_and_f32_jit() {
@@ -41,8 +41,8 @@ fn main() -> i64 {
     0
 }
 "#;
-    let (_, blob) = compile_hosted_jit(src).expect("jit compile should succeed");
-    let exit_code = execute_hosted_module(&blob).expect("jit execution should succeed");
+    let (_, blob) = compile_verified_hosted_jit(src).expect("jit compile should succeed");
+    let exit_code = execute_verified_hosted_module(&blob).expect("jit execution should succeed");
     assert_eq!(exit_code, 0);
 }
 

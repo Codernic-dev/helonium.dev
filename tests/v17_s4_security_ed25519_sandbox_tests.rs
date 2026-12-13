@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use helonium::codegen::jit::{MappedJitModule, JIT_GUARD_PAGE};
+use helonium::codegen::jit::JIT_GUARD_PAGE;
 use helonium::rt::bytes_rt::parse_hex_bytes;
 use helonium::rt::crypto::ed25519;
 use helonium::rt::plugin_capsule::{decode_and_verify_hplug_trusted, encode_hplug, PluginCapsule};
@@ -133,8 +133,7 @@ fn s4_guard_pages_and_os_isolated_worker() {
     );
     init_port_app(&dir, &main_src);
     let (good_b, _) = build_plugin_capsule_signed(&good_hl, Some(&dir), Some("Tool"), None).unwrap();
-    let cap = helonium::rt::plugin_capsule::decode_and_verify_hplug(&good_b, None).unwrap();
-    let mapped = MappedJitModule::map_blob(&cap.blob).expect("map with guard pages");
+    let mapped = helonium::codegen::jit::verify_and_map_hplug(&good_b, None).expect("map with guard pages");
     let (base, code, end) = mapped.guard_layout();
     assert_eq!(code - base, JIT_GUARD_PAGE);
     assert!(end > code);

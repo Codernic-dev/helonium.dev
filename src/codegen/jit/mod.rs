@@ -34,7 +34,7 @@ pub fn active_host_execs() -> usize {
     HOST_ACTIVE_EXECS.load(Ordering::Acquire)
 }
 
-struct HostExecGuard {
+pub(super) struct HostExecGuard {
     _read_guard: Option<RwLockReadGuard<'static, ()>>,
     prev_depth: usize,
     jit_epoch: u64,
@@ -42,7 +42,7 @@ struct HostExecGuard {
 }
 
 impl HostExecGuard {
-    fn enter() -> Self {
+    pub(super) fn enter() -> Self {
         let prev_depth = HOST_EXEC_DEPTH.with(|d| { let p = d.get(); d.set(p + 1); p });
         let _read_guard = if prev_depth == 0 {
             Some(arena_rwlock().read().unwrap_or_else(|e| e.into_inner()))
@@ -81,10 +81,40 @@ fn try_reclaim_ephemeral_arenas() {
     }
 }
 
-/// Executes a hosted JIT blob concurrently with reentrancy & panic safety.
-pub fn execute_hosted_module(blob: &[u8]) -> Result<i32, String> {
+/// Opaque native JIT blob emitted directly by the Helonium compiler pipeline.
+/// Cannot be constructed outside the crate from arbitrary bytes.
+#[derive(Clone)]
+pub struct VerifiedJitBlob(Vec<u8>);
+
+impl VerifiedJitBlob {
+    pub fn as_bytes(&self) -> &[u8] { &self.0 }
+}
+
+pub fn emit_verified_hosted_blob(ir: &crate::ir::IrModule, target: crate::codegen::Target) -> Result<VerifiedJitBlob, String> {
+    emit_hosted_blob(ir, target).map(VerifiedJitBlob)
+}
+
+pub fn execute_verified_hosted_module(blob: &VerifiedJitBlob) -> Result<i32, String> {
+    execute_verified_blob(&blob.0)
+}
+
+pub fn map_verified_module(blob: &VerifiedJitBlob) -> Result<MappedJitModule, String> {
+    MappedJitModule::map_verified_blob(&blob.0)
+}
+
+pub fn verify_and_map_hplug(bytes: &[u8], expected_abi: Option<&[u8; 32]>) -> Result<MappedJitModule, String> {
+    let cap = crate::rt::plugin_capsule::decode_and_verify_hplug(bytes, expected_abi)?;
+    MappedJitModule::map_verified_blob(&cap.blob)
+}
+
+pub(crate) fn execute_verified_blob(blob: &[u8]) -> Result<i32, String> {
     let _guard = HostExecGuard::enter();
-    ffi::execute_hosted_module(blob)
+    ffi::execute_verified_blob(blob)
+}
+
+/// Crate-internal execution of compiler/capsule-verified native JIT bytes.
+pub(crate) fn execute_hosted_module(blob: &[u8]) -> Result<i32, String> {
+    execute_verified_blob(blob)
 }
 
 #[cfg(test)]

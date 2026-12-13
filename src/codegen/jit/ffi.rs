@@ -50,7 +50,14 @@ pub unsafe fn execute_hosted_raw(blob: &[u8], entry_off: usize) -> Result<i32, S
     Ok(res)
 }
 
-pub fn execute_hosted_module(blob: &[u8]) -> Result<i32, String> {
+pub(crate) fn execute_verified_blob(blob: &[u8]) -> Result<i32, String> {
+    // SAFETY: Caller is crate-internal verified compiler/capsule pipeline (`pub(crate)` only).
+    unsafe { execute_hosted_module(blob) }
+}
+
+/// # Safety
+/// Caller must ensure `blob` contains valid Helonium-emitted native machine code for the host target.
+pub unsafe fn execute_hosted_module(blob: &[u8]) -> Result<i32, String> {
     let _watchdog = crate::sys_limits::MemoryWatchdog::start_for_host();
     let mapped = MappedJitModule::map_blob(blob)?;
     Ok(mapped.execute())
@@ -70,24 +77,31 @@ unsafe impl Send for MappedJitModule {}
 unsafe impl Sync for MappedJitModule {}
 
 impl MappedJitModule {
-    pub fn map_blob(blob: &[u8]) -> Result<Self, String> {
+    pub(crate) fn map_verified_blob(blob: &[u8]) -> Result<Self, String> {
+        // SAFETY: Caller is crate-internal verified compiler/capsule pipeline (`pub(crate)` only).
+        unsafe { Self::map_blob(blob) }
+    }
+
+    /// # Safety
+    /// Caller must ensure `blob` contains valid Helonium-emitted native machine code matching the host ABI.
+    pub unsafe fn map_blob(blob: &[u8]) -> Result<Self, String> {
         if blob.len() < 40 { return Err("corrupt hosted native module (< 40 bytes)".into()); }
         let entry_off = u64::from_le_bytes(blob[24..32].try_into().unwrap()) as usize;
         if entry_off >= blob.len() { return Err("corrupt hosted native module: entry offset out of bounds".into()); }
         let alloc_size = (blob.len() + 0x3fff) & !0x3fff;
         let total_size = JIT_GUARD_PAGE + alloc_size + JIT_GUARD_PAGE;
-        unsafe {
-            let base = alloc_rw_pages(total_size)?;
-            match write_blob_header_and_rx(base, alloc_size, blob, true) {
-                Ok(mem) => Ok(Self { base_addr: base, total_size, addr: mem, size: alloc_size, entry_off }),
-                Err(e) => { free_jit_pages(base, total_size); Err(e) }
-            }
+        let base = alloc_rw_pages(total_size)?;
+        match write_blob_header_and_rx(base, alloc_size, blob, true) {
+            Ok(mem) => Ok(Self { base_addr: base, total_size, addr: mem, size: alloc_size, entry_off }),
+            Err(e) => { free_jit_pages(base, total_size); Err(e) }
         }
     }
 
     pub fn guard_layout(&self) -> (usize, usize, usize) { (self.base_addr, self.addr, self.addr + self.size) }
 
+    /// Executes the mapped JIT module under `HostExecGuard`.
     pub fn execute(&self) -> i32 {
+        let _guard = super::HostExecGuard::enter();
         if crate::rt::plugin_sandbox::is_sandbox_active() {
             return crate::rt::trap_jmp::call_jit_fn0_trapped(self.addr + self.entry_off);
         }

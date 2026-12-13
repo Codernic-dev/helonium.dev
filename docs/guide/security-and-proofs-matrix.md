@@ -47,5 +47,13 @@ Cryptographic signing and runtime sandboxing solve two distinct problems:
 2. **Compile-Time Confinement (`O502`, `O504`)**: Plugin sources compiled through `helo` are statically denied `sys::*` (`O504`) and restricted to the host capability mask declared for the plugin slot.
 3. **Runtime Quotas, Default-Deny Capability Mask & OS Isolation**:
    - `call_bounded` meters instruction ticks (`max_ticks`) and heap allocation (`max_bytes`) via `setjmp`/`longjmp` traps (returning `i32::MIN`), validates every `RtOp` against an exhaustive default-deny capability bitmask (`ops_caps.rs`, gating `ExternCCall` behind `CAP_FFI`), and isolates `#[capabilities(pure)]` guests across invocations.
-   - `HELO_SANDBOX_WORKER` executes plugins inside an isolated worker subprocess with `RLIMIT_CORE = 0`, `RLIMIT_AS`, Linux seccomp `AUDIT_ARCH` + `PROT_EXEC`-blocked `mmap`/`mprotect` filters applied after code mapping, bounded frame decoding, and wall-clock deadline termination (`tests/v29_plugin_hostile_sandbox_tests.rs`).
+   - `HELO_SANDBOX_WORKER` executes plugins inside a separate OS worker subprocess with bounded IPC framing and wall-clock deadline termination (`tests/v29_plugin_hostile_sandbox_tests.rs`).
+
+### Per-Platform Plugin Isolation Matrix
+
+| Platform | OS Kernel Confinement | Resource Limits (`setrlimit` / Watchdog) | Memory & Code Mapping Order |
+| :--- | :--- | :--- | :--- |
+| **Linux (`x86_64` / `aarch64`)** | `seccomp-BPF` (`PR_SET_NO_NEW_PRIVS` + `AUDIT_ARCH` + syscall allowlist + `mmap` `PROT_EXEC` block) | `RLIMIT_CPU`, `RLIMIT_NOFILE = 8`, `RLIMIT_CORE = 0`, `RLIMIT_AS` (`384 MiB + max_bytes`) | JIT pages mapped `RX` + guard pages **before** `apply_kernel_sandbox` (`mprotect` disallowed) |
+| **macOS (`aarch64` / `x86_64`)** | Seatbelt (`sandbox_init` deny-default profile: `process-info*`, `sysctl-read` only) | `RLIMIT_CPU`, `RLIMIT_NOFILE = 8`, `RLIMIT_CORE = 0` | W^X `MAP_JIT` / `RX` guard pages mapped **before** `sandbox_init` |
+| **Windows (`x86_64-pc-windows-msvc`)** | Separate worker subprocess (`HELO_SANDBOX_WORKER=1`) + `SandboxGuard` (`max_ticks` / `max_bytes` / wall-clock kill) | Subprocess deadline timeout + memory/instruction traps | OS kernel sandbox (Job Objects / AppContainer) tracked on roadmap |
 4. **C FFI Trust Boundary**: `extern "C"` functions wrapped inside `#[capabilities(sys)]` / `#[capabilities(ffi)]` host adapters execute native foreign machine code under host OS privileges. Helonium quarantines foreign calls out of `domain/` and `*.unit.hl` (`O304`, `O307`, `O504`), but foreign C libraries remain outside Rust/Helonium borrow-checking guarantees once invoked.

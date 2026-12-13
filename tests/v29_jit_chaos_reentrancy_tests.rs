@@ -4,7 +4,7 @@ use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use helonium::check_source;
-use helonium::codegen::jit::{active_host_execs, emit_hosted_blob, execute_hosted_module, MappedJitModule};
+use helonium::codegen::jit::{active_host_execs, emit_verified_hosted_blob, execute_verified_hosted_module, map_verified_module};
 use helonium::codegen::Target;
 use helonium::rt::plugin_sandbox::{record_trap, PluginTrap, SandboxGuard};
 use helonium::rt::store::ephemeral_arena_counts;
@@ -22,21 +22,21 @@ fn sustained_multithread_jit_load_reclaims_epochs_without_idle_stop() {
     let slow_src = "#[capabilities(time)]\nfn main() -> i64 { async::sleep_ms(220); 0 }\n";
     let (_, alloc_ir) = check_source(alloc_src).expect("check alloc");
     let (_, slow_ir) = check_source(slow_src).expect("check slow");
-    let alloc_blob = Arc::new(emit_hosted_blob(&alloc_ir, Target::host()).expect("alloc blob"));
-    let slow_blob = Arc::new(emit_hosted_blob(&slow_ir, Target::host()).expect("slow blob"));
+    let alloc_blob = Arc::new(emit_verified_hosted_blob(&alloc_ir, Target::host()).expect("alloc blob"));
+    let slow_blob = Arc::new(emit_verified_hosted_blob(&slow_ir, Target::host()).expect("slow blob"));
 
     let start_bar = Arc::new(Barrier::new(9));
     let (sa0, vs0, st0) = ephemeral_arena_counts();
     std::thread::scope(|s| {
         let slow_b = Arc::clone(&slow_blob);
         let sb = Arc::clone(&start_bar);
-        s.spawn(move || { sb.wait(); assert_eq!(execute_hosted_module(&slow_b), Ok(0)); });
+        s.spawn(move || { sb.wait(); assert_eq!(execute_verified_hosted_module(&slow_b), Ok(0)); });
         for _ in 0..8 {
             let ab = Arc::clone(&alloc_blob);
             let sb = Arc::clone(&start_bar);
             s.spawn(move || {
                 sb.wait();
-                for _ in 0..150 { assert_eq!(execute_hosted_module(&ab), Ok(0)); }
+                for _ in 0..150 { assert_eq!(execute_verified_hosted_module(&ab), Ok(0)); }
             });
         }
     });
@@ -49,13 +49,13 @@ fn sustained_multithread_jit_load_reclaims_epochs_without_idle_stop() {
 fn concurrent_mapped_module_drops_and_trapped_exits_stay_isolated() {
     let src = "fn main() -> i64 { let x = 21 + 21; assert_eq(x, 42); 0 }\n";
     let (_, ir) = check_source(src).expect("check ok");
-    let blob = Arc::new(emit_hosted_blob(&ir, Target::host()).expect("blob"));
+    let blob = Arc::new(emit_verified_hosted_blob(&ir, Target::host()).expect("blob"));
     std::thread::scope(|s| {
         for tid in 0..8 {
             let b = Arc::clone(&blob);
             s.spawn(move || {
                 for _ in 0..40 {
-                    let m = Arc::new(MappedJitModule::map_blob(&b).expect("map"));
+                    let m = Arc::new(map_verified_module(&b).expect("map"));
                     let g = SandboxGuard::enter(0, 100_000, 1024 * 1024, "t".into(), tid, 0, 0);
                     let code = if tid % 2 == 0 {
                         record_trap(PluginTrap::GuestExit(7));

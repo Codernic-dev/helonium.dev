@@ -33,6 +33,17 @@ pub fn ensure_jit_plugin_compiler() {
     });
 }
 
+pub fn compile_verified_hosted_jit(src: &str) -> Result<(CompileTimings, codegen::jit::VerifiedJitBlob), Vec<Diagnostic>> {
+    let total_start = Instant::now();
+    let (mut timings, ir_mod) = check_source(src)?;
+    let t4 = Instant::now();
+    let blob = codegen::jit::emit_verified_hosted_blob(&ir_mod, Target::host())
+        .map_err(|msg| vec![Diagnostic::error("E0601", Span::new(0, 0), msg)])?;
+    timings.codegen = t4.elapsed();
+    timings.total = total_start.elapsed();
+    Ok((timings, blob))
+}
+
 pub fn compile_hosted_jit(src: &str) -> Result<(CompileTimings, Vec<u8>), Vec<Diagnostic>> {
     let total_start = Instant::now();
     let (mut timings, ir_mod) = check_source(src)?;

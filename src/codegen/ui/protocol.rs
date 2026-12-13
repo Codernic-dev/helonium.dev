@@ -101,7 +101,7 @@ pub fn run_hplug_emitter(hplug_path: &Path, request_json: &str) -> Result<Vec<Em
     if (cap_mask & !crate::coc::CAP_UI) != 0 {
         return Err(format!("emitter capsule `{}` exceeds allowed capabilities (pure/ui only)", hplug_path.display()));
     }
-    let mapped = MappedJitModule::map_blob(&blob)?;
+    let mapped = MappedJitModule::map_verified_blob(&blob)?;
     let in_handle = alloc_bytes_buf(request_json.as_bytes().to_vec());
     let guard = SandboxGuard::enter(
         cap_mask, DEFAULT_MAX_TICKS, DEFAULT_MAX_BYTES as usize,

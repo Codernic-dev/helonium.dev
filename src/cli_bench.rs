@@ -5,10 +5,10 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use helonium::codegen::jit::execute_hosted_module;
+use helonium::codegen::jit::execute_verified_hosted_module;
 use helonium::codegen::Target;
 use helonium::loader::BuildMode;
-use helonium::{compile_benchmark_source, compile_hosted_jit, compile_project_hosted_jit};
+use helonium::{compile_benchmark_source, compile_verified_hosted_jit, compile_verified_project_hosted_jit};
 
 pub fn cmd_bench(args: &[String]) -> ExitCode {
     if args.first().map(|s| s.as_str()) == Some("kernels") {
@@ -69,16 +69,16 @@ fn cmd_bench_file(path: &Path, args: &[String]) -> ExitCode {
     let iters = parse_u64_flag(args, "--iters", 5).max(1) as usize;
     let json_mode = args.iter().any(|a| a == "--json");
     let profile = args.iter().any(|a| a == "--profile");
-    let (timings, blob, _) = match compile_project_hosted_jit(path, BuildMode::Prod) {
+    let (timings, blob, _) = match compile_verified_project_hosted_jit(path, BuildMode::Prod) {
         Ok(res) => res,
         Err(e) => { eprintln!("{}", e.render(true)); return ExitCode::from(1); }
     };
     helonium::rt::set_suppress_jit_stdout(true);
-    let _ = execute_hosted_module(&blob);
+    let _ = execute_verified_hosted_module(&blob);
     let mut samples_ms = Vec::with_capacity(iters);
     for _ in 0..iters {
         let t0 = Instant::now();
-        let _ = execute_hosted_module(&blob);
+        let _ = execute_verified_hosted_module(&blob);
         samples_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
     }
     helonium::rt::set_suppress_jit_stdout(false);
@@ -137,8 +137,8 @@ fn ternary_ref_scalar(w: &[u8], x: &[i8], out: &mut [i32], rows: usize, cols: us
 }
 
 fn run_jit_us(src: &str) -> Result<f64, String> {
-    let (_, blob) = compile_hosted_jit(src).map_err(|d| format!("{d:?}"))?;
-    let us = execute_hosted_module(&blob)?.max(1);
+    let (_, blob) = compile_verified_hosted_jit(src).map_err(|d| format!("{d:?}"))?;
+    let us = execute_verified_hosted_module(&blob)?.max(1);
     Ok(us as f64 / 1000.0)
 }
 

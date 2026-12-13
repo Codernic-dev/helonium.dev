@@ -5,9 +5,9 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use helonium::coc::{CAP_FS, CAP_NET, CAP_STDIO, CAP_SYS};
-use helonium::codegen::jit::execute_hosted_module;
+use helonium::codegen::jit::execute_verified_hosted_module;
 use helonium::rt::{is_op_allowed_by_mask, RtOp};
-use helonium::{check_source, compile_hosted_jit};
+use helonium::{check_source, compile_verified_hosted_jit};
 
 #[test]
 fn v21_sys_exec_captures_stdout_stderr_and_exit_code() {
@@ -32,8 +32,8 @@ fn main() -> i64 {
     0
 }
 "#;
-    let (_, blob) = compile_hosted_jit(src).expect("jit compile should succeed");
-    assert_eq!(execute_hosted_module(&blob).expect("jit run"), 0);
+    let (_, blob) = compile_verified_hosted_jit(src).expect("jit compile should succeed");
+    assert_eq!(execute_verified_hosted_module(&blob).expect("jit run"), 0);
 }
 
 #[test]
@@ -56,8 +56,8 @@ fn main() -> i64 {
     0
 }
 "#;
-    let (_, blob) = compile_hosted_jit(src).expect("jit compile should succeed");
-    assert_eq!(execute_hosted_module(&blob).expect("jit run"), 0);
+    let (_, blob) = compile_verified_hosted_jit(src).expect("jit compile should succeed");
+    assert_eq!(execute_verified_hosted_module(&blob).expect("jit run"), 0);
 }
 
 #[test]

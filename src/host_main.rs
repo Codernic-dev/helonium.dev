@@ -3,7 +3,8 @@
 use std::cell::UnsafeCell;
 use std::process::ExitCode;
 
-use helonium::codegen::jit::{execute_hosted_module, SURGICAL_MAGIC, SURGICAL_SLOT_CAPACITY};
+use helonium::codegen::jit::ffi::execute_hosted_module;
+use helonium::codegen::jit::{SURGICAL_MAGIC, SURGICAL_SLOT_CAPACITY};
 
 #[repr(C, align(16))]
 pub struct SurgicalSlot(pub UnsafeCell<[u8; SURGICAL_SLOT_CAPACITY]>);

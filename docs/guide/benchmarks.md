@@ -60,22 +60,22 @@ Comparing 2-bit packed ternary matrix-vector multiplication (`matvec.hl` vs. LUT
 
 ---
 
-## 1b. Concurrent Host JIT Scaling (`1..16` Threads, `p50` / `p99`)
+## 1b. Concurrent Host JIT Scaling (`1..16` Threads, `100` Samples/Thread, `p50` / `p95` / `p99`)
 
 Reproduce via `cargo test --release --test v28_jit_concurrency_tests -- --nocapture` ([`tests/v28_jit_concurrency_tests.rs`](https://github.com/Codernic-dev/helonium.dev/blob/main/tests/v28_jit_concurrency_tests.rs)):
 
-- **Before (`v2.0.0` initial lock)**: Global `Mutex` serialization around `execute_hosted_module` + blocking 25 ms sleep in `MemoryWatchdog::drop` capped throughput at **`39.7 exec/s`** across `1..16` threads (`16T` `work` `p99 = 1,437,622 µs`, `fast` `p99 = 984,425 µs`).
-- **After (`RwLock::read` + condvar-backed shared watchdog + thread-local `OVERRIDE_ARGS`)**: Workers execute concurrently with zero mutual exclusion during JIT execution, reclaiming ephemeral arenas safely only when active reader count reaches `0`:
+- **Before (`v2.0.0` initial lock)**: Global `Mutex` serialization around `execute_hosted_module` + blocking 25 ms sleep in `MemoryWatchdog::drop` capped throughput at **`39.7 exec/s`** across `1..16` threads (`800k` compute `16T` `p99 = 1,437,622 µs`).
+- **After (`RwLock::read` + `HostExecGuard` RAII + epoch-tagged arena reclamation)**: Every `execute_verified_hosted_module` / `MappedJitModule::execute` call enters `HostExecGuard`, executing concurrently (`100` samples per thread -> `100` samples at `1T`, `1,600` samples at `16T`; `100k`-iter LCG loop compute workload + minimal JIT workload) and reclaiming finished epochs continuously ([`src/codegen/jit/mod.rs`](https://github.com/Codernic-dev/helonium.dev/blob/main/src/codegen/jit/mod.rs), [`src/rt/store.rs`](https://github.com/Codernic-dev/helonium.dev/blob/main/src/rt/store.rs)):
 
-| Threads | Compute Loop `800k` Throughput | `800k` `p50` | `800k` `p99` | Minimal JIT `p50` / `p99` | Minimal Throughput |
-| :---: | ---: | ---: | ---: | ---: | ---: |
-| `1` | `412.5 exec/s` | `2,415 µs` | `2,419 µs` | `5 µs` / `13 µs` | `55,177.7 exec/s` |
-| `2` | `826.1 exec/s` | `2,412 µs` | `2,422 µs` | `15 µs` / `37 µs` | `70,712.0 exec/s` |
-| `4` | `1,627.5 exec/s` | `2,424 µs` | `2,450 µs` | `36 µs` / `93 µs` | `65,183.6 exec/s` |
-| `8` | `3,065.2 exec/s` | `2,423 µs` | `3,013 µs` | `95 µs` / `120 µs` | `69,310.7 exec/s` |
-| **`16`** | **`5,455.4 exec/s`** (`13.2×` vs 1T, `137.8×` vs locked) | **`2,449 µs`** | **`4,012 µs`** (`358×` lower!) | `67 µs` / `601 µs` | **`70,522.8 exec/s`** |
+| Threads | Samples | Compute `100k` Throughput | `100k` `p50` / `p95` / `p99` | Minimal JIT `p50` / `p95` / `p99` | Minimal Throughput |
+| :---: | :---: | ---: | ---: | ---: | ---: |
+| `1` | `100` | `3,405.6 exec/s` | `290 µs` / `306 µs` / `322 µs` | `4 µs` / `7 µs` / `33 µs` | `155,754.3 exec/s` |
+| `2` | `200` | `6,664.9 exec/s` | `297 µs` / `305 µs` / `325 µs` | `10 µs` / `19 µs` / `41 µs` | `162,988.4 exec/s` |
+| `4` | `400` | `13,312.7 exec/s` | `296 µs` / `308 µs` / `363 µs` | `24 µs` / `45 µs` / `77 µs` | `145,715.6 exec/s` |
+| `8` | `800` | `23,942.9 exec/s` | `306 µs` / `335 µs` / `511 µs` | `30 µs` / `167 µs` / `928 µs` | `94,705.4 exec/s` |
+| **`16`** | **`1,600`** | **`41,145.7 exec/s`** (`12.1×` vs 1T) | **`332 µs` / `497 µs` / `967 µs`** | `67 µs` / `476 µs` / `1,285 µs` | **`91,831.8 exec/s`** |
 
-In `v2.1.0`, adding per-invocation epoch arena reclamation (`HostExecGuard` RAII + panic-safe reentrant depth tracking in [`src/codegen/jit/mod.rs`](https://github.com/Codernic-dev/helonium.dev/blob/main/src/codegen/jit/mod.rs) and [`src/rt/store.rs`](https://github.com/Codernic-dev/helonium.dev/blob/main/src/rt/store.rs)) further improved **16-thread** `800k`-loop throughput to **`6,232.1 exec/s`** (`p50 = 2,395 µs`, `p99 = 2,622 µs`) and minimal-JIT throughput to **`82,020.5 exec/s`**, while continuously reclaiming finished threads' ephemeral allocations even under overlapping long-running JIT calls (`tests/v29_jit_chaos_reentrancy_tests.rs`).
+Under overlapping long-running JIT calls, `v29_jit_chaos_reentrancy_tests.rs` additionally verifies bounded ephemeral arena counts without stopping concurrent workers.
 
 ---
 

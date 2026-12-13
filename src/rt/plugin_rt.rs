@@ -73,7 +73,7 @@ fn load_hplug_v3_data(bytes: &[u8], abi_hash: &[u8; 32], max_caps: u32) -> Resul
     let backend = if sel.kind == ARCH_WASM32 {
         PluginBackend::WasmVm(sel.bytes.clone())
     } else {
-        PluginBackend::NativeJit(Arc::new(MappedJitModule::map_blob(&sel.bytes)?))
+        PluginBackend::NativeJit(Arc::new(MappedJitModule::map_verified_blob(&sel.bytes)?))
     };
     let gpu_slices = cap.slices.into_iter()
         .filter(|s| matches!(s.kind, PAYLOAD_GPU_PTX | PAYLOAD_GPU_SPIRV | PAYLOAD_GPU_METAL | PAYLOAD_GPU_WGSL))
@@ -92,7 +92,7 @@ fn load_capsule_or_source(path: &str, abi_hash: &[u8; 32], max_caps: u32) -> Res
             return Err(format!("capsule exceeds max capabilities: {:#x} vs {:#x}", cap.cap_mask, max_caps));
         }
         let hash_hex = crate::blake3::hash_hex(&cap.blob);
-        let mapped = Arc::new(MappedJitModule::map_blob(&cap.blob)?);
+        let mapped = Arc::new(MappedJitModule::map_verified_blob(&cap.blob)?);
         return Ok((cap.cap_mask, PluginBackend::NativeJit(mapped), cap.blob, hash_hex, Vec::new()));
     }
     if path.ends_with(".hl") {
@@ -100,7 +100,7 @@ fn load_capsule_or_source(path: &str, abi_hash: &[u8; 32], max_caps: u32) -> Res
         let source = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
         let (eff_caps, blob) = compiler(&source, abi_hash, max_caps)?;
         let hash_hex = crate::blake3::hash_hex(&blob);
-        let mapped = Arc::new(MappedJitModule::map_blob(&blob)?);
+        let mapped = Arc::new(MappedJitModule::map_verified_blob(&blob)?);
         return Ok((eff_caps, PluginBackend::NativeJit(mapped), blob, hash_hex, Vec::new()));
     }
     Err(format!("unsupported plugin file format: {path}"))

@@ -129,7 +129,7 @@ pub fn run_sandbox_worker_main() -> i32 {
     let method = String::from_utf8_lossy(&raw[32..32 + m_len]).into_owned();
     let input = raw[32 + m_len..32 + m_len + in_len].to_vec();
     let blob = &raw[32 + m_len + in_len..];
-    let mapped = match MappedJitModule::map_blob(blob) {
+    let mapped = match MappedJitModule::map_verified_blob(blob) {
         Ok(m) => m,
         Err(e) => return write_worker_reply(0, e.as_bytes()),
     };

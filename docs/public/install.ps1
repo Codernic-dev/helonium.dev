@@ -14,21 +14,27 @@ $Repo = if ($env:HELO_REPO) { $env:HELO_REPO } else { "Codernic-dev/helonium.dev
 $Token = if ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } elseif ($env:GH_TOKEN) { $env:GH_TOKEN } else { "" }
 
 $Arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
-$Target = if ($Arch -eq "arm64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
+if ($Arch -eq "arm64") {
+    throw "Prebuilt Windows ARM64 (aarch64-pc-windows-msvc) binaries are not yet published; please build from source with Cargo (`cargo build --release --bin helo --bin helo-host`)."
+}
+$Target = "x86_64-pc-windows-msvc"
 
-function Test-ChecksumIfPresent {
+function Assert-Checksum {
     param([string]$ArchivePath, [string]$SumsPath)
-    if (-not (Test-Path $SumsPath)) { return }
+    if (-not (Test-Path $SumsPath)) {
+        throw "Missing SHA256SUMS.txt ($SumsPath); refusing unverified install."
+    }
     $base = [System.IO.Path]::GetFileName($ArchivePath)
     $match = Get-Content $SumsPath | Where-Object { $_ -match ("^([0-9a-fA-F]{64})\s+\*?" + [regex]::Escape($base) + "$") } | Select-Object -First 1
-    if ($match -and ($match -match "^([0-9a-fA-F]{64})")) {
-        $expected = $Matches[1].ToLowerInvariant()
-        $actual = (Get-FileHash -Path $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($actual -ne $expected) {
-            throw "SHA-256 mismatch for $base (expected $expected, got $actual)"
-        }
-        Write-Host "Verified SHA-256: $actual"
+    if (-not ($match -and ($match -match "^([0-9a-fA-F]{64})"))) {
+        throw "No SHA-256 checksum entry for $base in $SumsPath; refusing unverified install."
     }
+    $expected = $Matches[1].ToLowerInvariant()
+    $actual = (Get-FileHash -Path $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $expected) {
+        throw "SHA-256 mismatch for $base (expected $expected, got $actual)"
+    }
+    Write-Host "Verified SHA-256: $actual"
 }
 
 $WorkDir = Join-Path ([System.IO.Path]::GetTempPath()) ("helo-install-" + [System.Guid]::NewGuid().ToString("N"))
@@ -40,7 +46,7 @@ try {
         if (-not (Test-Path $FromLocal)) { throw "Local archive not found: $FromLocal" }
         $ArchivePath = (Resolve-Path $FromLocal).Path
         $SumsCandidate = Join-Path (Split-Path -Parent $ArchivePath) "SHA256SUMS.txt"
-        Test-ChecksumIfPresent -ArchivePath $ArchivePath -SumsPath $SumsCandidate
+        Assert-Checksum -ArchivePath $ArchivePath -SumsPath $SumsCandidate
     }
     else {
         $Headers = @{ "User-Agent" = "helonium-installer" }
@@ -72,11 +78,12 @@ try {
         Invoke-WebRequest -Uri $AssetUrl -Headers $DlHeaders -OutFile $ArchivePath
 
         $SumsAsset = $Release.assets | Where-Object { $_.name -eq "SHA256SUMS.txt" } | Select-Object -First 1
-        if ($SumsAsset) {
-            $SumsUrl = if ($Token) { $SumsAsset.url } else { $SumsAsset.browser_download_url }
-            try { Invoke-WebRequest -Uri $SumsUrl -Headers $DlHeaders -OutFile $SumsPath } catch {}
+        if (-not $SumsAsset) {
+            throw "Release $($Release.tag_name) is missing SHA256SUMS.txt; refusing unverified install."
         }
-        Test-ChecksumIfPresent -ArchivePath $ArchivePath -SumsPath $SumsPath
+        $SumsUrl = if ($Token) { $SumsAsset.url } else { $SumsAsset.browser_download_url }
+        Invoke-WebRequest -Uri $SumsUrl -Headers $DlHeaders -OutFile $SumsPath
+        Assert-Checksum -ArchivePath $ArchivePath -SumsPath $SumsPath
     }
 
     $ExtractDir = Join-Path $WorkDir "extract"

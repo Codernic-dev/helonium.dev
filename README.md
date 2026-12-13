@@ -14,7 +14,7 @@ This public repository hosts the **complete Apache-2.0 source code of Helonium v
 ## Build & Verify from Source
 
 ```bash
-# Requires only Rust (cargo) — zero external crate dependencies, zero LLVM
+# Requires only Rust (cargo) for the core compiler & runtime (tools/helo-migrate uses syn/serde/quote/toml/proc-macro2)
 git clone https://github.com/Codernic-dev/helonium.dev
 cd helonium.dev
 
@@ -29,9 +29,9 @@ Or build the redistributable bundle directly:
 ./scripts/package-release.sh --version 2.1.0
 ```
 
-## Install Prebuilt Multi-OS Binaries (Linux, macOS & Windows)
+## Install Prebuilt Multi-OS Binaries (Linux, macOS & Windows x86_64)
 
-Prebuilt archives + unified `SHA256SUMS.txt` are published on [GitHub Releases v2.1.0](https://github.com/Codernic-dev/helonium.dev/releases/tag/v2.1.0) (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc`; prior `v2.0.0` preserved):
+Published multi-OS release archives + mandatory unified `SHA256SUMS.txt` are hosted on [GitHub Releases](https://github.com/Codernic-dev/helonium.dev/releases) (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc` — latest tagged release `v2.0.0`, while `main` prepares `v2.1.0` awaiting Cargo manifest bump; Windows ARM64 builds from source):
 
 ```bash
 # Linux (x86_64 / ARM64) & macOS (Apple Silicon / Intel):

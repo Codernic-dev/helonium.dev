@@ -65,20 +65,25 @@ sha256_file() {
   fi
 }
 
-verify_checksum_if_present() {
+verify_checksum_mandatory() {
   local archive="$1" sums_file="$2"
-  [[ -f "$sums_file" ]] || return 0
+  if [[ ! -f "$sums_file" ]]; then
+    echo "error: missing SHA256SUMS.txt checksum manifest ($sums_file); refusing unverified install" >&2
+    exit 1
+  fi
   local base expected actual
   base="$(basename "$archive")"
-  expected="$(awk -v f="$base" '$2 == f { print $1; exit }' "$sums_file")"
-  if [[ -n "$expected" ]]; then
-    actual="$(sha256_file "$archive")"
-    if [[ "$actual" != "$expected" ]]; then
-      echo "SHA-256 mismatch for $base (expected $expected, got $actual)" >&2
-      exit 1
-    fi
-    echo "Verified SHA-256: $actual"
+  expected="$(awk -v f="$base" '{ gsub(/^\*/, "", $2); if ($2 == f) { print $1; exit } }' "$sums_file")"
+  if [[ -z "$expected" ]]; then
+    echo "error: no SHA-256 entry for ${base} in ${sums_file}; refusing unverified install" >&2
+    exit 1
   fi
+  actual="$(sha256_file "$archive")"
+  if [[ "$actual" != "$expected" ]]; then
+    echo "SHA-256 mismatch for $base (expected $expected, got $actual)" >&2
+    exit 1
+  fi
+  echo "Verified SHA-256: $actual"
 }
 
 download_release_bundle() {
@@ -133,16 +138,18 @@ download_release_bundle() {
       exit 1
     fi
     curl -fsSL -H "Accept: application/octet-stream" "${auth_args[@]}" "$asset_url" -o "$dest_archive"
-    if [[ -n "$sums_url" ]]; then
-      curl -fsSL -H "Accept: application/octet-stream" "${auth_args[@]}" "$sums_url" -o "$sums_path" || true
+    if [[ -z "$sums_url" ]]; then
+      echo "Release ${ver} does not contain SHA256SUMS.txt; refusing unverified install" >&2
+      exit 1
     fi
+    curl -fsSL -H "Accept: application/octet-stream" "${auth_args[@]}" "$sums_url" -o "$sums_path"
   else
     local base_url="https://github.com/${REPO}/releases/download/${ver}"
     curl -fsSL "${base_url}/${archive_name}" -o "$dest_archive"
-    curl -fsSL "${base_url}/SHA256SUMS.txt" -o "$sums_path" 2>/dev/null || true
+    curl -fsSL "${base_url}/SHA256SUMS.txt" -o "$sums_path"
   fi
 
-  verify_checksum_if_present "$dest_archive" "$sums_path"
+  verify_checksum_mandatory "$dest_archive" "$sums_path"
   echo "$dest_archive"
 }
 
@@ -162,7 +169,7 @@ if [[ "$FROM_SOURCE" -eq 1 ]]; then
 elif [[ -n "$FROM_LOCAL" ]]; then
   [[ -f "$FROM_LOCAL" ]] || { echo "Local archive not found: $FROM_LOCAL" >&2; exit 1; }
   ARCHIVE="$FROM_LOCAL"
-  verify_checksum_if_present "$ARCHIVE" "$(dirname "$ARCHIVE")/SHA256SUMS.txt"
+  verify_checksum_mandatory "$ARCHIVE" "$(dirname "$ARCHIVE")/SHA256SUMS.txt"
 else
   ARCHIVE="$(download_release_bundle "$TARGET" "$TMP_WORK")"
 fi
