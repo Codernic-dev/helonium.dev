@@ -116,5 +116,13 @@ jobs:
         with:
           tag_name: ${{ github.event.inputs.version && format('v{0}', github.event.inputs.version) || github.ref_name }}
           name: Helonium ${{ github.event.inputs.version && format('v{0}', github.event.inputs.version) || github.ref_name }}
-          generate_release_notes: true
+          body: |
+            Helonium v2.0.0 Open-Core Multi-Platform Release (Zero-LLVM pure-`std` Rust compiler, `helo-host`, `helo-migrate`, 7 official packages, Tree-sitter & IDE integrations, unified `SHA256SUMS.txt`, and `install.sh` / `install.ps1`):
+
+            - `helonium-2.0.0-x86_64-unknown-linux-gnu.tar.gz` (Linux x86_64)
+            - `helonium-2.0.0-aarch64-unknown-linux-gnu.tar.gz` (Linux ARM64)
+            - `helonium-2.0.0-aarch64-apple-darwin.tar.gz` (macOS Apple Silicon)
+            - `helonium-2.0.0-x86_64-apple-darwin.tar.gz` (macOS Intel)
+            - `helonium-2.0.0-x86_64-pc-windows-msvc.zip` (Windows x86_64)
+            - `SHA256SUMS.txt`, `install.sh`, `install.ps1`
           files: release-assets/*

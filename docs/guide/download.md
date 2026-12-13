@@ -34,7 +34,7 @@ Pass `--no-editors` if you only want the compiler CLI without IDE configs.
 
 ---
 
-## 2. Build from Source (macOS, Linux ARM64 & Windows)
+## 2. Build from Source (Optional — All Platforms)
 
 Because the Helonium compiler is written in **100% pure Rust `std`** with zero external crates or LLVM, building from source requires only `git` and Rust (`cargo`).
 

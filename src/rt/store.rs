@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::cell::RefCell;
 use std::sync::{Mutex, OnceLock};
 use crate::rt::spin::SpinMutex;
 
@@ -104,18 +105,17 @@ pub fn reset_str_and_vec_arenas() {
     }
 }
 
-static OVERRIDE_ARGS: OnceLock<Mutex<Option<Vec<String>>>> = OnceLock::new();
+thread_local! {
+    static OVERRIDE_ARGS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
 
 pub fn set_program_args(args: Vec<String>) {
-    let lock = OVERRIDE_ARGS.get_or_init(|| Mutex::new(None));
-    *lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(args);
+    OVERRIDE_ARGS.with(|slot| *slot.borrow_mut() = Some(args));
 }
 
 pub fn get_program_args() -> Vec<String> {
-    if let Some(lock) = OVERRIDE_ARGS.get() {
-        if let Some(v) = lock.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            return v;
-        }
+    if let Some(v) = OVERRIDE_ARGS.with(|slot| slot.borrow().clone()) {
+        return v;
     }
     std::env::args().collect()
 }

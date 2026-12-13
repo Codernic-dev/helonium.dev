@@ -50,20 +50,8 @@ pub unsafe fn execute_hosted_raw(blob: &[u8], entry_off: usize) -> Result<i32, S
     Ok(res)
 }
 
-struct EphemeralResetGuard;
-impl Drop for EphemeralResetGuard {
-    fn drop(&mut self) {
-        if crate::rt::plugin_sandbox::current_epoch() == 0 {
-            crate::rt::store::reset_str_and_vec_arenas();
-            crate::rt::bytes_store::reset_all_bytes_shards();
-            crate::rt::containers::reset_all_slabs();
-        }
-    }
-}
-
 pub fn execute_hosted_module(blob: &[u8]) -> Result<i32, String> {
     let _watchdog = crate::sys_limits::MemoryWatchdog::start_for_host();
-    let _reset = EphemeralResetGuard;
     let mapped = MappedJitModule::map_blob(blob)?;
     Ok(mapped.execute())
 }

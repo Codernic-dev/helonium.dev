@@ -131,10 +131,18 @@ fn dispatch_set_ops(op: u64, args_ptr: usize) -> Option<u64> {
     if op == RtOp::SetNew as u64 { return Some(set_slab::set_new()); }
     if op == RtOp::SetLen as u64 { return Some(set_slab::set_len(h) as u64); }
     if op == RtOp::SetIsEmpty as u64 { return Some(u64::from(set_slab::set_len(h) == 0)); }
-    let k = extract_key(read_arg(args_ptr, 1), args_ptr, 2);
-    if op == RtOp::SetInsert as u64 { return Some(u64::from(set_slab::set_insert(h, k))); }
-    if op == RtOp::SetContains as u64 { return Some(u64::from(set_slab::set_contains(h, &k))); }
-    if op == RtOp::SetRemove as u64 { return Some(u64::from(set_slab::set_remove(h, &k))); }
+    if op == RtOp::SetInsert as u64 {
+        let k = extract_key(read_arg(args_ptr, 1), args_ptr, 2);
+        return Some(u64::from(set_slab::set_insert(h, k)));
+    }
+    if op == RtOp::SetContains as u64 {
+        let k = extract_key(read_arg(args_ptr, 1), args_ptr, 2);
+        return Some(u64::from(set_slab::set_contains(h, &k)));
+    }
+    if op == RtOp::SetRemove as u64 {
+        let k = extract_key(read_arg(args_ptr, 1), args_ptr, 2);
+        return Some(u64::from(set_slab::set_remove(h, &k)));
+    }
     None
 }
 

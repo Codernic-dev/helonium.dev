@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy)]
@@ -125,42 +125,50 @@ pub fn run_bounded_queue<T: Send, R: Send, F: Fn(T) -> R + Sync>(
     results.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().flatten().collect()
 }
 
-pub struct MemoryWatchdog {
-    stop: Arc<AtomicBool>,
-    handle: Option<std::thread::JoinHandle<()>>,
+static WATCHDOG_USERS: AtomicUsize = AtomicUsize::new(0);
+static WATCHDOG_GATE: OnceLock<(Mutex<()>, Condvar)> = OnceLock::new();
+static WATCHDOG_THREAD: OnceLock<()> = OnceLock::new();
+
+fn watchdog_loop() {
+    let limit = SystemBudget::for_host().jit_rss_limit_bytes;
+    let (mtx, cv) = WATCHDOG_GATE.get_or_init(|| (Mutex::new(()), Condvar::new()));
+    let mut guard = mtx.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        if WATCHDOG_USERS.load(Ordering::Acquire) == 0 {
+            guard = cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+            continue;
+        }
+        let rss = read_process_rss_bytes();
+        if limit > 0 && rss > limit {
+            eprintln!(
+                "error[E0603]: Helonium memory budget exceeded ({} MB > {} MB system limit); aborting to protect host OS",
+                rss / (1024 * 1024),
+                limit / (1024 * 1024),
+            );
+            std::process::exit(137);
+        }
+        let (next, _) = cv.wait_timeout(guard, Duration::from_millis(25)).unwrap_or_else(|e| e.into_inner());
+        guard = next;
+    }
 }
+
+pub struct MemoryWatchdog;
 
 impl MemoryWatchdog {
     pub fn start_for_host() -> Self {
-        let limit = SystemBudget::for_host().jit_rss_limit_bytes;
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_bg = Arc::clone(&stop);
-        let handle = std::thread::Builder::new()
-            .name("helo-mem-guard".to_string())
-            .spawn(move || {
-                while !stop_bg.load(Ordering::Relaxed) {
-                    let rss = read_process_rss_bytes();
-                    if limit > 0 && rss > limit {
-                        eprintln!(
-                            "error[E0603]: Helonium memory budget exceeded ({} MB > {} MB system limit); aborting to protect host OS",
-                            rss / (1024 * 1024),
-                            limit / (1024 * 1024),
-                        );
-                        std::process::exit(137);
-                    }
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-            })
-            .ok();
-        Self { stop, handle }
+        let gate = WATCHDOG_GATE.get_or_init(|| (Mutex::new(()), Condvar::new()));
+        WATCHDOG_THREAD.get_or_init(|| {
+            let _ = std::thread::Builder::new().name("helo-mem-guard".to_string()).spawn(watchdog_loop);
+        });
+        if WATCHDOG_USERS.fetch_add(1, Ordering::AcqRel) == 0 {
+            gate.1.notify_one();
+        }
+        Self
     }
 }
 
 impl Drop for MemoryWatchdog {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
+        WATCHDOG_USERS.fetch_sub(1, Ordering::AcqRel);
     }
 }

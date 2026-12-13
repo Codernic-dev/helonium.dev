@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::blob::Fixup;
-use super::regalloc_x64::{emit_load_vreg_x64, emit_store_vreg_x64};
-use crate::ir::{Inst, IrBinOp, IrUnOp};
+use super::fast_div_x64::emit_const_div_rem_x64;
+use super::fast_emit::{
+    emit_alu_reg_imm32, emit_alu_reg_reg, emit_imul_reg_imm32, emit_lea_disp32, emit_mov_imm_x64, X64FnOpt,
+};
+use super::regalloc_x64::{emit_load_vreg_x64, emit_mov_gpr, emit_store_vreg_x64, lookup_vloc};
+use crate::ir::opt::regalloc::VLoc;
+use crate::ir::{Inst, IrBinOp, IrUnOp, VReg};
 
 fn emit_binop(code: &mut Vec<u8>, op: &IrBinOp) {
     match op {
@@ -72,6 +77,91 @@ fn compile_mem_or_mov(inst: &Inst, code: &mut Vec<u8>, stack: u32) -> bool {
         }
         _ => false,
     }
+}
+
+fn emit_fast_imm_alu(code: &mut Vec<u8>, stack: u32, op: IrBinOp, dst: VReg, lhs: VReg, imm: i32) -> bool {
+    let dl = lookup_vloc(dst);
+    let ll = lookup_vloc(lhs);
+    match (op, dl, ll) {
+        (IrBinOp::Add, Some(VLoc::Reg(dh)), Some(VLoc::Reg(lh))) => {
+            if dh == lh { emit_alu_reg_imm32(code, 0, dh, imm); }
+            else { emit_lea_disp32(code, dh, lh, imm); }
+        }
+        (IrBinOp::Sub, Some(VLoc::Reg(dh)), Some(VLoc::Reg(lh))) => {
+            if dh == lh { emit_alu_reg_imm32(code, 5, dh, imm); }
+            else if let Some(neg) = imm.checked_neg() { emit_lea_disp32(code, dh, lh, neg); }
+            else { emit_mov_gpr(code, dh, lh); emit_alu_reg_imm32(code, 5, dh, imm); }
+        }
+        (IrBinOp::Mul, Some(VLoc::Reg(dh)), Some(VLoc::Reg(lh))) => emit_imul_reg_imm32(code, dh, lh, imm),
+        (IrBinOp::Add | IrBinOp::Sub | IrBinOp::Mul, _, _) => {
+            emit_load_vreg_x64(code, stack, 0, lhs);
+            match op {
+                IrBinOp::Add => emit_alu_reg_imm32(code, 0, 0, imm),
+                IrBinOp::Sub => emit_alu_reg_imm32(code, 5, 0, imm),
+                IrBinOp::Mul => emit_imul_reg_imm32(code, 0, 0, imm),
+                _ => {}
+            }
+            emit_store_vreg_x64(code, stack, dst, 0);
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn emit_fast_reg_alu(code: &mut Vec<u8>, op: IrBinOp, dst: VReg, lhs: VReg, rhs: VReg) -> bool {
+    let (Some(VLoc::Reg(dh)), Some(VLoc::Reg(lh)), Some(VLoc::Reg(rh))) =
+        (lookup_vloc(dst), lookup_vloc(lhs), lookup_vloc(rhs)) else { return false; };
+    match op {
+        IrBinOp::Add => {
+            if dh == lh { emit_alu_reg_reg(code, 0x01, dh, rh); }
+            else if dh == rh { emit_alu_reg_reg(code, 0x01, dh, lh); }
+            else { emit_mov_gpr(code, dh, lh); emit_alu_reg_reg(code, 0x01, dh, rh); }
+        }
+        IrBinOp::Sub if dh != rh => {
+            if dh != lh { emit_mov_gpr(code, dh, lh); }
+            emit_alu_reg_reg(code, 0x29, dh, rh);
+        }
+        IrBinOp::Mul => {
+            let (acc, other) = if dh == lh { (dh, rh) } else if dh == rh { (dh, lh) } else { emit_mov_gpr(code, dh, lh); (dh, rh) };
+            let rex = 0x48 | if acc >= 8 { 4 } else { 0 } | u8::from(other >= 8);
+            code.extend_from_slice(&[rex, 0x0f, 0xaf, 0xc0 | ((acc & 7) << 3) | (other & 7)]);
+        }
+        _ => return false,
+    }
+    true
+}
+
+pub fn compile_alu_inst_fast(
+    inst: &Inst, code: &mut Vec<u8>, stack: u32, fixups: &mut Vec<Fixup>, opt: &X64FnOpt,
+) -> bool {
+    match *inst {
+        Inst::ConstInt { dst, .. } if opt.elided_consts.contains_key(&dst) => return true,
+        Inst::ConstInt { dst, val } => if let Some(VLoc::Reg(dh)) = lookup_vloc(dst) {
+            emit_mov_imm_x64(code, dh, val);
+            return true;
+        },
+        Inst::Mov { dst, src } => if let (Some(VLoc::Reg(dh)), Some(VLoc::Reg(sh))) = (lookup_vloc(dst), lookup_vloc(src)) {
+            emit_mov_gpr(code, dh, sh);
+            return true;
+        },
+        Inst::BinOp { op, dst, lhs, rhs } if matches!(op, IrBinOp::Div | IrBinOp::Rem) => {
+            if let Some(&d) = opt.elided_consts.get(&rhs) {
+                if emit_const_div_rem_x64(code, stack, op, dst, lhs, d) { return true; }
+            }
+        }
+        Inst::BinOp { op, dst, lhs, rhs } => {
+            if let Some(&v) = opt.elided_consts.get(&rhs) {
+                if emit_fast_imm_alu(code, stack, op, dst, lhs, v as i32) { return true; }
+            } else if matches!(op, IrBinOp::Add | IrBinOp::Mul) {
+                if let Some(&v) = opt.elided_consts.get(&lhs) {
+                    if emit_fast_imm_alu(code, stack, op, dst, rhs, v as i32) { return true; }
+                }
+            }
+            if emit_fast_reg_alu(code, op, dst, lhs, rhs) { return true; }
+        }
+        _ => {}
+    }
+    compile_alu_inst(inst, code, stack, fixups)
 }
 
 pub fn compile_alu_inst(inst: &Inst, code: &mut Vec<u8>, stack: u32, fixups: &mut Vec<Fixup>) -> bool {

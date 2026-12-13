@@ -59,6 +59,29 @@ printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"
 
 1. Generate or edit `.hl` modules (using `??` typed holes when scaffolding).
 2. Call `helo_check` with `{"path": "."}` or `{"source": "..."}` to retrieve structured diagnostics and expected types.
-3. Call `helo_fix` with `{"path": ".", "dry_run": false}` when compiler-suggested edits apply cleanly.
+3. Call `helo_fix` with `{"path": "."}` first to inspect dry-run patches, then `{"path": ".", "apply": true, "confirm": true}` when edits apply cleanly.
 4. Call `helo_oracle` to confirm all non-negotiable security (`O101`, `O501`–`O504`) and project budget invariants pass.
-5. Call `helo_test` (`{"path": ".", "tier": "unit"}`) before finishing.
+5. Call `helo_test` (`{"path": ".", "tier": "unit"}`) before finishing, and `helo_attestation` to capture a BLAKE3-sealed compliance receipt.
+
+## JSON Schemas (`tools/list` Reference)
+
+Every MCP tool accepts JSON objects validated against these exact `inputSchema` definitions in [`src/mcp/schema.rs`](https://github.com/Codernic-dev/helonium.dev/blob/main/src/mcp/schema.rs):
+
+| Tool | `inputSchema` Properties | Read-Only Safe | Output Payload Keys |
+| :--- | :--- | :---: | :--- |
+| `helo_check` | `{"path": {"type": "string"}, "source": {"type": "string"}}` | Yes | `ok`, `path`, `lines_per_sec` / `diagnostics[]` |
+| `helo_oracle` | `{"path": {"type": "string"}, "compliance": {"type": "string"}}` | Yes | `ok`, `limits`, `rule_tiers` (`non_negotiable_security`, `configurable_budgets`), optional `compliance` |
+| `helo_fix` | `{"path": {"type": "string"}, "apply": {"type": "boolean"}, "confirm": {"type": "boolean"}}` | Preview only | `ok`, `dry_run`, `edits_applied`, `fixes[]` (or error unless `apply=true && confirm=true`) |
+| `helo_test` | `{"path": {"type": "string"}, "tier": {"type": "string", "enum": ["all", "unit", "integ", "e2e"]}}` | Blocked (`--read-only`) | Raw subprocess `helo test <path> --<tier> --json` summary |
+| `helo_inspect` | `{"path": {"type": "string"}}` | Yes | `modules[]`, hexagonal `ports[]`/`services[]`, `O403` proofs, typed holes |
+| `helo_ui_verify` | `{"path": {"type": "string"}}` | Yes | `ok`, `diagnostics[]` (`O701`–`O708` + BLAKE3 anti-drift) |
+| `helo_attestation` | `{"path": {"type": "string"}}` | Yes | `ok`, `compiler_version`, `compiler_git_sha`, `git_commit`, `target`, `attestation_blake3`, `oracle`, `compliance` |
+
+Example Claude Code / Cursor JSON-RPC session with `helo_fix` confirmation and `helo_attestation`:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"agent","version":"1.0"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"helo_check","arguments":{"path":"examples/saas_platform/backend"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"helo_fix","arguments":{"path":"examples/saas_platform/backend"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"helo_attestation","arguments":{"path":"examples/saas_platform/backend"}}}
+```

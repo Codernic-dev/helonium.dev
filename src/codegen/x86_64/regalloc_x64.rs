@@ -25,7 +25,7 @@ impl Drop for X64RegAllocGuard {
     fn drop(&mut self) { X64_REGALLOC.with(|c| c.set(self.prev)); }
 }
 
-fn lookup_vloc(v: VReg) -> Option<VLoc> {
+pub fn lookup_vloc(v: VReg) -> Option<VLoc> {
     X64_REGALLOC.with(|c| {
         let (p, _) = c.get();
         if p.is_null() { None } else { unsafe { (&*p).locs.get(v.0 as usize).copied() } }
@@ -78,14 +78,43 @@ pub fn emit_save_callee_x64(code: &mut Vec<u8>, plan: &RegAllocPlan, stack: u32)
     }
 }
 
+thread_local! {
+    static X64_LEAN_FRAME: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+}
+
+pub fn set_lean_frame_mode(lean: bool, align_pad: bool) -> (bool, bool) {
+    X64_LEAN_FRAME.with(|c| { let p = c.get(); c.set((lean, align_pad)); p })
+}
+
+pub fn emit_push_reg_x64(code: &mut Vec<u8>, hw: u8) {
+    if hw >= 8 { code.push(0x41); }
+    code.push(0x50 + (hw & 7));
+}
+
+pub fn emit_pop_reg_x64(code: &mut Vec<u8>, hw: u8) {
+    if hw >= 8 { code.push(0x41); }
+    code.push(0x58 + (hw & 7));
+}
+
 pub fn emit_restore_callee_x64(code: &mut Vec<u8>) {
+    let (lean, align_pad) = X64_LEAN_FRAME.with(|c| c.get());
     X64_REGALLOC.with(|c| {
         let (p, stack) = c.get();
         if p.is_null() { return; }
         let plan = unsafe { &*p };
-        for (k, &r) in plan.used_callee.iter().enumerate() {
-            let disp = -(stack as i32) - (plan.spill_slots as i32 * 8) - ((k as i32 + 1) * 8);
-            emit_load_rbp_hw(code, r, disp);
+        if lean {
+            if align_pad { code.extend_from_slice(&[0x48, 0x83, 0xc4, 0x08]); }
+            for &r in plan.used_callee.iter().rev() { emit_pop_reg_x64(code, r); }
+        } else {
+            for (k, &r) in plan.used_callee.iter().enumerate() {
+                let disp = -(stack as i32) - (plan.spill_slots as i32 * 8) - ((k as i32 + 1) * 8);
+                emit_load_rbp_hw(code, r, disp);
+            }
+            code.extend_from_slice(&[0x48, 0x89, 0xec, 0x5d]);
         }
     });
+    if X64_REGALLOC.with(|c| c.get().0.is_null()) {
+        code.extend_from_slice(&[0x48, 0x89, 0xec, 0x5d]);
+    }
+    code.push(0xc3);
 }

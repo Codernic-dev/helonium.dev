@@ -2,6 +2,8 @@
 
 pub mod blob;
 pub mod encoding;
+pub mod fast_div_x64;
+pub mod fast_emit;
 pub mod fn_prologue;
 pub mod helpers;
 pub mod inst_alu;

@@ -54,7 +54,10 @@ fn is_written_before_branch_or_read(insts: &[Inst], target: u32, regs: &HashMap<
 
 pub fn promote_stack_slots(func: &mut IrFunc) {
     let (stack_regs, def_counts) = collect_stack_addrs(&func.insts);
-    if stack_regs.is_empty() { return; }
+    if stack_regs.is_empty() {
+        func.local_stack_bytes = 0;
+        return;
+    }
     let mut escaped = HashSet::new();
     for (v, off) in &stack_regs {
         if def_counts.get(v).copied().unwrap_or(0) != 1 { escaped.insert(*off); }
@@ -77,6 +80,9 @@ pub fn promote_stack_slots(func: &mut IrFunc) {
     }
     if promotable.is_empty() { return; }
     rewrite_promoted_insts(func, &stack_regs, &promotable, init_zeros);
+    if !func.insts.iter().any(|i| matches!(i, Inst::StackAddr { .. })) {
+        func.local_stack_bytes = 0;
+    }
 }
 
 fn rewrite_promoted_insts(

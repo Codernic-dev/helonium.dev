@@ -6,6 +6,14 @@ EVAL_DIR="${1:-benchmarks/ai_agent_eval/runs/flash}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HELO_BIN="${HELO_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/cargo-target}/release/helo}"
 if [[ ! -x "$HELO_BIN" ]]; then HELO_BIN="$ROOT/target/release/helo"; fi
+HELO_MIGRATE_BIN="${HELO_MIGRATE_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/cargo-target}/release/helo-migrate}"
+if [[ ! -x "$HELO_MIGRATE_BIN" ]]; then HELO_MIGRATE_BIN="${CARGO_TARGET_DIR:-$HOME/.cache/cargo-target}/debug/helo-migrate"; fi
+if [[ ! -x "$HELO_MIGRATE_BIN" ]]; then HELO_MIGRATE_BIN="$ROOT/tools/helo-migrate/target/release/helo-migrate"; fi
+if [[ ! -x "$HELO_MIGRATE_BIN" ]]; then HELO_MIGRATE_BIN="$(command -v helo-migrate || true)"; fi
+if [[ ! -x "$HELO_MIGRATE_BIN" ]]; then
+  echo "error: build helo-migrate first (cargo build --manifest-path tools/helo-migrate/Cargo.toml --release)" >&2
+  exit 1
+fi
 EVAL_TARGET_BASE="$(mktemp -d /tmp/helo_eval_XXXXXX)"
 
 audit_project() {
@@ -40,23 +48,11 @@ audit_project() {
       local lc
       lc=$(wc -l < "$f")
       [[ "$lc" -gt "$max_file_loc" ]] && max_file_loc="$lc"
-      local fnmax
-      fnmax=$(awk '
-        /^[[:space:]]*(pub[[:space:]]+)?(async[[:space:]]+)?fn[[:space:]]+/ { in_fn=1; start=NR; depth=0 }
-        in_fn {
-          for (i=1; i<=length($0); i++) {
-            c=substr($0,i,1);
-            if (c=="{") depth++;
-            else if (c=="}") {
-              depth--;
-              if (depth==0) { len=NR-start+1; if (len>m) m=len; in_fn=0; break }
-            }
-          }
-        }
-        END { print m+0 }
-      ' "$f")
-      [[ "$fnmax" -gt "$max_fn_loc" ]] && max_fn_loc="$fnmax"
     done
+    local mjson
+    mjson=$("$HELO_MIGRATE_BIN" audit "$dir" --json 2>/dev/null || echo "{}")
+    max_fn_loc=$(echo "$mjson" | awk '/"kind": "fn"/{in_fn=1} in_fn && /"lines":/{gsub(/[^0-9]/,"",$2); if($2+0>m)m=$2+0; in_fn=0} END{print m+0}')
+    max_fn_loc="${max_fn_loc:-0}"
   fi
 
   if rg -q "todo!\(|unimplemented!\(" "$dir/src" 2>/dev/null; then todo_hits=1; fi

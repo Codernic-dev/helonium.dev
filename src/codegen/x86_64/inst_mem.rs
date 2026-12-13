@@ -109,9 +109,6 @@ pub fn compile_terminal_inst(
                 emit_load_vreg_x64(code, local_stack_bytes, 0, *v);
             }
             emit_restore_callee_x64(code);
-            code.extend_from_slice(&[0x48, 0x89, 0xec]);
-            code.push(0x5d);
-            code.push(0xc3);
         }
         _ => {}
     }
