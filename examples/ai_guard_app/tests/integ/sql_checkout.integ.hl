@@ -1,0 +1,29 @@
+// Tier 2 Integration Test (`*.integ.hl`): Component boundary verification.
+// Integrates real SQLite-style embedded SQL `Db` with deterministic risk mock.
+
+use domain::checkout::CheckoutService;
+use adapters::sql_ledger::SqliteLedgerAdapter;
+use mocks::risk_ai::DeterministicRiskMock;
+
+#[test]
+fn test_sql_ledger_integration() {
+    let mock_ai = DeterministicRiskMock { forced_score: 25 };
+    let mut ledger = SqliteLedgerAdapter::open_in_memory();
+
+    {
+        let mut checkout = CheckoutService::wire(&mock_ai, &mut ledger);
+
+        let d1 = checkout.process_order("tx_sql_1", "Order 1", 3000);
+        assert_eq(d1.approved, true);
+        assert_eq(d1.ledger_seq, 1);
+
+        let d2 = checkout.process_order("tx_sql_2", "Order 2", 7000);
+        assert_eq(d2.approved, true);
+        assert_eq(d2.ledger_seq, 2);
+
+        assert_eq(checkout.settled_volume(), 10000);
+    }
+
+    assert_eq(ledger.total_settled(), 10000);
+    ledger.shutdown();
+}

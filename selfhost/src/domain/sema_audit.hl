@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::ast::AstArena;
+
+pub fn check_file_line_bound(total_lines: i64) -> bool {
+    total_lines <= 200
+}
+
+pub fn check_fn_line_bounds(
+    fn_start_lines: &Vec<i64>,
+    fn_end_lines: &Vec<i64>,
+) -> bool {
+    let n = fn_start_lines.len();
+    let mut i = 0;
+    while i < n {
+        let span = fn_end_lines.get(i) - fn_start_lines.get(i) + 1;
+        if span > 40 {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+fn matches_domain_sep(b: &Bytes, i: i64, sep: i64) -> bool {
+    b.get(i) == 100 && b.get(i + 1) == 111 && b.get(i + 2) == 109 && b.get(i + 3) == 97 && b.get(i + 4) == 105 && b.get(i + 5) == 110 && b.get(i + 6) == sep
+}
+
+fn has_slash_domain(path: str) -> bool {
+    let b = Bytes::from_str(path);
+    let n = b.len();
+    if n < 7 { return false; }
+    let mut i = 0;
+    while i + 6 < n {
+        if matches_domain_sep(&b, i, 47) || matches_domain_sep(&b, i, 92) { return true; }
+        i = i + 1;
+    }
+    false
+}
+
+pub fn check_domain_purity(path: str, src: &Bytes) -> bool {
+    if !has_slash_domain(path) {
+        return true;
+    }
+    let n = src.len();
+    let mut i = 0;
+    while i + 3 < n {
+        if src.get(i) == 102 && src.get(i + 1) == 115 && src.get(i + 2) == 58 && src.get(i + 3) == 58 {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+pub fn check_ast_sanity(ast: &AstArena) -> bool {
+    let mut i = 0;
+    let n_fn = ast.fn_names.len();
+    while i < n_fn {
+        let sl = ast.fn_start_line.get(i);
+        let el = ast.fn_end_line.get(i);
+        if sl > el || el - sl + 1 > 40 { return false; }
+        i = i + 1;
+    }
+    let mut s = 0;
+    let n_stmt = ast.stmt_kind.len();
+    while s < n_stmt {
+        let k = ast.stmt_kind.get(s);
+        if k < 1 || k > 8 { return false; }
+        s = s + 1;
+    }
+    let mut e = 0;
+    let n_expr = ast.expr_kind.len();
+    while e < n_expr {
+        let k = ast.expr_kind.get(e);
+        if k < 1 || k > 12 { return false; }
+        e = e + 1;
+    }
+    true
+}
+
+pub fn audit_module_rules(
+    path: str,
+    total_lines: i64,
+    ast: &AstArena,
+    src: &Bytes,
+) -> bool {
+    if !check_file_line_bound(total_lines) { return false; }
+    if !check_fn_line_bounds(&ast.fn_start_line, &ast.fn_end_line) { return false; }
+    if !check_domain_purity(path, src) { return false; }
+    if !check_ast_sanity(ast) { return false; }
+    true
+}

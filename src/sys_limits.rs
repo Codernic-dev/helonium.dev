@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Debug, Clone, Copy)]
+pub struct SystemBudget {
+    pub cpu_cores: usize,
+    pub total_mem_bytes: u64,
+    pub max_worker_threads: usize,
+    pub jit_rss_limit_bytes: u64,
+}
+
+impl SystemBudget {
+    pub fn for_host() -> Self {
+        let cpu_cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).max(1);
+        let total_mem_bytes = detect_total_memory_bytes();
+        let mem_gb = (total_mem_bytes / (1024 * 1024 * 1024)).max(1) as usize;
+        let auto_threads = cpu_cores.min((mem_gb / 2).max(1)).clamp(1, 64);
+        let max_worker_threads = env_usize("HELO_MAX_THREADS").unwrap_or(auto_threads).clamp(1, 64);
+        let default_jit = (total_mem_bytes / 4).clamp(512 * 1024 * 1024, 16 * 1024 * 1024 * 1024);
+        let jit_rss_limit_bytes = env_usize("HELO_MAX_MEM_MB")
+            .map(|mb| (mb as u64).saturating_mul(1024 * 1024))
+            .unwrap_or(default_jit);
+        Self { cpu_cores, total_mem_bytes, max_worker_threads, jit_rss_limit_bytes }
+    }
+}
+
+fn env_usize(name: &str) -> Option<usize> {
+    std::env::var(name).ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 0)
+}
+
+#[cfg(target_os = "macos")]
+pub fn detect_total_memory_bytes() -> u64 {
+    extern "C" {
+        fn sysctlbyname(name: *const i8, oldp: *mut u8, oldlenp: *mut usize, newp: *const u8, newlen: usize) -> i32;
+    }
+    let mut mem: u64 = 0;
+    let mut len = std::mem::size_of::<u64>();
+    let rc = unsafe {
+        sysctlbyname(b"hw.memsize\0".as_ptr() as *const i8, &mut mem as *mut u64 as *mut u8, &mut len, std::ptr::null(), 0)
+    };
+    if rc == 0 && mem > 0 { mem } else { 8 * 1024 * 1024 * 1024 }
+}
+
+#[cfg(target_os = "linux")]
+pub fn detect_total_memory_bytes() -> u64 {
+    if let Ok(text) = std::fs::read_to_string("/proc/meminfo") {
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("MemTotal:") {
+                if let Some(kb) = rest.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()) {
+                    return kb.saturating_mul(1024);
+                }
+            }
+        }
+    }
+    8 * 1024 * 1024 * 1024
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn detect_total_memory_bytes() -> u64 { 8 * 1024 * 1024 * 1024 }
+
+#[cfg(target_os = "macos")]
+pub fn read_process_rss_bytes() -> u64 {
+    extern "C" {
+        fn mach_task_self() -> u32;
+        fn task_info(target_task: u32, flavor: i32, task_info_out: *mut u64, count: *mut u32) -> i32;
+    }
+    // TASK_VM_INFO (22, 93 ints): phys_footprint at byte offset 144 (slot 18) ignores MADV_FREE pages.
+    let mut vm_info = [0u64; 47];
+    let mut vm_count = 93u32;
+    if unsafe { task_info(mach_task_self(), 22, vm_info.as_mut_ptr(), &mut vm_count) } == 0 && vm_info[18] > 0 {
+        return vm_info[18];
+    }
+    let mut basic = [0u64; 10];
+    let mut b_count = 10u32;
+    if unsafe { task_info(mach_task_self(), 20, basic.as_mut_ptr(), &mut b_count) } == 0 {
+        basic[1]
+    } else {
+        0
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn read_process_rss_bytes() -> u64 {
+    if let Ok(s) = std::fs::read_to_string("/proc/self/statm") {
+        if let Some(pages) = s.split_whitespace().nth(1).and_then(|p| p.parse::<u64>().ok()) {
+            return pages.saturating_mul(4096);
+        }
+    }
+    0
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn read_process_rss_bytes() -> u64 { 0 }
+
+pub fn run_bounded_queue<T: Send, R: Send, F: Fn(T) -> R + Sync>(
+    items: Vec<T>,
+    requested_workers: usize,
+    work_fn: F,
+) -> Vec<R> {
+    let total = items.len();
+    if total == 0 { return Vec::new(); }
+    let budget = SystemBudget::for_host();
+    let workers = requested_workers.max(1).min(budget.max_worker_threads).min(total);
+    if workers == 1 {
+        return items.into_iter().map(work_fn).collect();
+    }
+    let queue: Mutex<VecDeque<(usize, T)>> = Mutex::new(items.into_iter().enumerate().collect());
+    let results: Mutex<Vec<Option<R>>> = Mutex::new((0..total).map(|_| None).collect());
+    let f_ref = &work_fn;
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let next = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+                let Some((idx, item)) = next else { break };
+                let out = f_ref(item);
+                let mut g = results.lock().unwrap_or_else(|e| e.into_inner());
+                g[idx] = Some(out);
+            });
+        }
+    });
+    results.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().flatten().collect()
+}
+
+pub struct MemoryWatchdog {
+    stop: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MemoryWatchdog {
+    pub fn start_for_host() -> Self {
+        let limit = SystemBudget::for_host().jit_rss_limit_bytes;
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let handle = std::thread::Builder::new()
+            .name("helo-mem-guard".to_string())
+            .spawn(move || {
+                while !stop_bg.load(Ordering::Relaxed) {
+                    let rss = read_process_rss_bytes();
+                    if limit > 0 && rss > limit {
+                        eprintln!(
+                            "error[E0603]: Helonium memory budget exceeded ({} MB > {} MB system limit); aborting to protect host OS",
+                            rss / (1024 * 1024),
+                            limit / (1024 * 1024),
+                        );
+                        std::process::exit(137);
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            })
+            .ok();
+        Self { stop, handle }
+    }
+}
+
+impl Drop for MemoryWatchdog {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}

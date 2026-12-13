@@ -3,7 +3,7 @@
 
 pub struct GateRequest {
     pub path: str,
-    pub pirsig_score: i64,
+    pub oracle_score: i64,
     pub compile_ok: bool,
     pub coder_model: str,
     pub judge_model: str,
@@ -25,7 +25,8 @@ pub fn is_critical_path(path: str) -> bool {
         || path.contains("vault")
         || path.contains("migration")
         || path.contains("secret")
-        || path.contains("codernic-manifest")
+        || path.contains("helo.toml")
+        || path.contains("manifest")
         || path.contains("security")
         || path.contains("crypto")
 }
@@ -117,8 +118,8 @@ pub fn evaluate_gate(req: GateRequest) -> GateDecision
     if !req.compile_ok {
         return reject_decision(tier, "COMPILE_GATE_FAILED");
     }
-    if req.pirsig_score < 100 {
-        return reject_decision(tier, "PIRSIG_BELOW_100");
+    if req.oracle_score < 100 {
+        return reject_decision(tier, "ORACLE_SCORE_BELOW_100");
     }
     if tier == 0 {
         return GateDecision {

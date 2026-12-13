@@ -1,0 +1,49 @@
+// Copyright (c) Tadeop. All rights reserved.
+// Proprietary and Confidential Source Code.
+
+use ports::io_port::CompilerIoPort;
+
+pub mock MockCompilerIo for CompilerIoPort {
+    pub last_path: str,
+    pub write_count: i64,
+    pub last_written_len: i64,
+
+    pub fn read_file_bytes(&self, _path: str) -> Bytes {
+        let mut b = Bytes::new();
+        b.push(102);
+        b.push(110);
+        b.push(32);
+        b.push(109);
+        b.push(97);
+        b.push(105);
+        b.push(110);
+        b.push(40);
+        b.push(41);
+        b.push(32);
+        b.push(45);
+        b.push(62);
+        b.push(32);
+        b.push(105);
+        b.push(54);
+        b.push(52);
+        b.push(32);
+        b.push(123);
+        b.push(32);
+        b.push(48);
+        b.push(32);
+        b.push(125);
+        b.push(10);
+        b
+    }
+
+    pub fn write_file_bytes(&mut self, path: str, data: &Bytes) -> bool {
+        self.last_path = path;
+        self.write_count = self.write_count + 1;
+        self.last_written_len = data.len();
+        true
+    }
+
+    pub fn file_exists(&self, path: str) -> bool {
+        path.len() > 0
+    }
+}

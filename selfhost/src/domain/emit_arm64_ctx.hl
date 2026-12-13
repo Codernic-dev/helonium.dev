@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::ast::*;
+
+pub struct Arm64Ctx {
+    pub code: Bytes,
+    pub data: Bytes,
+    pub lit_offs: Vec<i64>,
+    pub lit_roffs: Vec<i64>,
+    pub lit_lens: Vec<i64>,
+    pub sym_names: Vec<str>,
+    pub sym_offs: Vec<i64>,
+    pub fix_offs: Vec<i64>,
+    pub fix_names: Vec<str>,
+    pub local_names: Vec<str>,
+    pub local_slots: Vec<i64>,
+    pub local_is_str: Vec<i64>,
+    pub local_s_names: Vec<str>,
+    pub local_scope: Vec<i64>,
+    pub next_slot: i64,
+    pub cur_fn_idx: i64,
+    pub arena_fix_off: i64,
+    pub is_mac: i64,
+}
+
+pub fn arm64_ctx_new(is_mac: i64) -> Arm64Ctx {
+    Arm64Ctx {
+        code: Bytes::new(),
+        data: Bytes::new(),
+        lit_offs: Vec::new(),
+        lit_roffs: Vec::new(),
+        lit_lens: Vec::new(),
+        sym_names: Vec::new(),
+        sym_offs: Vec::new(),
+        fix_offs: Vec::new(),
+        fix_names: Vec::new(),
+        local_names: Vec::new(),
+        local_slots: Vec::new(),
+        local_is_str: Vec::new(),
+        local_s_names: Vec::new(),
+        local_scope: Vec::new(),
+        next_slot: 0,
+        cur_fn_idx: -1,
+        arena_fix_off: 0,
+        is_mac: is_mac,
+    }
+}
+
+pub fn str_ends_with_suffix(src_name: str, suff: str) -> bool {
+    let bs = Bytes::from_str(src_name);
+    let bf = Bytes::from_str(suff);
+    let sn = bs.len();
+    let flen = bf.len();
+    if sn < flen { return false; }
+    let off = sn - flen;
+    let mut i = 0;
+    while i < flen {
+        if bs.get(off + i) != bf.get(i) { return false; }
+        i = i + 1;
+    }
+    true
+}
+
+impl Arm64Ctx {
+    pub fn a_add_sym(&mut self, sym_name: str, off: i64) {
+        self.sym_names.push(sym_name);
+        self.sym_offs.push(off);
+    }
+
+    pub fn a_find_sym(&self, sym_name: str) -> i64 {
+        let mut i = self.sym_names.len() - 1;
+        while i >= 0 {
+            if self.sym_names.get(i) == sym_name { return self.sym_offs.get(i); }
+            i = i - 1;
+        }
+        -1
+    }
+
+    pub fn a_add_fix(&mut self, off: i64, sym_name: str) {
+        self.fix_offs.push(off);
+        self.fix_names.push(sym_name);
+    }
+
+    pub fn a_add_lit(&mut self, lit_name: str) -> i64 {
+        let bs = Bytes::from_str(lit_name);
+        let roff = self.data.len();
+        let n = bs.len();
+        let mut i = 0;
+        while i < n { self.data.push(bs.get(i)); i = i + 1; }
+        self.data.push(0);
+        roff
+    }
+
+    pub fn a_reset_locals(&mut self, fn_idx: i64) {
+        self.local_names = Vec::new();
+        self.local_slots = Vec::new();
+        self.local_is_str = Vec::new();
+        self.local_s_names = Vec::new();
+        self.local_scope = Vec::new();
+        self.next_slot = 0;
+        self.cur_fn_idx = fn_idx;
+    }
+
+    pub fn a_push_local(&mut self, var_name: str, is_str: i64, s_name: str) -> i64 {
+        let sl = self.next_slot;
+        self.next_slot = self.next_slot + 1;
+        self.local_names.push(var_name);
+        self.local_slots.push(sl);
+        self.local_is_str.push(is_str);
+        self.local_s_names.push(s_name);
+        self.local_scope.push(1);
+        sl
+    }
+
+    pub fn a_find_local(&self, var_name: str) -> i64 {
+        let mut i = self.local_names.len() - 1;
+        while i >= 0 {
+            if self.local_scope.get(i) == 1 && self.local_names.get(i) == var_name { return i; }
+            i = i - 1;
+        }
+        -1
+    }
+
+    pub fn a_find_param(&self, ast: &AstArena, var_name: str) -> i64 {
+        if self.cur_fn_idx < 0 { return -1; }
+        let ps = ast.fn_params_start.get(self.cur_fn_idx);
+        let pc = ast.fn_params_count.get(self.cur_fn_idx);
+        let mut i = 0;
+        while i < pc {
+            if ast.param_names.get(ps + i) == var_name { return i; }
+            i = i + 1;
+        }
+        -1
+    }
+
+    pub fn a_cur_struct_path(&self, ast: &AstArena) -> str {
+        if self.cur_fn_idx < 0 { return ""; }
+        let fn_name = ast.fn_names.get(self.cur_fn_idx);
+        let bs = Bytes::from_str(fn_name);
+        let n = bs.len();
+        let mut i = 0;
+        while i + 1 < n {
+            if bs.get(i) == 95 && bs.get(i + 1) == 95 {
+                let mut res = Bytes::new();
+                let mut j = 0;
+                while j < i { res.push(bs.get(j)); j = j + 1; }
+                return res.to_utf8();
+            }
+            i = i + 1;
+        }
+        ""
+    }
+
+    pub fn a_find_fn(&self, ast: &AstArena, fn_name: str) -> i64 {
+        let mut i = ast.fn_names.len() - 1;
+        while i >= 0 {
+            if ast.fn_names.get(i) == fn_name { return i; }
+            i = i - 1;
+        }
+        -1
+    }
+
+    pub fn a_find_field(&self, ast: &AstArena, s_name: str, field_name: str) -> i64 {
+        let n = ast.struct_names.len();
+        let mut i = 0;
+        while i < n {
+            if s_name.len() == 0 || ast.struct_names.get(i) == s_name {
+                let fs = ast.struct_field_start.get(i);
+                let fc = ast.struct_field_count.get(i);
+                let mut j = 0;
+                while j < fc {
+                    if ast.field_names.get(fs + j) == field_name { return j; }
+                    j = j + 1;
+                }
+            }
+            i = i + 1;
+        }
+        0
+    }
+}

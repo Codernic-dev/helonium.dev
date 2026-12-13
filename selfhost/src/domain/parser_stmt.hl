@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::tokens::*;
+use domain::lexer::TokenStream;
+use domain::ast::*;
+use domain::parser_expr::*;
+
+impl AstArena {
+    pub fn skip_type(&mut self, toks: &TokenStream) {
+        if self.peek(toks) == tok_amp() {
+            self.next();
+            if self.peek(toks) == tok_mut() { self.next(); }
+        }
+        if self.peek(toks) == tok_ident() {
+            self.next();
+            if self.peek(toks) == tok_colon2() {
+                self.next();
+                if self.peek(toks) == tok_ident() { self.next(); }
+            }
+            if self.peek(toks) == tok_lt() {
+                self.next();
+                self.skip_type(toks);
+                if self.peek(toks) == tok_gt() { self.next(); }
+            }
+        }
+    }
+
+    pub fn parse_let_stmt(&mut self, toks: &TokenStream) -> i64 {
+        self.next();
+        let mut is_mut = 0;
+        if self.peek(toks) == tok_mut() { self.next(); is_mut = 1; }
+        let var_name = toks.strs.get(self.next());
+        if self.peek(toks) == tok_colon() {
+            self.next();
+            self.skip_type(toks);
+        }
+        let mut init = -1;
+        if self.peek(toks) == tok_eq() {
+            self.next();
+            init = self.parse_expr(toks);
+        }
+        if self.peek(toks) == tok_semi() { self.next(); }
+        self.alloc_stmt(stmt_let(), init, is_mut, 0, var_name)
+    }
+
+    pub fn parse_if_stmt(&mut self, toks: &TokenStream) -> i64 {
+        self.next();
+        let cond = self.parse_expr_no_struct(toks);
+        let then_blk = self.parse_block(toks);
+        let mut else_stmt = -1;
+        if self.peek(toks) == tok_else() {
+            self.next();
+            if self.peek(toks) == tok_if() {
+                else_stmt = self.parse_if_stmt(toks);
+            } else if self.peek(toks) == tok_lbrace() {
+                else_stmt = self.parse_block(toks);
+            }
+        }
+        self.alloc_stmt(stmt_if(), cond, then_blk, else_stmt, "")
+    }
+
+    pub fn parse_while_stmt(&mut self, toks: &TokenStream) -> i64 {
+        self.next();
+        let cond = self.parse_expr_no_struct(toks);
+        let body = self.parse_block(toks);
+        self.alloc_stmt(stmt_while(), cond, body, 0, "")
+    }
+
+    pub fn parse_return_stmt(&mut self, toks: &TokenStream) -> i64 {
+        self.next();
+        let mut val = -1;
+        if self.peek(toks) != tok_semi() && self.peek(toks) != tok_rbrace() && self.peek(toks) != 0 {
+            val = self.parse_expr(toks);
+        }
+        if self.peek(toks) == tok_semi() { self.next(); }
+        self.alloc_stmt(stmt_return(), val, 0, 0, "")
+    }
+
+    pub fn parse_expr_or_assign_stmt(&mut self, toks: &TokenStream) -> i64 {
+        let lhs = self.parse_expr(toks);
+        if self.peek(toks) == tok_eq() {
+            self.next();
+            let val = self.parse_expr(toks);
+            if self.peek(toks) == tok_semi() { self.next(); }
+            let k = self.expr_kind.get(lhs);
+            if k == expr_var() {
+                return self.alloc_stmt(stmt_assign(), val, 0, 0, self.expr_str.get(lhs));
+            }
+            if k == expr_field() {
+                return self.alloc_stmt(stmt_field_assign(), self.expr_a.get(lhs), val, 0, self.expr_str.get(lhs));
+            }
+        }
+        if self.peek(toks) == tok_semi() { self.next(); }
+        self.alloc_stmt(stmt_expr(), lhs, 0, 0, "")
+    }
+
+    pub fn parse_block(&mut self, toks: &TokenStream) -> i64 {
+        if self.peek(toks) != tok_lbrace() { return -1; }
+        self.next();
+        let mut head = -1;
+        let mut prev = -1;
+        while self.peek(toks) != tok_rbrace() && self.peek(toks) != 0 {
+            let before = self.pos;
+            let sid = self.parse_stmt(toks);
+            if sid != -1 {
+                if head == -1 {
+                    head = sid;
+                } else {
+                    self.link_stmt(prev, sid);
+                }
+                prev = sid;
+            }
+            if self.pos == before { self.next(); }
+        }
+        if self.peek(toks) == tok_rbrace() { self.next(); }
+        self.alloc_stmt(stmt_block(), head, 0, 0, "")
+    }
+
+    pub fn parse_stmt(&mut self, toks: &TokenStream) -> i64 {
+        let k = self.peek(toks);
+        if k == tok_let() { return self.parse_let_stmt(toks); }
+        if k == tok_if() { return self.parse_if_stmt(toks); }
+        if k == tok_while() { return self.parse_while_stmt(toks); }
+        if k == tok_return() { return self.parse_return_stmt(toks); }
+        if k == tok_lbrace() { return self.parse_block(toks); }
+        if k == tok_semi() { self.next(); return -1; }
+        self.parse_expr_or_assign_stmt(toks)
+    }
+}

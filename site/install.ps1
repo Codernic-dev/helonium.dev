@@ -103,7 +103,7 @@ try {
             $parent = Split-Path -Parent $ideDir
             if ((Test-Path $parent) -or $ideDir.EndsWith(".vscode\extensions")) {
                 New-Item -ItemType Directory -Force -Path $ideDir | Out-Null
-                $dest = Join-Path $ideDir "codernic.helonium-language-support-2.0.0"
+                $dest = Join-Path $ideDir "helonium.helonium-language-support-2.0.0"
                 if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
                 Copy-Item $VscodeSrc $dest -Recurse -Force
                 Write-Host "Installed Helonium IDE extension -> $dest"

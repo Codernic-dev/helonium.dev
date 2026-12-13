@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::emit_macho_hdrs::*;
+use domain::emit_macho_sha256::*;
+
+pub fn align16k(n: i64) -> i64 {
+    ((n + 16383) / 16384) * 16384
+}
+
+impl MachoBuf {
+    pub fn m_emit_hdr(&mut self, text_fsz: i64, sig_len: i64, linkoff: i64, code_sz: i64) {
+        self.m_u32(4277009103); self.m_u32(16777228); self.m_u32(0); self.m_u32(2);
+        self.m_u32(12); self.m_u32(640); self.m_u32(2097285); self.m_u32(0);
+        self.m_seg64_head("__PAGEZERO", 72, 0, 4294967296);
+        self.m_seg64_tail(0, 0, 0, 0);
+        self.m_seg64_head("__TEXT", 152, 4294967296, text_fsz);
+        self.m_seg64_tail(0, text_fsz, 5, 1);
+        self.m_text_sect(code_sz);
+        let data_vma = 4294967296 + text_fsz;
+        self.m_seg64_head("__DATA", 72, data_vma, 134217728);
+        self.m_seg64_tail(0, 0, 3, 0);
+        let link_vma = data_vma + 134217728;
+        self.m_seg64_head("__LINKEDIT", 72, link_vma, align16k(80 + sig_len));
+        self.m_seg64_tail(linkoff, 80 + sig_len, 1, 0);
+        self.m_dyn_cmds(linkoff, linkoff + 80, sig_len);
+        let pad = 1024 - self.buf.len();
+        self.m_zeros(pad);
+    }
+
+    pub fn m_emit_linkedit(&mut self) {
+        self.m_u32(0); self.m_u32(32); self.m_u32(48); self.m_u32(48);
+        self.m_u32(0); self.m_u32(1); self.m_u32(0); self.m_u32(0);
+        self.m_u32(3); self.m_u32(0); self.m_u32(0); self.m_u32(0);
+        self.m_u32(0); self.m_u32(0); self.m_u32(1);
+        self.buf.push(15); self.buf.push(1); self.buf.push(0); self.buf.push(0);
+        self.m_u64(4294968320);
+        self.buf.push(0); self.buf.push(95); self.buf.push(109); self.buf.push(97);
+        self.buf.push(105); self.buf.push(110); self.buf.push(0); self.buf.push(0);
+    }
+
+    pub fn m_emit_cd(&mut self, sig_off: i64, text_fsz: i64, n_pages: i64) {
+        let cd_len = 100 + n_pages * 32;
+        let sig_len = 20 + cd_len;
+        self.m_be32(4208856256); self.m_be32(sig_len); self.m_be32(1);
+        self.m_be32(0); self.m_be32(20);
+        self.m_be32(4208856066); self.m_be32(cd_len);
+        self.m_be32(132096); self.m_be32(131074);
+        self.m_be32(100); self.m_be32(88);
+        self.m_be32(0); self.m_be32(n_pages); self.m_be32(sig_off);
+        self.buf.push(32); self.buf.push(2); self.buf.push(0); self.buf.push(12);
+        self.m_be32(0); self.m_be32(0); self.m_be32(0); self.m_be32(0); self.m_be64(0);
+        self.m_be64(0); self.m_be64(text_fsz); self.m_be64(1);
+        self.m_cstr_pad("helo_bin", 12);
+    }
+
+    pub fn m_finish_bin(&mut self, code: &Bytes, res: &mut Bytes) {
+        let code_sz = code.len();
+        let text_fsz = align16k(1024 + code_sz);
+        let linkoff = text_fsz;
+        let sig_off = linkoff + 80;
+        let n_pages = (sig_off + 4095) / 4096;
+        let sig_len = 20 + 100 + n_pages * 32;
+        self.m_emit_hdr(text_fsz, sig_len, linkoff, code_sz);
+        let mut i = 0;
+        while i < code_sz { self.buf.push(code.get(i)); i = i + 1; }
+        self.m_zeros(text_fsz - (1024 + code_sz));
+        self.m_emit_linkedit();
+        self.m_emit_cd(sig_off, text_fsz, n_pages);
+        let total = self.buf.len();
+        let mut j = 0;
+        while j < total { res.push(self.buf.get(j)); j = j + 1; }
+        let mut ctx = sha256_ctx_new();
+        let mut pg = 0;
+        while pg < n_pages {
+            let start = pg * 4096;
+            let mut chunk = sig_off - start;
+            if chunk > 4096 { chunk = 4096; }
+            ctx.s256_hash_slice(&self.buf, start, chunk, res);
+            pg = pg + 1;
+        }
+    }
+}
+
+pub fn emit_macho64_bin(code: &Bytes, res: &mut Bytes) {
+    let mut mb = macho_buf_new();
+    mb.m_finish_bin(code, res);
+}

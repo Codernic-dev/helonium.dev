@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub struct RtOffsets {
+    pub code: Bytes, pub arena_patches: Vec<i64>, pub main_call_patch: i64,
+    pub off_alloc: i64, pub off_println_str: i64, pub off_println_i64: i64,
+    pub off_println_bool: i64, pub off_assert_eq: i64, pub off_str_eq: i64,
+    pub off_str_concat: i64, pub off_cli_argc: i64, pub off_cli_arg: i64,
+    pub off_bytes_new: i64, pub off_bytes_from_str: i64, pub off_bytes_len: i64,
+    pub off_bytes_push: i64, pub off_bytes_get: i64, pub off_bytes_set: i64,
+    pub off_bytes_to_utf8: i64, pub off_vec_new: i64, pub off_vec_len: i64,
+    pub off_vec_push: i64, pub off_vec_get: i64, pub off_vec_set: i64,
+    pub off_fs_exists: i64, pub off_fs_read_bytes: i64, pub off_fs_write_bytes: i64,
+}
+
+#[capabilities(pure)]
+pub fn new_rt_offsets() -> RtOffsets {
+    RtOffsets {
+        code: Bytes::new(), arena_patches: Vec::new(), main_call_patch: 0,
+        off_alloc: 0, off_println_str: 0, off_println_i64: 0, off_println_bool: 0,
+        off_assert_eq: 0, off_str_eq: 0, off_str_concat: 0, off_cli_argc: 0,
+        off_cli_arg: 0, off_bytes_new: 0, off_bytes_from_str: 0, off_bytes_len: 0,
+        off_bytes_push: 0, off_bytes_get: 0, off_bytes_set: 0, off_bytes_to_utf8: 0,
+        off_vec_new: 0, off_vec_len: 0, off_vec_push: 0, off_vec_get: 0,
+        off_vec_set: 0, off_fs_exists: 0, off_fs_read_bytes: 0, off_fs_write_bytes: 0,
+    }
+}
+
+#[capabilities(pure)]
+pub fn push16(code: &mut Bytes, val: i64) {
+    let mut v = val;
+    if v < 0 { v = v + 65536; }
+    code.push(v % 256); code.push((v / 256) % 256);
+}
+
+#[capabilities(pure)]
+pub fn push32(code: &mut Bytes, val: i64) {
+    let mut v = val;
+    if v < 0 { v = v + 4294967296; }
+    push16(&mut *code, v % 65536); push16(&mut *code, (v / 65536) % 65536);
+}
+
+#[capabilities(pure)]
+pub fn push64(code: &mut Bytes, val: i64) {
+    push32(&mut *code, val % 4294967296); push32(&mut *code, (val / 4294967296) % 4294967296);
+}
+
+#[capabilities(pure)]
+pub fn emit_mov_rax_arena(ctx: &mut RtOffsets) {
+    ctx.code.push(72); ctx.code.push(184); ctx.arena_patches.push(ctx.code.len()); push64(&mut ctx.code, 0);
+}
+
+#[capabilities(pure)]
+pub fn emit_call_rel(code: &mut Bytes, target_off: i64) {
+    let rel = target_off - (code.len() + 5);
+    code.push(232); push32(&mut *code, rel);
+}
+
+#[capabilities(pure)]
+pub fn emit_rt_start(ctx: &mut RtOffsets) {
+    emit_mov_rax_arena(&mut *ctx);
+    ctx.code.push(72); ctx.code.push(137); ctx.code.push(195); // mov rbx, rax
+    ctx.code.push(72); ctx.code.push(139); ctx.code.push(4); ctx.code.push(36); // mov rax, [rsp]
+    ctx.code.push(72); ctx.code.push(137); ctx.code.push(67); ctx.code.push(16); // mov [rbx+16], rax
+    ctx.code.push(72); ctx.code.push(141); ctx.code.push(68); ctx.code.push(36); ctx.code.push(8); // lea rax, [rsp+8]
+    ctx.code.push(72); ctx.code.push(137); ctx.code.push(67); ctx.code.push(24); // mov [rbx+24], rax
+    ctx.code.push(72); ctx.code.push(141); ctx.code.push(67); ctx.code.push(64); ctx.code.push(72); ctx.code.push(137); ctx.code.push(3);
+    ctx.code.push(72); ctx.code.push(131); ctx.code.push(228); ctx.code.push(240); // and rsp, -16
+    ctx.code.push(232); ctx.main_call_patch = ctx.code.len(); push32(&mut ctx.code, 0); // call main
+    ctx.code.push(72); ctx.code.push(137); ctx.code.push(199); ctx.code.push(184); ctx.code.push(60);
+    ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(15); ctx.code.push(5);
+}
+
+#[capabilities(pure)]
+pub fn emit_rt_alloc(ctx: &mut RtOffsets) {
+    ctx.off_alloc = ctx.code.len();
+    emit_mov_rax_arena(&mut *ctx);
+    ctx.code.push(72); ctx.code.push(137); ctx.code.push(193); ctx.code.push(72); ctx.code.push(139); ctx.code.push(1);
+    ctx.code.push(72); ctx.code.push(131); ctx.code.push(199); ctx.code.push(7); ctx.code.push(72); ctx.code.push(131); ctx.code.push(231); ctx.code.push(248);
+    ctx.code.push(72); ctx.code.push(141); ctx.code.push(20); ctx.code.push(56); ctx.code.push(72); ctx.code.push(137); ctx.code.push(17); ctx.code.push(195);
+}
+
+#[capabilities(pure)]
+pub fn emit_rt_println_str(ctx: &mut RtOffsets) {
+    ctx.off_println_str = ctx.code.len();
+    ctx.code.push(85); ctx.code.push(72); ctx.code.push(137); ctx.code.push(229); ctx.code.push(87); ctx.code.push(86);
+    ctx.code.push(72); ctx.code.push(137); ctx.code.push(242); ctx.code.push(72); ctx.code.push(137); ctx.code.push(254);
+    ctx.code.push(191); ctx.code.push(1); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(184); ctx.code.push(1); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(15); ctx.code.push(5);
+    ctx.code.push(106); ctx.code.push(10); ctx.code.push(72); ctx.code.push(137); ctx.code.push(230);
+    ctx.code.push(191); ctx.code.push(1); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(186); ctx.code.push(1); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(184); ctx.code.push(1); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(15); ctx.code.push(5);
+    ctx.code.push(88); ctx.code.push(94); ctx.code.push(95); ctx.code.push(72); ctx.code.push(137); ctx.code.push(236); ctx.code.push(93); ctx.code.push(195);
+}
+
+#[capabilities(pure)]
+pub fn emit_rt_println_i64(ctx: &mut RtOffsets) {
+    ctx.off_println_i64 = ctx.code.len();
+    ctx.code.push(85); ctx.code.push(72); ctx.code.push(137); ctx.code.push(229); ctx.code.push(72); ctx.code.push(131); ctx.code.push(236); ctx.code.push(32);
+    ctx.code.push(76); ctx.code.push(141); ctx.code.push(69); ctx.code.push(255); ctx.code.push(65); ctx.code.push(198); ctx.code.push(0); ctx.code.push(10);
+    ctx.code.push(72); ctx.code.push(137); ctx.code.push(248); ctx.code.push(69); ctx.code.push(49); ctx.code.push(201);
+    ctx.code.push(72); ctx.code.push(133); ctx.code.push(192); ctx.code.push(121); ctx.code.push(9); ctx.code.push(72); ctx.code.push(247); ctx.code.push(216);
+    ctx.code.push(65); ctx.code.push(185); ctx.code.push(1); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(65); ctx.code.push(186); ctx.code.push(10); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0);
+    ctx.code.push(73); ctx.code.push(255); ctx.code.push(200); ctx.code.push(49); ctx.code.push(210); ctx.code.push(73); ctx.code.push(247); ctx.code.push(242);
+    ctx.code.push(128); ctx.code.push(194); ctx.code.push(48); ctx.code.push(65); ctx.code.push(136); ctx.code.push(16); ctx.code.push(72); ctx.code.push(133); ctx.code.push(192); ctx.code.push(117); ctx.code.push(237);
+    ctx.code.push(69); ctx.code.push(133); ctx.code.push(201); ctx.code.push(116); ctx.code.push(7); ctx.code.push(73); ctx.code.push(255); ctx.code.push(200); ctx.code.push(65); ctx.code.push(198); ctx.code.push(0); ctx.code.push(45);
+    ctx.code.push(72); ctx.code.push(137); ctx.code.push(234); ctx.code.push(76); ctx.code.push(41); ctx.code.push(194); ctx.code.push(76); ctx.code.push(137); ctx.code.push(198);
+    ctx.code.push(191); ctx.code.push(1); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(184); ctx.code.push(1); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(15); ctx.code.push(5);
+    ctx.code.push(72); ctx.code.push(137); ctx.code.push(236); ctx.code.push(93); ctx.code.push(195);
+}
+
+#[capabilities(pure)]
+pub fn emit_rt_println_bool(ctx: &mut RtOffsets) {
+    ctx.off_println_bool = ctx.code.len();
+    ctx.code.push(72); ctx.code.push(133); ctx.code.push(255); ctx.code.push(116); ctx.code.push(21);
+    ctx.code.push(72); ctx.code.push(184); ctx.code.push(116); ctx.code.push(114); ctx.code.push(117); ctx.code.push(101); ctx.code.push(10); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0);
+    ctx.code.push(80); ctx.code.push(72); ctx.code.push(137); ctx.code.push(230); ctx.code.push(186); ctx.code.push(5); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(235); ctx.code.push(19);
+    ctx.code.push(72); ctx.code.push(184); ctx.code.push(102); ctx.code.push(97); ctx.code.push(108); ctx.code.push(115); ctx.code.push(101); ctx.code.push(10); ctx.code.push(0); ctx.code.push(0);
+    ctx.code.push(80); ctx.code.push(72); ctx.code.push(137); ctx.code.push(230); ctx.code.push(186); ctx.code.push(6); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0);
+    ctx.code.push(191); ctx.code.push(1); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(184); ctx.code.push(1); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(15); ctx.code.push(5); ctx.code.push(88); ctx.code.push(195);
+}
+
+#[capabilities(pure)]
+pub fn emit_rt_assert_eq(ctx: &mut RtOffsets) {
+    ctx.off_assert_eq = ctx.code.len();
+    ctx.code.push(72); ctx.code.push(57); ctx.code.push(247); ctx.code.push(116); ctx.code.push(12);
+    ctx.code.push(191); ctx.code.push(1); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0);
+    ctx.code.push(184); ctx.code.push(60); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(15); ctx.code.push(5); ctx.code.push(195);
+}
+
+#[capabilities(pure)]
+pub fn emit_rt_str_eq(ctx: &mut RtOffsets) {
+    ctx.off_str_eq = ctx.code.len();
+    ctx.code.push(72); ctx.code.push(57); ctx.code.push(206); ctx.code.push(117); ctx.code.push(25);
+    ctx.code.push(72); ctx.code.push(133); ctx.code.push(246); ctx.code.push(116); ctx.code.push(14);
+    ctx.code.push(72); ctx.code.push(137); ctx.code.push(241); ctx.code.push(72); ctx.code.push(137); ctx.code.push(254); ctx.code.push(72); ctx.code.push(137); ctx.code.push(215);
+    ctx.code.push(252); ctx.code.push(243); ctx.code.push(166); ctx.code.push(117); ctx.code.push(6);
+    ctx.code.push(184); ctx.code.push(1); ctx.code.push(0); ctx.code.push(0); ctx.code.push(0); ctx.code.push(195);
+    ctx.code.push(49); ctx.code.push(192); ctx.code.push(195);
+}
+
+#[capabilities(pure)]
+pub fn emit_rt_str_concat(ctx: &mut RtOffsets) {
+    ctx.off_str_concat = ctx.code.len();
+    ctx.code.push(83); ctx.code.push(65); ctx.code.push(84); ctx.code.push(65); ctx.code.push(85); ctx.code.push(65); ctx.code.push(86); ctx.code.push(65); ctx.code.push(87);
+    ctx.code.push(73); ctx.code.push(137); ctx.code.push(252); ctx.code.push(73); ctx.code.push(137); ctx.code.push(245); ctx.code.push(73); ctx.code.push(137); ctx.code.push(214); ctx.code.push(73); ctx.code.push(137); ctx.code.push(207);
+    ctx.code.push(76); ctx.code.push(137); ctx.code.push(239); ctx.code.push(76); ctx.code.push(1); ctx.code.push(255);
+    emit_call_rel(&mut ctx.code, ctx.off_alloc);
+    ctx.code.push(72); ctx.code.push(137); ctx.code.push(195); ctx.code.push(72); ctx.code.push(137); ctx.code.push(199); ctx.code.push(76); ctx.code.push(137); ctx.code.push(230); ctx.code.push(76); ctx.code.push(137); ctx.code.push(233);
+    ctx.code.push(252); ctx.code.push(243); ctx.code.push(164); ctx.code.push(76); ctx.code.push(137); ctx.code.push(246); ctx.code.push(76); ctx.code.push(137); ctx.code.push(249); ctx.code.push(243); ctx.code.push(164);
+    ctx.code.push(72); ctx.code.push(137); ctx.code.push(216); ctx.code.push(76); ctx.code.push(137); ctx.code.push(234); ctx.code.push(76); ctx.code.push(1); ctx.code.push(250);
+    ctx.code.push(65); ctx.code.push(95); ctx.code.push(65); ctx.code.push(94); ctx.code.push(65); ctx.code.push(93); ctx.code.push(65); ctx.code.push(92); ctx.code.push(91); ctx.code.push(195);
+}
+
+#[capabilities(pure)]
+pub fn emit_rt_core(ctx: &mut RtOffsets) {
+    emit_rt_start(&mut *ctx); emit_rt_alloc(&mut *ctx); emit_rt_println_str(&mut *ctx);
+    emit_rt_println_i64(&mut *ctx); emit_rt_println_bool(&mut *ctx); emit_rt_assert_eq(&mut *ctx);
+    emit_rt_str_eq(&mut *ctx); emit_rt_str_concat(&mut *ctx);
+}
+
+#[capabilities(pure)]
+

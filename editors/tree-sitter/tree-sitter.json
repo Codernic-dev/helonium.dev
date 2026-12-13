@@ -24,7 +24,7 @@
     "description": "Tree-sitter grammar and C parser for Helonium (.hl)",
     "authors": [
       {
-        "name": "Tadeop / Codernic"
+        "name": "Helonium Contributors"
       }
     ],
     "links": {

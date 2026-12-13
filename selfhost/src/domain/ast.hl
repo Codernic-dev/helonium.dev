@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::lexer::TokenStream;
+
+pub fn stmt_block() -> i64 { 1 }
+pub fn stmt_let() -> i64 { 2 }
+pub fn stmt_assign() -> i64 { 3 }
+pub fn stmt_field_assign() -> i64 { 4 }
+pub fn stmt_if() -> i64 { 5 }
+pub fn stmt_while() -> i64 { 6 }
+pub fn stmt_return() -> i64 { 7 }
+pub fn stmt_expr() -> i64 { 8 }
+
+pub fn expr_int() -> i64 { 1 }
+pub fn expr_str_lit() -> i64 { 2 }
+pub fn expr_bool() -> i64 { 3 }
+pub fn expr_var() -> i64 { 4 }
+pub fn expr_unary() -> i64 { 5 }
+pub fn expr_binop() -> i64 { 6 }
+pub fn expr_borrow() -> i64 { 7 }
+pub fn expr_call() -> i64 { 8 }
+pub fn expr_method_call() -> i64 { 9 }
+pub fn expr_path_call() -> i64 { 10 }
+pub fn expr_field() -> i64 { 11 }
+pub fn expr_struct_init() -> i64 { 12 }
+
+pub struct AstArena {
+    pub pos: i64,
+    pub uses: Vec<str>,
+    pub struct_names: Vec<str>,
+    pub struct_field_start: Vec<i64>,
+    pub struct_field_count: Vec<i64>,
+    pub field_names: Vec<str>,
+    pub port_names: Vec<str>,
+    pub port_impl_target: Vec<str>,
+    pub fn_names: Vec<str>,
+    pub fn_params_start: Vec<i64>,
+    pub fn_params_count: Vec<i64>,
+    pub param_names: Vec<str>,
+    pub param_is_str: Vec<i64>,
+    pub fn_ret_is_str: Vec<i64>,
+    pub fn_body_stmt: Vec<i64>,
+    pub fn_start_line: Vec<i64>,
+    pub fn_end_line: Vec<i64>,
+    pub stmt_kind: Vec<i64>,
+    pub stmt_a: Vec<i64>,
+    pub stmt_b: Vec<i64>,
+    pub stmt_c: Vec<i64>,
+    pub stmt_next: Vec<i64>,
+    pub stmt_str: Vec<str>,
+    pub expr_kind: Vec<i64>,
+    pub expr_a: Vec<i64>,
+    pub expr_b: Vec<i64>,
+    pub expr_c: Vec<i64>,
+    pub expr_str: Vec<str>,
+    pub call_args: Vec<i64>,
+    pub struct_init_vals: Vec<i64>,
+}
+
+impl AstArena {
+    pub fn new() -> AstArena {
+        AstArena {
+            pos: 0,
+            uses: Vec::new(),
+            struct_names: Vec::new(),
+            struct_field_start: Vec::new(),
+            struct_field_count: Vec::new(),
+            field_names: Vec::new(),
+            port_names: Vec::new(),
+            port_impl_target: Vec::new(),
+            fn_names: Vec::new(),
+            fn_params_start: Vec::new(),
+            fn_params_count: Vec::new(),
+            param_names: Vec::new(),
+            param_is_str: Vec::new(),
+            fn_ret_is_str: Vec::new(),
+            fn_body_stmt: Vec::new(),
+            fn_start_line: Vec::new(),
+            fn_end_line: Vec::new(),
+            stmt_kind: Vec::new(),
+            stmt_a: Vec::new(),
+            stmt_b: Vec::new(),
+            stmt_c: Vec::new(),
+            stmt_next: Vec::new(),
+            stmt_str: Vec::new(),
+            expr_kind: Vec::new(),
+            expr_a: Vec::new(),
+            expr_b: Vec::new(),
+            expr_c: Vec::new(),
+            expr_str: Vec::new(),
+            call_args: Vec::new(),
+            struct_init_vals: Vec::new(),
+        }
+    }
+
+    pub fn peek(&self, toks: &TokenStream) -> i64 {
+        if self.pos < toks.kinds.len() { toks.kinds.get(self.pos) } else { 0 }
+    }
+
+    pub fn next(&mut self) -> i64 {
+        let p = self.pos;
+        self.pos = self.pos + 1;
+        p
+    }
+
+    pub fn alloc_stmt(&mut self, kind: i64, a: i64, b: i64, c: i64, s: str) -> i64 {
+        let id = self.stmt_kind.len();
+        self.stmt_kind.push(kind);
+        self.stmt_a.push(a);
+        self.stmt_b.push(b);
+        self.stmt_c.push(c);
+        self.stmt_next.push(-1);
+        self.stmt_str.push(s);
+        id
+    }
+
+    pub fn link_stmt(&mut self, prev: i64, next: i64) {
+        if prev >= 0 && prev < self.stmt_next.len() {
+            self.stmt_next.set(prev, next);
+        }
+    }
+
+    pub fn alloc_expr(&mut self, kind: i64, a: i64, b: i64, c: i64, s: str) -> i64 {
+        let id = self.expr_kind.len();
+        self.expr_kind.push(kind);
+        self.expr_a.push(a);
+        self.expr_b.push(b);
+        self.expr_c.push(c);
+        self.expr_str.push(s);
+        id
+    }
+
+    pub fn add_port_impl(&mut self, port: str, target: str) {
+        self.port_names.push(port);
+        self.port_impl_target.push(target);
+    }
+}

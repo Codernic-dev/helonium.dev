@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub struct ElfEmitter {
+    pub bytes: Bytes,
+}
+
+pub fn new_elf_emitter() -> ElfEmitter {
+    ElfEmitter { bytes: Bytes::new() }
+}
+
+impl ElfEmitter {
+    pub fn emit_u16(&mut self, val: i64) {
+        self.bytes.push(val % 256);
+        self.bytes.push((val / 256) % 256);
+    }
+
+    pub fn emit_u32(&mut self, val: i64) {
+        self.emit_u16(val % 65536);
+        self.emit_u16((val / 65536) % 65536);
+    }
+
+    pub fn emit_u64(&mut self, val: i64) {
+        self.emit_u32(val % 4294967296);
+        self.emit_u32((val / 4294967296) % 4294967296);
+    }
+
+    pub fn emit_ehdr(&mut self, entry_vaddr: i64) {
+        self.bytes.push(127); self.bytes.push(69); self.bytes.push(76); self.bytes.push(70);
+        self.bytes.push(2); self.bytes.push(1); self.bytes.push(1); self.bytes.push(0);
+        let mut i = 0;
+        while i < 8 { self.bytes.push(0); i = i + 1; }
+        self.emit_u16(2);
+        self.emit_u16(62);
+        self.emit_u32(1);
+        self.emit_u64(entry_vaddr);
+        self.emit_u64(64);
+        self.emit_u64(0);
+        self.emit_u32(0);
+        self.emit_u16(64);
+        self.emit_u16(56);
+        self.emit_u16(1);
+        self.emit_u16(0);
+        self.emit_u16(0);
+        self.emit_u16(0);
+    }
+
+    pub fn emit_phdr(&mut self, filesz: i64, memsz: i64) {
+        self.emit_u32(1);
+        self.emit_u32(7);
+        self.emit_u64(0);
+        self.emit_u64(4194304);
+        self.emit_u64(4194304);
+        self.emit_u64(filesz);
+        self.emit_u64(memsz);
+        self.emit_u64(65536);
+    }
+
+    pub fn emit_header(&mut self, total_size: i64) {
+        let entry_vaddr = 4194304 + 120;
+        let filesz = total_size;
+        let memsz = total_size + 134217728;
+        self.emit_ehdr(entry_vaddr);
+        self.emit_phdr(filesz, memsz);
+    }
+}

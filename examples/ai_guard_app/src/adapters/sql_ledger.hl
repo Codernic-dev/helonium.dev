@@ -1,0 +1,48 @@
+// Production SQL Ledger Adapter backed by Helonium's embedded ACID `Db` engine.
+
+use ports::ledger::LedgerPort;
+
+pub struct SqliteLedgerAdapter {
+    pub db: Db,
+    pub tx_seq: i64,
+}
+
+impl SqliteLedgerAdapter {
+    pub fn open_in_memory() -> SqliteLedgerAdapter {
+        let mut db = Db::open(":memory:");
+        db.exec("CREATE TABLE ledger_tx (seq INT, tx_id TEXT, amount INT, risk INT)");
+        SqliteLedgerAdapter { db: db, tx_seq: 0 }
+    }
+
+    pub fn shutdown(self) {
+        self.db.close();
+    }
+}
+
+impl LedgerPort for SqliteLedgerAdapter {
+    pub fn record_tx(&mut self, tx_id: str, amount_cents: i64, risk_score: i64) -> i64 {
+        self.tx_seq += 1;
+        let sql = "INSERT INTO ledger_tx VALUES ("
+            + to_str(self.tx_seq)
+            + ", '"
+            + tx_id
+            + "', "
+            + to_str(amount_cents)
+            + ", "
+            + to_str(risk_score)
+            + ")";
+        self.db.exec(sql);
+        self.tx_seq
+    }
+
+    pub fn total_settled(&self) -> i64 {
+        let rows = self.db.query("SELECT amount FROM ledger_tx");
+        let mut sum = 0;
+        let mut i = 0;
+        while i < rows.len() {
+            sum += rows.get_i64(i, "amount");
+            i += 1;
+        }
+        sum
+    }
+}

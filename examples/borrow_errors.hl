@@ -1,0 +1,26 @@
+// Intentional Rust-style ownership & borrow errors caught in < 0.2 ms by `helo check`:
+
+struct Buffer {
+    len: i64,
+}
+
+fn drop_buf(b: Buffer) -> i64 {
+    b.len
+}
+
+fn main() {
+    // Error 1: mutating an immutable binding (`E0384`)
+    let x = 10;
+    x = 20;
+
+    // Error 2: mutable borrow while immutable borrow is still live (`E0502`)
+    let mut count = 42;
+    let r = &count;
+    let m = &mut count;
+    println(*r + *m);
+
+    // Error 3: use of moved value (`E0382`)
+    let buf = Buffer { len: 1024 };
+    let _n = drop_buf(buf);
+    println(buf.len);
+}

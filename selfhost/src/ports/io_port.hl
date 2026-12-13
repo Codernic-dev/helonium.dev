@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port CompilerIoPort {
+    fn read_file_bytes(&self, path: str) -> Bytes;
+    fn write_file_bytes(&mut self, path: str, data: &Bytes) -> bool;
+    fn file_exists(&self, path: str) -> bool;
+}

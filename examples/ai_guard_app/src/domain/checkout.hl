@@ -1,0 +1,62 @@
+// Pure Domain Layer (`[domain]`): Oracle `O304` strictly forbids any direct
+// filesystem, network, SQL `Db`, `AiModel`, or console I/O in this module!
+// Dependencies are injected exclusively through abstract `port` traits (`O305`).
+
+use ports::risk_ai::RiskAiPort;
+use ports::ledger::LedgerPort;
+
+#[derive(Copy, Json)]
+pub struct Decision {
+    pub approved: bool,
+    pub risk_score: i64,
+    pub fee_cents: i64,
+    pub ledger_seq: i64,
+}
+
+#[pure]
+pub fn compute_fee_cents(amount_cents: i64, risk_score: i64) -> i64
+    requires amount_cents > 0 && risk_score >= 0
+    ensures result >= 30
+{
+    let base_fee = 30 + (amount_cents * 2) / 100;
+    let risk_surcharge = risk_score * 3;
+    base_fee + risk_surcharge
+}
+
+pub service CheckoutService {
+    inject risk_ai: &RiskAiPort,
+    inject ledger: &mut LedgerPort,
+}
+
+impl CheckoutService {
+    pub fn process_order(&mut self, tx_id: str, memo: str, amount_cents: i64) -> Decision {
+        let risk = self.risk_ai.score_order(memo, amount_cents);
+        let fee = compute_fee_cents(amount_cents, risk);
+
+        if risk >= 70 {
+            return Decision {
+                approved: false,
+                risk_score: risk,
+                fee_cents: fee,
+                ledger_seq: 0,
+            };
+        }
+
+        let seq = self.ledger.record_tx(tx_id, amount_cents, risk);
+        Decision {
+            approved: true,
+            risk_score: risk,
+            fee_cents: fee,
+            ledger_seq: seq,
+        }
+    }
+
+    pub fn settled_volume(&self) -> i64 {
+        self.ledger.total_settled()
+    }
+}
+
+#[export]
+pub fn helo_default_fee_bps() -> i64 {
+    200
+}

@@ -1,0 +1,9 @@
+// Abstract AI Risk Scoring Port with Design-by-Contract invariants (`O402`).
+// Preconditions & postconditions declared here are automatically woven onto
+// BOTH production adapters (`src/adapters/`) AND test mocks (`mocks/*.mock.hl`)!
+
+pub port RiskAiPort {
+    fn score_order(&self, memo: str, amount_cents: i64) -> i64
+        requires amount_cents > 0 && memo.len() > 0
+        ensures result >= 0 && result <= 100;
+}

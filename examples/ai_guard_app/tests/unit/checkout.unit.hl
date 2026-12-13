@@ -1,0 +1,57 @@
+// Tier 1 Unit Test (`*.unit.hl`): Hermetic Zero-I/O verification (`O301` / `O306`).
+// Verifies pure business domain logic using deterministic mock doubles.
+
+use domain::checkout::Decision;
+use domain::checkout::CheckoutService;
+use domain::checkout::compute_fee_cents;
+use mocks::risk_ai::DeterministicRiskMock;
+use mocks::ledger::InMemoryLedgerMock;
+
+#[test]
+fn test_fee_calculation_pure() {
+    let fee_low = compute_fee_cents(1000, 10);
+    assert_eq(fee_low, 30 + 20 + 30);
+
+    let fee_high = compute_fee_cents(10000, 50);
+    assert_eq(fee_high, 30 + 200 + 150);
+
+    let schema = Decision::schema();
+    assert_eq(schema.contains("risk_score"), true);
+}
+
+#[test]
+fn test_checkout_approved_flow() {
+    let mock_ai = DeterministicRiskMock { forced_score: 15 };
+    let mut mock_ledger = InMemoryLedgerMock {
+        settled_cents: 0,
+        tx_count: 0,
+        last_tx_id: "",
+    };
+
+    let mut checkout = CheckoutService::wire(&mock_ai, &mut mock_ledger);
+    let decision = checkout.process_order("tx_unit_1", "Test order item", 5000);
+
+    assert_eq(decision.approved, true);
+    assert_eq(decision.risk_score, 15);
+    assert_eq(decision.ledger_seq, 1);
+    assert_eq(checkout.settled_volume(), 5000);
+    assert_eq(mock_ledger.last_tx_id, "tx_unit_1");
+}
+
+#[test]
+fn test_checkout_high_risk_rejection() {
+    let mock_ai = DeterministicRiskMock { forced_score: 80 };
+    let mut mock_ledger = InMemoryLedgerMock {
+        settled_cents: 0,
+        tx_count: 0,
+        last_tx_id: "",
+    };
+
+    let mut checkout = CheckoutService::wire(&mock_ai, &mut mock_ledger);
+    let decision = checkout.process_order("tx_unit_2", "Suspicious large transfer", 8000);
+
+    assert_eq(decision.approved, false);
+    assert_eq(decision.risk_score, 80);
+    assert_eq(decision.ledger_seq, 0);
+    assert_eq(checkout.settled_volume(), 0);
+}

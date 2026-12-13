@@ -47,7 +47,19 @@ In Helonium, architectural and security rules are checked automatically inside t
 | `O603` | Target Capability Check | Portability Pass | Block `wasm32-web` manifests declaring host-only `sys`/`ffi` capabilities |
 | `O701`–`O708` | Helonium UI Oracles | UI Oracle Pass | Enforce FSD layers (`O701`), brick reuse (`O702`), tokens (`O703`), pure views (`O704`), exhaustive state matches (`O705`), `A11yProps` (`O706`), export schema (`O707`), BLAKE3 file integrity (`O708`) |
 
-## Deep Dive: Static Proofs & Compliance Reports
+## Deep Dive: Configuring Budgets, Proofs & Compliance
+
+### Configuring Structural Limits (`helo.toml`)
+
+By default, Helonium enforces strict AI-hygiene bounds (`max_file_lines = 200`, `max_fn_lines = 40`, `max_nesting = 4`, `max_complexity = 16`, `max_params = 6`). Teams that need slightly larger modules or functions can adjust `O001` and `O002` per project in `helo.toml`, bounded by hard safety ceilings (`400` lines/file, `90` lines/fn):
+
+```toml
+name = "my_service"
+max_file_lines = 300   # configurable 1..=400 (default: 200)
+max_fn_lines = 60      # configurable 1..=90  (default: 40)
+```
+
+Setting `0` or exceeding the hard ceiling (`400` / `90`) triggers oracle `O000` so automated agents cannot silently disable structural limits.
 
 ### `O403` — Static Range & Collection Verification
 Using intervals derived from `requires` preconditions and branch conditions (`if idx < buf.len()`), Sema proves slice indexing and arithmetic bounds at compile time, reporting `O403` on provable out-of-bounds bugs and eliding redundant checks on proven paths. `smt_collections` extends this with `QF_UFLIA` proofs over `.len()`, `.is_empty()`, `.contains()`, and `.contains_key()`.

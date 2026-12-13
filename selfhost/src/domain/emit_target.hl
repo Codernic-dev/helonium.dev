@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::ast::AstArena;
+use domain::emit_x64::*;
+use domain::emit_arm64::*;
+
+pub fn emit_target_bin(ast: &AstArena, out_bin: &mut Bytes, arch_name: str) {
+    if arch_name == "macos-arm64" {
+        emit_program_macho_arm64(ast, out_bin);
+        return;
+    }
+    if arch_name == "linux-arm64" {
+        emit_program_elf_arm64(ast, out_bin);
+        return;
+    }
+    emit_program_elf64(ast, out_bin);
+}

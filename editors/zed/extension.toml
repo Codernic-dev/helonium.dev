@@ -3,7 +3,7 @@ name = "Helonium"
 description = "Helonium v2.0 (.hl) language support with Tree-sitter grammar and helo LSP."
 version = "2.0.0"
 schema_version = 1
-authors = ["Tadeop / Codernic"]
+authors = ["Helonium Contributors"]
 license = "Apache-2.0"
 repository = "https://github.com/Codernic-dev/helonium.dev"
 

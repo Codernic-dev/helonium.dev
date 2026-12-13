@@ -1,0 +1,18 @@
+{
+  "schema": "https://codernic.dev/schemas/manifest-v2.json",
+  "name": "ai_guard_app",
+  "version": "0.4.0",
+  "package_type": "software-package",
+  "features": [
+    "ockham"
+  ],
+  "capabilities": [
+    "fs",
+    "net",
+    "db",
+    "ffi",
+    "ai",
+    "sys",
+    "time"
+  ]
+}

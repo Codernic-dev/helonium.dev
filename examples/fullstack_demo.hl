@@ -1,0 +1,173 @@
+// Helonium v0.2 Fullstack Native Showcase: `impl` methods, `#[derive(Json)]`, `Vec<T>`, `cli`, `fs`,
+// embedded ACID SQL + KV `Db`, multi-core `spawn` + `Channel<T>`, and HTTP/1.1 Server + Client.
+
+#[capabilities(fs, db, net, ai)]
+#[derive(Json)]
+struct TaskPayload {
+    id: i64,
+    title: str,
+    priority: i64,
+    done: bool,
+}
+
+impl TaskPayload {
+    fn new(id: i64, title: str, priority: i64) -> TaskPayload {
+        TaskPayload { id: id, title: title, priority: priority, done: false }
+    }
+
+    fn mark_done(&mut self) {
+        self.done = true;
+    }
+
+    fn label(&self) -> str {
+        "#" + to_str(self.id) + " " + self.title + " (prio=" + to_str(self.priority) + ")"
+    }
+}
+
+#[derive(Json)]
+struct HealthStatus {
+    service: str,
+    env: str,
+    tasks_stored: i64,
+    ok: bool,
+}
+
+fn compute_digest_worker(worker_id: i64, rounds: i64, ch: Channel<i64>) -> i64 {
+    let mut acc = 0;
+    let mut i = 1;
+    while i <= rounds {
+        acc += worker_id * i;
+        i += 1;
+    }
+    ch.send(acc);
+    acc
+}
+
+fn api_client_scenario(base_url: str, item_json: str) -> i64 {
+    async::sleep_ms(5);
+    let r_post = http::post_json(base_url + "/api/tasks", item_json);
+    assert_eq(r_post.status(), 201);
+
+    let r_list = http::get(base_url + "/api/tasks?min_prio=5");
+    assert_eq(r_list.status(), 200);
+    let arr = json::parse(r_list.body());
+    assert_eq(arr.is_valid(), true);
+
+    let r_health = http::get(base_url + "/health");
+    assert_eq(r_health.status(), 200);
+    let h = json::parse(r_health.body());
+    assert_eq(h.get_bool("ok"), true);
+    arr.len()
+}
+
+fn seed_schema(db: &mut Db) {
+    db.exec("DROP TABLE IF EXISTS tasks");
+    db.exec("CREATE TABLE tasks (id INT, title TEXT, priority INT)");
+    db.exec("INSERT INTO tasks VALUES (1, 'Zero-LLVM ARM64/x64 Backend', 10)");
+    db.exec("INSERT INTO tasks VALUES (2, 'NLL Borrow Checker', 9)");
+    db.exec("INSERT INTO tasks VALUES (3, 'Draft Release Blog', 3)");
+}
+
+fn verify_fs_and_models(data_dir: str, env_name: str) -> TaskPayload {
+    fs::mkdir_all(data_dir);
+    let cfg_path = data_dir + "/config.json";
+    let mut cfg = json::object();
+    cfg.set_str("service", "helo-api");
+    cfg.set_str("env", env_name);
+    cfg.set_i64("schema_version", 2);
+    fs::write(cfg_path, cfg.stringify());
+    assert_eq(fs::exists(cfg_path), true);
+
+    let cfg_disk = json::parse(fs::read_to_string(cfg_path));
+    assert_eq(cfg_disk.get_str("service"), "helo-api");
+    assert_eq(cfg_disk.get_i64("schema_version"), 2);
+    fs::remove(cfg_path);
+
+    let mut item = TaskPayload::new(4, "Embedded SQL + HTTP Server", 10);
+    item.mark_done();
+    assert_eq(item.done, true);
+
+    let mut logs: Vec<str> = Vec::new();
+    logs.push("boot:" + env_name);
+    logs.push(item.label());
+    assert_eq(logs.len(), 2);
+    println("2. [impl + Vec + derive(Json)] " + logs.get(1) + " -> " + item.to_json());
+    item
+}
+
+fn serve_three_requests(srv: &Server, db: &mut Db, env_name: str) {
+    let mut handled = 0;
+    while handled < 3 {
+        let req = srv.accept();
+        let method = req.method();
+        let path = req.path();
+        if method == "POST" && path == "/api/tasks" {
+            let b = json::parse(req.body());
+            let sql = "INSERT INTO tasks VALUES (" + to_str(b.get_i64("id")) + ", '" + b.get_str("title") + "', " + to_str(b.get_i64("priority")) + ")";
+            db.exec(sql);
+            req.respond_json(201, "{\"inserted\":true}");
+        } else if method == "GET" && path == "/api/tasks" {
+            let rows = db.query_json("SELECT id, title, priority FROM tasks WHERE priority >= " + req.query("min_prio") + " ORDER BY priority DESC");
+            req.respond_json(200, rows);
+        } else {
+            let rows = db.query("SELECT id FROM tasks");
+            let status = HealthStatus { service: "helo-api", env: env_name, tasks_stored: rows.len(), ok: true };
+            req.respond_json(200, status.to_json());
+        }
+        handled += 1;
+    }
+}
+
+fn run_parallel_workers() -> i64 {
+    let ch: Channel<i64> = Channel::new();
+    let w1 = spawn(compute_digest_worker(2, 100, ch));
+    let w2 = spawn(compute_digest_worker(3, 100, ch));
+    let msg_sum = ch.recv() + ch.recv();
+    let joined = w1.await() + w2.await();
+    assert_eq(msg_sum, 25250);
+    assert_eq(joined, 25250);
+    joined
+}
+
+fn verify_db_persistence(db_path: str, env_name: str) {
+    let reopened = Db::open(db_path);
+    assert_eq(reopened.kv_get("active_env"), env_name);
+    let rows = reopened.query("SELECT id, title FROM tasks ORDER BY id ASC");
+    assert_eq(rows.len(), 4);
+    assert_eq(rows.get_str(3, "title"), "Embedded SQL + HTTP Server");
+    reopened.close();
+    fs::remove(db_path);
+}
+
+fn main() {
+    let t0 = async::now_ms();
+    let env_name = cli::flag_or("--env", "dev");
+    let port = cli::flag_or("--port", "18942");
+    println("=== Helonium v0.2 Fullstack Runtime Showcase ===");
+    println("1. [cli + fs + json] Environment = " + env_name);
+
+    let data_dir = "examples/.demo_runtime";
+    let item = verify_fs_and_models(data_dir, env_name);
+    let db_path = data_dir + "/fullstack.helodb";
+    let mut db = Db::open(db_path);
+    db.kv_set("active_env", env_name);
+    assert_eq(db.kv_get("active_env"), env_name);
+    seed_schema(&mut db);
+
+    let joined = run_parallel_workers();
+    println("3. [async + Channel] Parallel native worker sum = " + to_str(joined));
+
+    let addr = "127.0.0.1:" + port;
+    let srv = Server::bind(addr);
+    let client_task = spawn(api_client_scenario("http://" + addr, item.to_json()));
+    serve_three_requests(&srv, &mut db, env_name);
+    let count = client_task.await();
+    assert_eq(count, 3);
+    srv.close();
+    db.close();
+
+    verify_db_persistence(db_path, env_name);
+    let elapsed = async::now_ms() - t0;
+    println("4. [http + Db] Served 3 HTTP/1.1 requests + verified disk persistence (" + to_str(count) + " high-priority rows) in " + to_str(elapsed) + " ms!");
+    println("ALL HELONIUM v0.2 FULLSTACK CHECKS PASSED!");
+}

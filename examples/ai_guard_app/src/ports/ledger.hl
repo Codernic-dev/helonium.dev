@@ -1,0 +1,10 @@
+// Abstract Settlement Ledger Port with Design-by-Contract invariants.
+
+pub port LedgerPort {
+    fn record_tx(&mut self, tx_id: str, amount_cents: i64, risk_score: i64) -> i64
+        requires amount_cents > 0 && risk_score >= 0
+        ensures result >= 1;
+
+    fn total_settled(&self) -> i64
+        ensures result >= 0;
+}

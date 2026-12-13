@@ -2,8 +2,8 @@
   "name": "helonium",
   "displayName": "Helonium",
   "version": "2.0.0",
-  "description": "Full language recognition, authoring rules, Oracle compliance, LSP, Tree-sitter, and DNA/RLVR workflow support for Helonium (.hl).",
-  "author": "Tadeop / Codernic",
+  "description": "Full language recognition, authoring rules, Oracle compliance, LSP, Tree-sitter, and AI workflow support for Helonium (.hl).",
+  "author": "Helonium Contributors",
   "suggestedPrompts": [
     "Write a pure Helonium service with port contracts and unit tests passing helo oracle",
     "Verify this .hl module with helo check --json and resolve any ?? typed holes",

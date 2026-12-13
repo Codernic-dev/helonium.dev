@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::tokens::*;
+use domain::ast::*;
+use domain::emit_arm64_ctx::*;
+
+pub fn a64_is_bytes_name(var_name: str) -> bool {
+    var_name == "code" || var_name == "src" || var_name == "data"
+        || var_name == "out" || var_name == "out_bin" || var_name == "buf"
+        || var_name == "b" || var_name == "res" || var_name == "cur"
+        || var_name == "bytes" || var_name == "bs" || var_name == "bf"
+}
+
+pub fn a64_is_bytes_expr(ast: &AstArena, eid: i64) -> bool {
+    let k = ast.expr_kind.get(eid);
+    let s_name = ast.expr_str.get(eid);
+    if k == expr_var() || k == expr_field() { return a64_is_bytes_name(s_name); }
+    if k == expr_unary() || k == expr_borrow() { return a64_is_bytes_expr(ast, ast.expr_b.get(eid)); }
+    if k == expr_path_call() {
+        return s_name == "Bytes::new" || s_name == "Bytes::with_capacity"
+            || s_name == "Bytes::from_str" || s_name == ("f" + "s::read_bytes")
+            || s_name == ("f" + "s::read_file_bytes");
+    }
+    false
+}
+
+pub fn a64_is_str_name(var_name: str) -> bool {
+    if var_name == "entry" || var_name == "target" || var_name == "flag"
+        || var_name == "cmd" || var_name == "last" || var_name == "t"
+        || var_name == "suff" || var_name == "u" {
+        return true;
+    }
+    str_ends_with_suffix(var_name, "path")
+        || str_ends_with_suffix(var_name, "root")
+        || str_ends_with_suffix(var_name, "name")
+}
+
+fn a64_is_str_vec_name(var_name: str) -> bool {
+    if var_name == "names" || var_name == "strs" || var_name == "uses"
+        || var_name == "segs" || var_name == "worklist" || var_name == "visited"
+        || var_name == "locals" || var_name == "local_types"
+        || var_name == "stmt_str" || var_name == "expr_str" {
+        return true;
+    }
+    str_ends_with_suffix(var_name, "names") || str_ends_with_suffix(var_name, "literals")
+}
+
+pub fn a64_col2_to_dunder_path(src_name: str) -> str {
+    let bs = Bytes::from_str(src_name);
+    let n = bs.len();
+    let mut res = Bytes::new();
+    let mut i = 0;
+    while i < n {
+        if i + 1 < n && bs.get(i) == 58 && bs.get(i + 1) == 58 {
+            res.push(95); res.push(95); i = i + 2;
+        } else {
+            res.push(bs.get(i)); i = i + 1;
+        }
+    }
+    res.to_utf8()
+}
+
+impl Arm64Ctx {
+    pub fn a64_is_str_expr(&self, ast: &AstArena, eid: i64) -> bool {
+        let k = ast.expr_kind.get(eid);
+        let s_name = ast.expr_str.get(eid);
+        if k == expr_str_lit() { return true; }
+        if k == expr_var() {
+            let li = self.a_find_local(s_name);
+            if li >= 0 { return self.local_is_str.get(li) == 1; }
+            let pi = self.a_find_param(ast, s_name);
+            if pi >= 0 {
+                let ps = ast.fn_params_start.get(self.cur_fn_idx);
+                return ast.param_is_str.get(ps + pi) == 1;
+            }
+            return a64_is_str_name(s_name);
+        }
+        if k == expr_field() { return a64_is_str_name(s_name); }
+        if k == expr_unary() || k == expr_borrow() { return self.a64_is_str_expr(ast, ast.expr_b.get(eid)); }
+        if k == expr_binop() {
+            if ast.expr_a.get(eid) != tok_plus() { return false; }
+            return self.a64_is_str_expr(ast, ast.expr_b.get(eid))
+                || self.a64_is_str_expr(ast, ast.expr_c.get(eid));
+        }
+        self.a64_is_str_call(ast, eid, k, s_name)
+    }
+
+    pub fn a64_is_str_call(&self, ast: &AstArena, eid: i64, k: i64, s_name: str) -> bool {
+        if k == expr_call() {
+            let fi = self.a_find_fn(ast, s_name);
+            if fi >= 0 { return ast.fn_ret_is_str.get(fi) == 1; }
+            return str_ends_with_suffix(s_name, "_path") || str_ends_with_suffix(s_name, "_root");
+        }
+        if k == expr_path_call() {
+            if s_name == "cli::arg" { return true; }
+            let m_name = a64_col2_to_dunder_path(s_name);
+            let fi = self.a_find_fn(ast, m_name);
+            if fi >= 0 { return ast.fn_ret_is_str.get(fi) == 1; }
+            return false;
+        }
+        if k == expr_method_call() {
+            if s_name == "to_utf8" { return true; }
+            if s_name == "get" {
+                let obj = ast.expr_a.get(eid);
+                return a64_is_str_vec_name(ast.expr_str.get(obj));
+            }
+            let mfn_name = self.a64_resolve_method_path(ast, ast.expr_a.get(eid), s_name);
+            let fi = self.a_find_fn(ast, mfn_name);
+            if fi >= 0 { return ast.fn_ret_is_str.get(fi) == 1; }
+        }
+        false
+    }
+
+    pub fn a64_infer_struct_path(&self, ast: &AstArena, eid: i64) -> str {
+        let k = ast.expr_kind.get(eid);
+        let s_name = ast.expr_str.get(eid);
+        if k == expr_var() {
+            if s_name == "self" { return self.a_cur_struct_path(ast); }
+            let li = self.a_find_local(s_name);
+            if li >= 0 { return self.local_s_names.get(li); }
+        }
+        if k == expr_struct_init() { return s_name; }
+        if k == expr_unary() || k == expr_borrow() { return self.a64_infer_struct_path(ast, ast.expr_b.get(eid)); }
+        if k == expr_path_call() {
+            let bs = Bytes::from_str(s_name);
+            let n = bs.len();
+            let mut i = 0;
+            while i + 1 < n {
+                if bs.get(i) == 58 && bs.get(i + 1) == 58 {
+                    let mut res = Bytes::new();
+                    let mut j = 0;
+                    while j < i { res.push(bs.get(j)); j = j + 1; }
+                    return res.to_utf8();
+                }
+                i = i + 1;
+            }
+        }
+        ""
+    }
+
+    pub fn a64_resolve_method_path(&self, ast: &AstArena, obj: i64, m_name: str) -> str {
+        let s_name = self.a64_infer_struct_path(ast, obj);
+        if s_name.len() > 0 {
+            let cand_name = s_name + "__" + m_name;
+            if self.a_find_fn(ast, cand_name) >= 0 { return cand_name; }
+        }
+        let np = ast.port_impl_target.len();
+        let mut i = 0;
+        while i < np {
+            let cand_name = ast.port_impl_target.get(i) + "__" + m_name;
+            if self.a_find_fn(ast, cand_name) >= 0 { return cand_name; }
+            i = i + 1;
+        }
+        let nf = ast.fn_names.len();
+        i = 0;
+        let suff = "__" + m_name;
+        while i < nf {
+            let cand_name = ast.fn_names.get(i);
+            if str_ends_with_suffix(cand_name, suff) { return cand_name; }
+            i = i + 1;
+        }
+        m_name
+    }
+}

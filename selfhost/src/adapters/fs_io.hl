@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::io_port::CompilerIoPort;
+
+#[capabilities(fs)]
+pub struct FsCompilerIo {}
+
+impl CompilerIoPort for FsCompilerIo {
+    pub fn read_file_bytes(&self, path: str) -> Bytes {
+        fs::read_bytes(path)
+    }
+
+    pub fn write_file_bytes(&mut self, path: str, data: &Bytes) -> bool {
+        fs::write_bytes(path, data)
+    }
+
+    pub fn file_exists(&self, path: str) -> bool {
+        fs::exists(path)
+    }
+}

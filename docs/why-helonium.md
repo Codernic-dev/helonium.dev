@@ -14,8 +14,7 @@ Modern software faces three recurring problems: codebases growing into unmaintai
 
 Without machine-enforced structure, fast iteration often leaves behind huge files, empty stubs, and suppressed warnings (`#[allow]`, `eslint-disable`). Helonium turns maintainability into **hard compiler rules**:
 
-- **File Length Limit (`O001`)**: Every source file stays `<= 200` lines.
-- **Function Length Limit (`O002`)**: Every function stays `<= 40` lines with shallow nesting.
+- **File & Function Size Limits (`O001`, `O002`)**: Default `<= 200` lines/file and `<= 40` lines/fn, **configurable per project in `helo.toml`** (`1..=400` and `1..=90`)—so teams can adapt limits without opening the door to unbounded 2,000-line monoliths.
 - **Zero-Stub & Anti-Suppression Rules (`O101`, `O201`–`O203`)**: Suppressing checks, `todo!()`, empty bodies, and dummy adapter returns halt compilation immediately.
 - **Explicit Work-in-Progress with Typed Holes (`??`)**: Instead of faking implementations, write `??`. Type checking reports `E0901` with the expected type and every in-scope variable.
 

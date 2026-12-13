@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::ast::*;
+use domain::emit_arm64_enc::*;
+use domain::emit_arm64_ctx::*;
+use domain::emit_arm64_rt::*;
+use domain::emit_arm64_rt_vec::*;
+use domain::emit_arm64_rt_io::*;
+use domain::emit_arm64_stmt::*;
+use domain::emit_macho_hdrs::*;
+use domain::emit_macho64::*;
+
+impl Arm64Ctx {
+    pub fn a64_compile_all(&mut self, ast: &AstArena, base_va: i64, code_voff: i64) {
+        emit_arm64_rt_core(self);
+        emit_arm64_rt_vec(self);
+        emit_arm64_rt_io(self);
+        let nf = ast.fn_names.len();
+        let mut i = 0;
+        while i < nf {
+            self.a64_compile_fn(ast, i);
+            i = i + 1;
+        }
+        while (self.code.len() % 16) != 0 { self.code.push(0); }
+        let ro_off = self.code.len();
+        let nd = self.data.len();
+        i = 0;
+        while i < nd { self.code.push(self.data.get(i)); i = i + 1; }
+        self.a64_patch_all(base_va, code_voff, ro_off);
+    }
+
+    pub fn a64_patch_all(&mut self, base_va: i64, code_voff: i64, ro_off: i64) {
+        let nf = self.fix_offs.len();
+        let mut i = 0;
+        while i < nf {
+            let off = self.fix_offs.get(i);
+            let soff = self.a_find_sym(self.fix_names.get(i));
+            if soff >= 0 { a_patch_b(&mut self.code, off, soff); }
+            i = i + 1;
+        }
+        let nl = self.lit_offs.len();
+        i = 0;
+        while i < nl {
+            let l_off = self.lit_offs.get(i);
+            let r_off = self.lit_roffs.get(i);
+            a_patch_adrp(&mut self.code, l_off, 0, base_va + code_voff + l_off, base_va + code_voff + ro_off + r_off);
+            i = i + 1;
+        }
+        let mut arena_va = 4194304 + ((120 + self.code.len() + 63) / 64) * 64;
+        if self.is_mac == 1 { arena_va = 4294967296 + align16k(1024 + self.code.len()); }
+        a_patch_adrp(&mut self.code, self.arena_fix_off, 28, base_va + code_voff + self.arena_fix_off, arena_va);
+    }
+}
+
+fn a64_emit_elf_hdr(out_bin: &mut Bytes, code_sz: i64) {
+    let mut mb = macho_buf_new();
+    let filesz = 120 + code_sz;
+    mb.buf.push(127); mb.buf.push(69); mb.buf.push(76); mb.buf.push(70);
+    mb.buf.push(2); mb.buf.push(1); mb.buf.push(1); mb.buf.push(0);
+    mb.m_u64(0);
+    mb.buf.push(2); mb.buf.push(0); mb.buf.push(183); mb.buf.push(0);
+    mb.m_u32(1); mb.m_u64(4194304 + 120); mb.m_u64(64); mb.m_u64(0);
+    mb.m_u32(0);
+    mb.buf.push(64); mb.buf.push(0); mb.buf.push(56); mb.buf.push(0);
+    mb.buf.push(1); mb.buf.push(0); mb.buf.push(0); mb.buf.push(0);
+    mb.buf.push(0); mb.buf.push(0); mb.buf.push(0); mb.buf.push(0);
+    mb.m_u32(1); mb.m_u32(7); mb.m_u64(0);
+    mb.m_u64(4194304); mb.m_u64(4194304);
+    mb.m_u64(filesz); mb.m_u64(filesz + 134217728); mb.m_u64(4096);
+    let mut i = 0;
+    while i < 120 { out_bin.push(mb.buf.get(i)); i = i + 1; }
+}
+
+pub fn emit_program_macho_arm64(ast: &AstArena, out_bin: &mut Bytes) {
+    let mut ctx = arm64_ctx_new(1);
+    ctx.a64_compile_all(ast, 4294967296, 1024);
+    emit_macho64_bin(&ctx.code, out_bin);
+}
+
+pub fn emit_program_elf_arm64(ast: &AstArena, out_bin: &mut Bytes) {
+    let mut ctx = arm64_ctx_new(0);
+    ctx.a64_compile_all(ast, 4194304, 120);
+    a64_emit_elf_hdr(out_bin, ctx.code.len());
+    let n = ctx.code.len();
+    let mut i = 0;
+    while i < n { out_bin.push(ctx.code.get(i)); i = i + 1; }
+}

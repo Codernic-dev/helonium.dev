@@ -1,0 +1,82 @@
+// Helonium (`helo`) — Rust syntax & safety, sub-millisecond native compilation!
+
+#[derive(Copy)]
+struct Vec2 {
+    x: i64,
+    y: i64,
+}
+
+// Non-Copy struct: has true Rust Move Semantics!
+struct Account {
+    id: i64,
+    balance: i64,
+}
+
+enum TxResult {
+    Success(i64),
+    InsufficientFunds(i64),
+    Locked,
+}
+
+fn dot(a: Vec2, b: Vec2) -> i64 {
+    a.x * b.x + a.y * b.y
+}
+
+fn withdraw(acc: &mut Account, amount: i64) -> TxResult {
+    if acc.balance >= amount {
+        acc.balance -= amount;
+        TxResult::Success(acc.balance)
+    } else {
+        TxResult::InsufficientFunds(amount - acc.balance)
+    }
+}
+
+fn consume_account(acc: Account) -> i64 {
+    acc.balance
+}
+
+fn fib(n: i64) -> i64 {
+    if n <= 1 {
+        n
+    } else {
+        fib(n - 1) + fib(n - 2)
+    }
+}
+
+fn test_accounts() {
+    let mut acc = Account { id: 1, balance: 500 };
+    let snap1 = &acc;
+    let snap2 = &acc;
+    assert_eq(snap1.balance + snap2.balance, 1000);
+
+    let res = withdraw(&mut acc, 180);
+    let remaining = match res {
+        TxResult::Success(rem) => rem,
+        TxResult::InsufficientFunds(missing) => -missing,
+        TxResult::Locked => 0,
+    };
+    assert_eq(remaining, 320);
+
+    let final_bal = consume_account(acc);
+    println("Account final balance after move =");
+    println(final_bal);
+}
+
+fn main() {
+    println("=== Helonium Native Execution ===");
+
+    let v1 = Vec2 { x: 3, y: 4 };
+    let v2 = Vec2 { x: 10, y: 20 };
+    let d = dot(v1, v2);
+    assert_eq(d, 110);
+    println("dot(v1, v2) =");
+    println(d);
+
+    test_accounts();
+
+    let f20 = fib(20);
+    assert_eq(f20, 6765);
+    println("fib(20) =");
+    println(f20);
+    println(true);
+}

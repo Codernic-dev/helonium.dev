@@ -1,0 +1,20 @@
+// Dedicated Ledger Mock (`*.mock.hl`) for deterministic, zero-I/O unit testing of `CheckoutService`.
+
+use ports::ledger::LedgerPort;
+
+pub mock InMemoryLedgerMock for LedgerPort {
+    pub settled_cents: i64,
+    pub tx_count: i64,
+    pub last_tx_id: str,
+
+    pub fn record_tx(&mut self, tx_id: str, amount_cents: i64, _risk_score: i64) -> i64 {
+        self.tx_count += 1;
+        self.settled_cents += amount_cents;
+        self.last_tx_id = tx_id;
+        self.tx_count
+    }
+
+    pub fn total_settled(&self) -> i64 {
+        self.settled_cents
+    }
+}

@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::collections::{HashMap, HashSet};
+
+use super::cfg::{inst_def, push_uses};
+use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
+
+fn is_hoistable_pure(inst: &Inst) -> bool {
+    match inst {
+        Inst::ConstInt { .. }
+        | Inst::ConstStrPtr { .. }
+        | Inst::UnOp { .. }
+        | Inst::FloatBinOp { .. }
+        | Inst::FloatUnOp { .. }
+        | Inst::Float32BinOp { .. }
+        | Inst::FloatCast { .. }
+        | Inst::IntCast { .. } => true,
+        Inst::BinOp { op, .. } => !matches!(op, IrBinOp::Div | IrBinOp::Rem),
+        _ => false,
+    }
+}
+
+fn find_inner_loops(insts: &[Inst]) -> Vec<(usize, usize)> {
+    let mut lbl_pos = HashMap::new();
+    for (i, inst) in insts.iter().enumerate() {
+        if let Inst::Label(l) = *inst {
+            lbl_pos.insert(l, i);
+        }
+    }
+    let mut loops = Vec::new();
+    for (i, inst) in insts.iter().enumerate() {
+        if let Inst::Jump(target) = *inst {
+            if let Some(&start) = lbl_pos.get(&target) {
+                if start < i && !has_inner_label(&insts[start + 1..i], target) {
+                    loops.push((start, i));
+                }
+            }
+        }
+    }
+    loops
+}
+
+fn has_inner_label(slice: &[Inst], target: LabelId) -> bool {
+    slice.iter().any(|ins| matches!(*ins, Inst::Label(l) if l == target))
+}
+
+fn collect_invariant_indices(slice: &[Inst], global_defs: &HashMap<VReg, usize>) -> Vec<usize> {
+    let mut hoisted: HashSet<usize> = HashSet::new();
+    let mut uses = Vec::new();
+    loop {
+        let mut changed = false;
+        let loop_defs: HashSet<VReg> = slice.iter().enumerate()
+            .filter(|(idx, _)| !hoisted.contains(idx))
+            .filter_map(|(_, ins)| inst_def(ins))
+            .collect();
+        for (idx, ins) in slice.iter().enumerate() {
+            if idx == 0 || hoisted.contains(&idx) || !is_hoistable_pure(ins) { continue; }
+            let Some(d) = inst_def(ins) else { continue; };
+            if global_defs.get(&d).copied().unwrap_or(0) != 1 { continue; }
+            uses.clear();
+            push_uses(ins, &mut uses);
+            if uses.iter().all(|u| !loop_defs.contains(u)) && !used_before_idx(slice, d, idx) {
+                hoisted.insert(idx);
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+    let mut out: Vec<usize> = hoisted.into_iter().collect();
+    out.sort_unstable();
+    out
+}
+
+fn used_before_idx(slice: &[Inst], v: VReg, idx: usize) -> bool {
+    let mut uses = Vec::new();
+    for ins in &slice[..idx] {
+        uses.clear();
+        push_uses(ins, &mut uses);
+        if uses.contains(&v) { return true; }
+    }
+    false
+}
+
+fn preheader_insert_pos(insts: &[Inst], start: usize, end: usize) -> Option<usize> {
+    let Inst::Label(hdr) = insts[start] else { return None; };
+    let has_fallthrough_jump = start > 0 && matches!(insts[start - 1], Inst::Jump(l) if l == hdr);
+    let insert_pos = if has_fallthrough_jump { start - 1 } else { start };
+    for (i, ins) in insts.iter().enumerate() {
+        if (i >= start && i <= end) || i == insert_pos { continue; }
+        let targets_hdr = match *ins {
+            Inst::Jump(l) => l == hdr,
+            Inst::Branch { then_lbl, else_lbl, .. } => then_lbl == hdr || else_lbl == hdr,
+            _ => false,
+        };
+        if targets_hdr { return None; }
+    }
+    Some(insert_pos)
+}
+
+pub fn run_licm(func: &mut IrFunc) {
+    let loops = find_inner_loops(&func.insts);
+    if loops.is_empty() { return; }
+    let mut global_defs: HashMap<VReg, usize> = HashMap::new();
+    for ins in &func.insts {
+        if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; }
+    }
+    let (start, end) = loops[0];
+    let Some(insert_pos) = preheader_insert_pos(&func.insts, start, end) else { return; };
+    let inv = collect_invariant_indices(&func.insts[start..=end], &global_defs);
+    if inv.is_empty() { return; }
+    let inv_set: HashSet<usize> = inv.iter().map(|&rel| start + rel).collect();
+    let mut out = Vec::with_capacity(func.insts.len());
+    out.extend_from_slice(&func.insts[..insert_pos]);
+    for &idx in &inv {
+        out.push(func.insts[start + idx].clone());
+    }
+    for (i, ins) in func.insts.iter().enumerate().skip(insert_pos) {
+        if !inv_set.contains(&i) {
+            out.push(ins.clone());
+        }
+    }
+    func.insts = out;
+}

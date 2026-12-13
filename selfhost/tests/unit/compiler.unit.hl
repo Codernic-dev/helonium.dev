@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::compiler_svc::SelfCompilerService;
+use mocks::mem_io::MockCompilerIo;
+
+#[test]
+fn test_compiler_unit_mock_build() {
+    let mut mock_io = MockCompilerIo {
+        last_path: "",
+        write_count: 0,
+        last_written_len: 0,
+    };
+    let mut compiler = SelfCompilerService::wire(&mut mock_io);
+    let code = compiler.build("test_app.hl", "out.bin");
+    assert_eq(code, 0);
+    assert_eq(mock_io.write_count, 1);
+    assert_eq(mock_io.last_written_len > 120, true);
+}
+
+#[test]
+fn test_compiler_unit_oracle_bounds() {
+    let mut mock_io = MockCompilerIo {
+        last_path: "",
+        write_count: 0,
+        last_written_len: 0,
+    };
+    let mut compiler = SelfCompilerService::wire(&mut mock_io);
+    let check_res = compiler.check("");
+    assert_eq(check_res != 0, true);
+}

@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::emit_elf64::*;
+use domain::emit_x64_rt::*;
+use domain::emit_x64_rt_io::*;
+use domain::ast::*;
+use domain::emit_x64_ctx::*;
+use domain::emit_x64_stmt::*;
+
+#[capabilities(pure)]
+pub fn compile_function(ctx: &mut CodeCtx, ast: &AstArena, fn_idx: i64) {
+    ctx.rt.code.push(85); ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(229);
+    ctx.locals = Vec::new(); ctx.local_types = Vec::new();
+    ctx.local_is_param = Vec::new(); ctx.local_param_idx = Vec::new();
+    ctx.local_slot = Vec::new(); ctx.num_locals = 0;
+    let pstart = ast.fn_params_start.get(fn_idx);
+    let pcnt = ast.fn_params_count.get(fn_idx);
+    let mut i = 0;
+    while i < pcnt {
+        let pname = ast.param_names.get(pstart + i);
+        let is_str = ast.param_is_str.get(pstart + i);
+        ctx.locals.push(pname);
+        let mut pty = "";
+        if is_str == 1 { pty = "str"; }
+        ctx.local_types.push(pty);
+        ctx.local_is_param.push(1);
+        ctx.local_param_idx.push(i);
+        ctx.local_slot.push(0);
+        i = i + 1;
+    }
+    let body = ast.fn_body_stmt.get(fn_idx);
+    let total_locals = count_stmt_locals(ast, body);
+    if total_locals > 0 {
+        ctx.rt.code.push(72); ctx.rt.code.push(129); ctx.rt.code.push(236);
+        push32(&mut ctx.rt.code, total_locals * 16);
+    }
+    compile_stmt(&mut *ctx, ast, body);
+    let fname = ast.fn_names.get(fn_idx);
+    if fname == "main" {
+        ctx.rt.code.push(49); ctx.rt.code.push(192); ctx.rt.code.push(49); ctx.rt.code.push(210);
+    }
+    ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(236); ctx.rt.code.push(93); ctx.rt.code.push(195);
+}
+
+#[capabilities(pure)]
+pub fn patch_fn_calls(ctx: &mut CodeCtx, names: &Vec<str>, offsets: &Vec<i64>) {
+    let mut k = 0;
+    while k < ctx.fn_fixup_code_pos.len() {
+        let cpos = ctx.fn_fixup_code_pos.get(k);
+        let target = ctx.fn_fixup_fn_name.get(k);
+        let toff = find_fn_offset(names, offsets, target);
+        let rel = toff - (cpos + 4);
+        patch32(&mut ctx.rt.code, cpos, rel);
+        k = k + 1;
+    }
+}
+
+#[capabilities(pure)]
+pub fn append_rodata(ctx: &mut CodeCtx) -> Vec<i64> {
+    let mut str_offsets: Vec<i64> = Vec::new();
+    let mut i = 0;
+    while i < ctx.str_literals.len() {
+        str_offsets.push(ctx.rt.code.len());
+        let s = ctx.str_literals.get(i);
+        let b = Bytes::from_str(s);
+        let mut j = 0;
+        while j < b.len() { ctx.rt.code.push(b.get(j)); j = j + 1; }
+        ctx.rt.code.push(0);
+        i = i + 1;
+    }
+    str_offsets
+}
+
+#[capabilities(pure)]
+pub fn patch_rodata(ctx: &mut CodeCtx, str_offsets: &Vec<i64>) {
+    let mut k = 0;
+    while k < ctx.str_fixup_code_pos.len() {
+        let fix_pos = ctx.str_fixup_code_pos.get(k);
+        let s_idx = ctx.str_fixup_str_idx.get(k);
+        let str_code_off = str_offsets.get(s_idx);
+        let vaddr = 4194304 + 120 + str_code_off;
+        patch64(&mut ctx.rt.code, fix_pos, vaddr);
+        k = k + 1;
+    }
+}
+
+#[capabilities(pure)]
+pub fn patch_arena(ctx: &mut CodeCtx, arena_base: i64) {
+    let mut k = 0;
+    while k < ctx.rt.arena_patches.len() {
+        let apos = ctx.rt.arena_patches.get(k);
+        patch64(&mut ctx.rt.code, apos, arena_base);
+        k = k + 1;
+    }
+}
+
+pub fn emit_program_elf64(ast: &AstArena, out: &mut Bytes) {
+    let mut ctx = new_code_ctx();
+    emit_rt_core(&mut ctx.rt);
+    emit_rt_io(&mut ctx.rt);
+    let mut fn_names: Vec<str> = Vec::new();
+    let mut fn_offsets: Vec<i64> = Vec::new();
+    let mut fn_idx = 0;
+    while fn_idx < ast.fn_names.len() {
+        fn_names.push(ast.fn_names.get(fn_idx));
+        fn_offsets.push(ctx.rt.code.len());
+        compile_function(&mut ctx, ast, fn_idx);
+        fn_idx = fn_idx + 1;
+    }
+    let str_offsets = append_rodata(&mut ctx);
+    let main_off = find_fn_offset(&fn_names, &fn_offsets, "main");
+    if main_off > 0 {
+        let patch_off = ctx.rt.main_call_patch;
+        patch32(&mut ctx.rt.code, patch_off, main_off - (patch_off + 4));
+    }
+    patch_fn_calls(&mut ctx, &fn_names, &fn_offsets);
+    patch_rodata(&mut ctx, &str_offsets);
+    let filesz = 120 + ctx.rt.code.len();
+    let arena_base = 4194304 + ((filesz + 4095) / 4096) * 4096;
+    patch_arena(&mut ctx, arena_base);
+    let mut elf = new_elf_emitter();
+    elf.emit_header(filesz);
+    let mut j = 0;
+    while j < elf.bytes.len() { out.push(elf.bytes.get(j)); j = j + 1; }
+    let mut i = 0;
+    while i < ctx.rt.code.len() { out.push(ctx.rt.code.get(i)); i = i + 1; }
+}

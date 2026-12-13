@@ -1,24 +1,25 @@
 # Open Core & Commercial Licensing (`COMMERCIAL.md`)
 
-Helonium is built on a transparent **Open Core** model designed to maximize developer adoption while sustaining long-term investment in compiler verification and enterprise tooling.
+Helonium is built on a transparent **Open Core** model: **everything in this public repository (`Codernic-dev/helonium.dev`) is 100% open source under Apache License 2.0**, auditable, and buildable from source.
 
-## 1. Open Core Scope (Apache License 2.0)
+## 1. Open Source Scope (Apache License 2.0 — Included Here)
 
-The open-source surface covered under [Apache License 2.0](LICENSE) includes:
+Everything present in [`Codernic-dev/helonium.dev`](https://github.com/Codernic-dev/helonium.dev) is licensed under [Apache License 2.0](LICENSE):
 
-- The Helonium (`.hl`) language specification, public documentation, and `helonium.dev` web assets.
-- Core compiler capabilities: type checking, ownership verification, Design-by-Contract (`requires` / `ensures`), typed holes (`??`), structured JSON diagnostics, formatting, and standard compilation targets.
-- Public interface schemas for developer tooling and IDE integration.
+- **Full Compiler & Runtime (`Cargo.toml`, `src/`, `selfhost/`)**: Lexer, parser, ownership/NLL borrow checker, static capabilities, Design-by-Contract (`requires` / `ensures`), typed holes (`??`), structural/architectural oracles (`O001`–`O708`), native codegen (`x86_64`, `ARM64`, `WASM32`, GPU IR), W^X JIT, CLI (`helo`), LSP (`helo lsp`), formatter (`helo fmt`), test runner (`helo test`), benchmarks (`helo bench`), and SDK generator (`helo sdk`).
+- **Companion Migration Tool (`tools/helo-migrate/`)**: Rust/Go/TS-to-Helonium analyzer, slicer, and FFI bridge generator.
+- **Official Packages (`packages/helo-*`)**: `helo-math`, `helo-kernels`, `helo-patterns`, `helo-physics`, `helo-compute`, `helo-agent`, and `helo-ui`.
+- **Editor & Language Integrations (`editors/`)**: Tree-sitter grammar & C11 parser, TextMate grammar, VS Code LSP extension, Zed, Neovim, and AI assistant definitions.
+- **Website, Technical Wiki & Release Scripts (`site/`, `docs/`, `scripts/`)**.
 
-## 2. Enterprise & Commercial Scope (Proprietary License)
+## 2. Commercial / Enterprise Offerings (Separate Services & Add-Ons)
 
-Advanced capabilities intended for regulated, multi-tenant, or industrial environments are licensed separately under a commercial agreement:
+Commercial agreements cover external enterprise infrastructure, support, and private add-ons that sit **outside** the Apache-2.0 open-source repository:
 
-- Extended static governance, compliance audit suites, and cryptographic attestation trails.
-- Isolated enterprise extension runtimes with resource quotas and cryptographic verification.
-- Hardware-accelerated compute backends and custom code-generation emitters.
-- Dedicated enterprise SLAs, long-term support (LTS), and private security advisories.
+- **Dedicated Support & SLAs**: Long-Term Support (LTS) branches, priority bug fixes, private security advisories, and onboarding engineering.
+- **Managed Enterprise Infrastructure**: Private package/component registry hosting, centralized fleet audit dashboards, organization-wide attestation/signing PKI, and air-gapped appliance images.
+- **Custom Enterprise Integrations & Accelerators**: Bespoke proprietary runtime sandboxes, custom hardware backend tuning, or OEM licensing.
 
 ## 3. Licensing Inquiries
 
-To request an Enterprise evaluation or OEM distribution agreement, contact `enterprise@helonium.dev`.
+To request Enterprise support, LTS, or OEM agreements, contact `enterprise@helonium.dev`.

@@ -23,48 +23,48 @@ fn test_harness_lock_anti_early_victory() {
 
 #[test]
 fn test_risk_gate_tiers_and_judge() {
-    let t0 = evaluate_gate(GateRequest { path: "tests/unit/a.unit.hl", pirsig_score: 100, compile_ok: true, coder_model: "m1", judge_model: "", judge_approved: false, human_approved: false });
+    let t0 = evaluate_gate(GateRequest { path: "tests/unit/a.unit.hl", oracle_score: 100, compile_ok: true, coder_model: "m1", judge_model: "", judge_approved: false, human_approved: false });
     assert_eq(t0.tier, 0);
     assert_eq(t0.action, "AUTO_SEAL");
 
-    let t1_same = evaluate_gate(GateRequest { path: "src/domain/order.hl", pirsig_score: 100, compile_ok: true, coder_model: "claude", judge_model: "claude", judge_approved: true, human_approved: false });
+    let t1_same = evaluate_gate(GateRequest { path: "src/domain/order.hl", oracle_score: 100, compile_ok: true, coder_model: "claude", judge_model: "claude", judge_approved: true, human_approved: false });
     assert_eq(t1_same.tier, 1);
     assert_eq(t1_same.action, "NEED_ADVERSARIAL_JUDGE");
 
-    let t1_ok = evaluate_gate(GateRequest { path: "src/domain/order.hl", pirsig_score: 100, compile_ok: true, coder_model: "claude", judge_model: "gemini", judge_approved: true, human_approved: false });
+    let t1_ok = evaluate_gate(GateRequest { path: "src/domain/order.hl", oracle_score: 100, compile_ok: true, coder_model: "claude", judge_model: "gemini", judge_approved: true, human_approved: false });
     assert_eq(t1_ok.action, "APPROVE");
 
-    let t2_wait = evaluate_gate(GateRequest { path: "src/auth/token.hl", pirsig_score: 100, compile_ok: true, coder_model: "claude", judge_model: "gemini", judge_approved: true, human_approved: false });
+    let t2_wait = evaluate_gate(GateRequest { path: "src/auth/token.hl", oracle_score: 100, compile_ok: true, coder_model: "claude", judge_model: "gemini", judge_approved: true, human_approved: false });
     assert_eq(t2_wait.tier, 2);
     assert_eq(t2_wait.action, "NEED_HUMAN_SIGNOFF");
 
-    let t2_ok = evaluate_gate(GateRequest { path: "src/auth/token.hl", pirsig_score: 100, compile_ok: true, coder_model: "claude", judge_model: "gemini", judge_approved: true, human_approved: true });
+    let t2_ok = evaluate_gate(GateRequest { path: "src/auth/token.hl", oracle_score: 100, compile_ok: true, coder_model: "claude", judge_model: "gemini", judge_approved: true, human_approved: true });
     assert_eq(t2_ok.action, "APPROVE");
 
-    let bad_c = evaluate_gate(GateRequest { path: "tests/unit/a.unit.hl", pirsig_score: 100, compile_ok: false, coder_model: "m1", judge_model: "m2", judge_approved: true, human_approved: true });
+    let bad_c = evaluate_gate(GateRequest { path: "tests/unit/a.unit.hl", oracle_score: 100, compile_ok: false, coder_model: "m1", judge_model: "m2", judge_approved: true, human_approved: true });
     assert_eq(bad_c.action, "REJECT");
-    let bad_p = evaluate_gate(GateRequest { path: "tests/unit/a.unit.hl", pirsig_score: 95, compile_ok: true, coder_model: "m1", judge_model: "m2", judge_approved: true, human_approved: true });
+    let bad_p = evaluate_gate(GateRequest { path: "tests/unit/a.unit.hl", oracle_score: 95, compile_ok: true, coder_model: "m1", judge_model: "m2", judge_approved: true, human_approved: true });
     assert_eq(bad_p.action, "REJECT");
 }
 
 #[test]
 fn test_bands_monitor_and_agentless_phases() {
-    let band = default_sovereign_band();
-    let ok = TelemetrySample { pirsig_score: 100, pass_rate: 1.0, latency_ms: 400, tokens_used: 1200 };
+    let band = default_tolerance_band();
+    let ok = TelemetrySample { oracle_score: 100, pass_rate: 1.0, latency_ms: 400, tokens_used: 1200 };
     let r_ok = evaluate_band(band, ok);
     assert_eq(r_ok.breached, false);
     assert_eq(r_ok.severity, "OK");
 
-    let warn_lat = TelemetrySample { pirsig_score: 100, pass_rate: 0.99, latency_ms: 3500, tokens_used: 1200 };
-    let r_warn = evaluate_band(default_sovereign_band(), warn_lat);
+    let warn_lat = TelemetrySample { oracle_score: 100, pass_rate: 0.99, latency_ms: 3500, tokens_used: 1200 };
+    let r_warn = evaluate_band(default_tolerance_band(), warn_lat);
     assert_eq(r_warn.breached, true);
     assert_eq(r_warn.primary_reason, "LATENCY_SPIKE");
     assert_eq(r_warn.severity, "WARN");
 
-    let crit = TelemetrySample { pirsig_score: 92, pass_rate: 0.90, latency_ms: 2500, tokens_used: 60000 };
-    let r_crit = evaluate_band(default_sovereign_band(), crit);
+    let crit = TelemetrySample { oracle_score: 92, pass_rate: 0.90, latency_ms: 2500, tokens_used: 60000 };
+    let r_crit = evaluate_band(default_tolerance_band(), crit);
     assert_eq(r_crit.breach_count, 4);
-    assert_eq(r_crit.primary_reason, "PIRSIG_DROP");
+    assert_eq(r_crit.primary_reason, "ORACLE_SCORE_DROP");
     assert_eq(r_crit.severity, "CRITICAL");
 
     let router = ToolRouter::cli_first();

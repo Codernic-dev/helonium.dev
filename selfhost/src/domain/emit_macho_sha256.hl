@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::emit_macho_sha256_k::*;
+
+pub struct Sha256Ctx {
+    pub s256_p2: Vec<i64>,
+    pub s256_xor: Vec<i64>,
+    pub s256_and: Vec<i64>,
+    pub s256_k: Vec<i64>,
+    pub s256_h: Vec<i64>,
+    pub s256_w: Vec<i64>,
+}
+
+fn s256_init_tables(p2: &mut Vec<i64>, xor4: &mut Vec<i64>, and4: &mut Vec<i64>) {
+    let mut v = 1;
+    let mut i = 0;
+    while i <= 32 { p2.push(v); v = v * 2; i = i + 1; }
+    let mut a = 0;
+    while a < 16 {
+        let mut b = 0;
+        while b < 16 {
+            let mut xv = 0;
+            let mut av = 0;
+            let mut bit = 0;
+            while bit < 4 {
+                let p = p2.get(bit);
+                let ba = (a / p) % 2;
+                let bb = (b / p) % 2;
+                if ba != bb { xv = xv + p; }
+                if ba == 1 && bb == 1 { av = av + p; }
+                bit = bit + 1;
+            }
+            xor4.push(xv);
+            and4.push(av);
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+}
+
+pub fn sha256_ctx_new() -> Sha256Ctx {
+    let mut p2: Vec<i64> = Vec::new();
+    let mut xor4: Vec<i64> = Vec::new();
+    let mut and4: Vec<i64> = Vec::new();
+    s256_init_tables(&mut p2, &mut xor4, &mut and4);
+    let mut k: Vec<i64> = Vec::new();
+    s256_init_k1(&mut k);
+    s256_init_k2(&mut k);
+    let mut h: Vec<i64> = Vec::new();
+    let mut w: Vec<i64> = Vec::new();
+    let mut i = 0;
+    while i < 8 { h.push(0); i = i + 1; }
+    i = 0;
+    while i < 64 { w.push(0); i = i + 1; }
+    Sha256Ctx { s256_p2: p2, s256_xor: xor4, s256_and: and4, s256_k: k, s256_h: h, s256_w: w }
+}
+
+impl Sha256Ctx {
+    pub fn s256_xor32(&self, mut a: i64, mut b: i64) -> i64 {
+        let mut acc = 0;
+        let mut mult = 1;
+        let mut i = 0;
+        while i < 8 {
+            acc = acc + self.s256_xor.get((a % 16) * 16 + (b % 16)) * mult;
+            a = a / 16;
+            b = b / 16;
+            mult = mult * 16;
+            i = i + 1;
+        }
+        acc
+    }
+
+    pub fn s256_and32(&self, mut a: i64, mut b: i64) -> i64 {
+        let mut acc = 0;
+        let mut mult = 1;
+        let mut i = 0;
+        while i < 8 {
+            acc = acc + self.s256_and.get((a % 16) * 16 + (b % 16)) * mult;
+            a = a / 16;
+            b = b / 16;
+            mult = mult * 16;
+            i = i + 1;
+        }
+        acc
+    }
+
+    pub fn s256_rotr(&self, x: i64, n: i64) -> i64 {
+        let lo = self.s256_p2.get(n);
+        let hi = self.s256_p2.get(32 - n);
+        (x / lo) + (x % lo) * hi
+    }
+
+    pub fn s256_reset(&mut self) {
+        self.s256_h.set(0, 1779033703); self.s256_h.set(1, 3144134277);
+        self.s256_h.set(2, 1013904242); self.s256_h.set(3, 2773480762);
+        self.s256_h.set(4, 1359893119); self.s256_h.set(5, 2600822924);
+        self.s256_h.set(6, 528734635);  self.s256_h.set(7, 1541459225);
+    }
+
+    pub fn s256_expand_and_compress(&mut self) {
+        let mut i = 16;
+        while i < 64 {
+            let wm15 = self.s256_w.get(i - 15);
+            let s0 = self.s256_xor32(self.s256_xor32(self.s256_rotr(wm15, 7), self.s256_rotr(wm15, 18)), wm15 / 8);
+            let wm2 = self.s256_w.get(i - 2);
+            let s1 = self.s256_xor32(self.s256_xor32(self.s256_rotr(wm2, 17), self.s256_rotr(wm2, 19)), wm2 / 1024);
+            self.s256_w.set(i, (self.s256_w.get(i - 16) + s0 + self.s256_w.get(i - 7) + s1) % 4294967296);
+            i = i + 1;
+        }
+        self.s256_compress_rounds();
+    }
+
+    pub fn s256_compress_rounds(&mut self) {
+        let mut a = self.s256_h.get(0); let mut b = self.s256_h.get(1);
+        let mut c = self.s256_h.get(2); let mut d = self.s256_h.get(3);
+        let mut e = self.s256_h.get(4); let mut f = self.s256_h.get(5);
+        let mut g = self.s256_h.get(6); let mut hh = self.s256_h.get(7);
+        let mut i = 0;
+        while i < 64 {
+            let s1 = self.s256_xor32(self.s256_xor32(self.s256_rotr(e, 6), self.s256_rotr(e, 11)), self.s256_rotr(e, 25));
+            let ch = self.s256_xor32(self.s256_and32(e, f), self.s256_and32(4294967295 - e, g));
+            let t1 = (hh + s1 + ch + self.s256_k.get(i) + self.s256_w.get(i)) % 4294967296;
+            let s0 = self.s256_xor32(self.s256_xor32(self.s256_rotr(a, 2), self.s256_rotr(a, 13)), self.s256_rotr(a, 22));
+            let maj = self.s256_xor32(self.s256_xor32(self.s256_and32(a, b), self.s256_and32(a, c)), self.s256_and32(b, c));
+            let t2 = (s0 + maj) % 4294967296;
+            hh = g; g = f; f = e; e = (d + t1) % 4294967296;
+            d = c; c = b; b = a; a = (t1 + t2) % 4294967296;
+            i = i + 1;
+        }
+        self.s256_add_h0(a, b, c, d);
+        self.s256_add_h1(e, f, g, hh);
+    }
+
+    pub fn s256_add_h0(&mut self, a: i64, b: i64, c: i64, d: i64) {
+        self.s256_h.set(0, (self.s256_h.get(0) + a) % 4294967296);
+        self.s256_h.set(1, (self.s256_h.get(1) + b) % 4294967296);
+        self.s256_h.set(2, (self.s256_h.get(2) + c) % 4294967296);
+        self.s256_h.set(3, (self.s256_h.get(3) + d) % 4294967296);
+    }
+
+    pub fn s256_add_h1(&mut self, e: i64, f: i64, g: i64, hh: i64) {
+        self.s256_h.set(4, (self.s256_h.get(4) + e) % 4294967296);
+        self.s256_h.set(5, (self.s256_h.get(5) + f) % 4294967296);
+        self.s256_h.set(6, (self.s256_h.get(6) + g) % 4294967296);
+        self.s256_h.set(7, (self.s256_h.get(7) + hh) % 4294967296);
+    }
+
+    pub fn s256_load_blk(&mut self, data: &Bytes, blk_off: i64, end_off: i64, total_bits: i64, put_end: i64) {
+        let mut wi = 0;
+        while wi < 16 {
+            let mut val = 0;
+            let mut bi = 0;
+            while bi < 4 {
+                let p = blk_off + wi * 4 + bi;
+                let mut byte = 0;
+                if p < end_off { byte = data.get(p); }
+                else if p == end_off { byte = 128; }
+                val = val * 256 + byte;
+                bi = bi + 1;
+            }
+            self.s256_w.set(wi, val);
+            wi = wi + 1;
+        }
+        if put_end == 1 {
+            self.s256_w.set(14, total_bits / 4294967296);
+            self.s256_w.set(15, total_bits % 4294967296);
+        }
+        self.s256_expand_and_compress();
+    }
+
+    pub fn s256_hash_slice(&mut self, data: &Bytes, start: i64, nlen: i64, res: &mut Bytes) {
+        self.s256_reset();
+        let end_off = start + nlen;
+        let bits = nlen * 8;
+        let mut off = start;
+        while off + 64 <= end_off {
+            self.s256_load_blk(data, off, end_off, bits, 0);
+            off = off + 64;
+        }
+        let rem = end_off - off;
+        if rem < 56 {
+            self.s256_load_blk(data, off, end_off, bits, 1);
+        } else {
+            self.s256_load_blk(data, off, end_off, bits, 0);
+            self.s256_load_blk(data, end_off + 1, end_off, bits, 1);
+        }
+        let mut i = 0;
+        while i < 8 {
+            let w = self.s256_h.get(i);
+            res.push((w / 16777216) % 256);
+            res.push((w / 65536) % 256);
+            res.push((w / 256) % 256);
+            res.push(w % 256);
+            i = i + 1;
+        }
+    }
+}

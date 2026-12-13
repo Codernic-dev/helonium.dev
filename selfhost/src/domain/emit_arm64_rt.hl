@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::emit_arm64_enc::*;
+use domain::emit_arm64_ctx::*;
+
+impl Arm64Ctx {
+    pub fn a64_rt_start(&mut self) {
+        self.a_add_sym("_start", self.code.len());
+        self.arena_fix_off = self.code.len();
+        a_u32(&mut self.code, 0);
+        a_u32(&mut self.code, 0);
+        if self.is_mac == 0 {
+            a_ldr64(&mut self.code, 0, 31, 0);
+            a_add_imm(&mut self.code, 1, 31, 8);
+        }
+        a_add_imm(&mut self.code, 9, 28, 64);
+        a_str64(&mut self.code, 9, 28, 0);
+        a_str64(&mut self.code, 0, 28, 1);
+        a_str64(&mut self.code, 1, 28, 2);
+        let bl = a_bl(&mut self.code);
+        self.a_add_fix(bl, "main");
+        if self.is_mac == 1 {
+            a_movz(&mut self.code, 16, 1, 0);
+            a_u32(&mut self.code, 3556773889);
+        } else {
+            a_movz(&mut self.code, 8, 94, 0);
+            a_u32(&mut self.code, 3556769793);
+        }
+    }
+
+    pub fn a64_rt_alloc_memcpy(&mut self) {
+        self.a_add_sym("__rt_alloc", self.code.len());
+        a_ldr64(&mut self.code, 9, 28, 0);
+        a_mov_reg(&mut self.code, 10, 9);
+        a_add_reg(&mut self.code, 9, 9, 0);
+        a_add_imm(&mut self.code, 9, 9, 15);
+        a_u32(&mut self.code, 2457660713);
+        a_str64(&mut self.code, 9, 28, 0);
+        a_mov_reg(&mut self.code, 0, 10);
+        a_movz(&mut self.code, 1, 0, 0);
+        a_ret(&mut self.code);
+
+        self.a_add_sym("__rt_memcpy", self.code.len());
+        let done = a_cbz(&mut self.code, 2);
+        a_movz(&mut self.code, 9, 0, 0);
+        let lp = self.code.len();
+        a_ldrb_reg(&mut self.code, 10, 1, 9);
+        a_strb_reg(&mut self.code, 10, 0, 9);
+        a_add_imm(&mut self.code, 9, 9, 1);
+        a_cmp_reg(&mut self.code, 9, 2);
+        let b_cc = a_b_cond(&mut self.code, 3);
+        a_patch_cond(&mut self.code, b_cc, lp);
+        a_patch_cond(&mut self.code, done, self.code.len());
+        a_ret(&mut self.code);
+    }
+
+    pub fn a64_rt_memcmp_cstr(&mut self) {
+        self.a_add_sym("__rt_memcmp", self.code.len());
+        let eq1 = a_cbz(&mut self.code, 2);
+        a_movz(&mut self.code, 9, 0, 0);
+        let lp = self.code.len();
+        a_ldrb_reg(&mut self.code, 10, 0, 9);
+        a_ldrb_reg(&mut self.code, 11, 1, 9);
+        a_cmp_reg(&mut self.code, 10, 11);
+        let ne0 = a_b_cond(&mut self.code, 1);
+        a_add_imm(&mut self.code, 9, 9, 1);
+        a_cmp_reg(&mut self.code, 9, 2);
+        let b_cc = a_b_cond(&mut self.code, 3);
+        a_patch_cond(&mut self.code, b_cc, lp);
+        a_patch_cond(&mut self.code, eq1, self.code.len());
+        a_movz(&mut self.code, 0, 1, 0); a_ret(&mut self.code);
+        a_patch_cond(&mut self.code, ne0, self.code.len());
+        a_movz(&mut self.code, 0, 0, 0); a_ret(&mut self.code);
+
+        self.a_add_sym("__rt_cstr", self.code.len());
+        a_stp_pre(&mut self.code, 29, 30); a_stp_pre(&mut self.code, 19, 20);
+        a_stp_pre(&mut self.code, 21, 22);
+        a_mov_reg(&mut self.code, 19, 0); a_mov_reg(&mut self.code, 20, 1);
+        a_add_imm(&mut self.code, 0, 1, 1);
+        let b1 = a_bl(&mut self.code); self.a_add_fix(b1, "__rt_alloc");
+        a_mov_reg(&mut self.code, 21, 0);
+        a_mov_reg(&mut self.code, 1, 19); a_mov_reg(&mut self.code, 2, 20);
+        let b2 = a_bl(&mut self.code); self.a_add_fix(b2, "__rt_memcpy");
+        a_movz(&mut self.code, 9, 0, 0);
+        a_strb_reg(&mut self.code, 9, 21, 20);
+        a_mov_reg(&mut self.code, 0, 21);
+        a_ldp_post(&mut self.code, 21, 22); a_ldp_post(&mut self.code, 19, 20);
+        a_ldp_post(&mut self.code, 29, 30); a_ret(&mut self.code);
+    }
+
+    pub fn a64_rt_str_ops(&mut self) {
+        self.a_add_sym("__rt_str_concat", self.code.len());
+        a_stp_pre(&mut self.code, 29, 30); a_stp_pre(&mut self.code, 19, 20);
+        a_stp_pre(&mut self.code, 21, 22); a_stp_pre(&mut self.code, 23, 24);
+        a_mov_reg(&mut self.code, 19, 0); a_mov_reg(&mut self.code, 20, 1);
+        a_mov_reg(&mut self.code, 21, 2); a_mov_reg(&mut self.code, 22, 3);
+        a_add_reg(&mut self.code, 24, 20, 22);
+        a_add_imm(&mut self.code, 0, 24, 1);
+        let b1 = a_bl(&mut self.code); self.a_add_fix(b1, "__rt_alloc");
+        a_mov_reg(&mut self.code, 23, 0);
+        a_mov_reg(&mut self.code, 1, 19); a_mov_reg(&mut self.code, 2, 20);
+        let b2 = a_bl(&mut self.code); self.a_add_fix(b2, "__rt_memcpy");
+        a_add_reg(&mut self.code, 0, 23, 20);
+        a_mov_reg(&mut self.code, 1, 21); a_mov_reg(&mut self.code, 2, 22);
+        let b3 = a_bl(&mut self.code); self.a_add_fix(b3, "__rt_memcpy");
+        a_movz(&mut self.code, 9, 0, 0);
+        a_strb_reg(&mut self.code, 9, 23, 24);
+        a_mov_reg(&mut self.code, 0, 23); a_mov_reg(&mut self.code, 1, 24);
+        a_ldp_post(&mut self.code, 23, 24); a_ldp_post(&mut self.code, 21, 22);
+        a_ldp_post(&mut self.code, 19, 20); a_ldp_post(&mut self.code, 29, 30);
+        a_ret(&mut self.code);
+
+        self.a_add_sym("__rt_str_eq", self.code.len());
+        a_cmp_reg(&mut self.code, 1, 3);
+        let ne = a_b_cond(&mut self.code, 1);
+        a_stp_pre(&mut self.code, 29, 30);
+        a_mov_reg(&mut self.code, 1, 2); a_mov_reg(&mut self.code, 2, 3);
+        let bm = a_bl(&mut self.code); self.a_add_fix(bm, "__rt_memcmp");
+        a_movz(&mut self.code, 1, 0, 0);
+        a_ldp_post(&mut self.code, 29, 30); a_ret(&mut self.code);
+        a_patch_cond(&mut self.code, ne, self.code.len());
+        a_movz(&mut self.code, 0, 0, 0); a_movz(&mut self.code, 1, 0, 0);
+        a_ret(&mut self.code);
+    }
+
+    pub fn a64_rt_int_to_str(&mut self) {
+        self.a_add_sym("__rt_int_to_str", self.code.len());
+        a_stp_pre(&mut self.code, 29, 30); a_stp_pre(&mut self.code, 19, 20);
+        a_mov_reg(&mut self.code, 19, 0);
+        a_movz(&mut self.code, 0, 32, 0);
+        let ba = a_bl(&mut self.code); self.a_add_fix(ba, "__rt_alloc");
+        a_add_imm(&mut self.code, 9, 0, 32); a_mov_reg(&mut self.code, 10, 9);
+        a_movz(&mut self.code, 11, 0, 0);
+        let z = a_cbz(&mut self.code, 19);
+        a_cmp_imm(&mut self.code, 19, 0);
+        let pos = a_b_cond(&mut self.code, 10);
+        a_u32(&mut self.code, 3405775840 + 19 * 65536 + 19);
+        a_movz(&mut self.code, 11, 1, 0);
+        a_patch_cond(&mut self.code, pos, self.code.len());
+        a_movz(&mut self.code, 12, 10, 0);
+        let lp = self.code.len();
+        a_sdiv_reg(&mut self.code, 13, 19, 12);
+        a_msub_reg(&mut self.code, 14, 13, 12, 19);
+        a_add_imm(&mut self.code, 14, 14, 48);
+        a_sub_imm(&mut self.code, 10, 10, 1);
+        a_u32(&mut self.code, 956301312 + 10 * 32 + 14);
+        a_mov_reg(&mut self.code, 19, 13);
+        let b_nz = a_cbnz(&mut self.code, 19); a_patch_cond(&mut self.code, b_nz, lp);
+        let nneg = a_cbz(&mut self.code, 11);
+        a_movz(&mut self.code, 14, 45, 0); a_sub_imm(&mut self.code, 10, 10, 1);
+        a_u32(&mut self.code, 956301312 + 10 * 32 + 14);
+        a_patch_cond(&mut self.code, nneg, self.code.len());
+        let done = a_b(&mut self.code);
+        a_patch_cond(&mut self.code, z, self.code.len());
+        a_movz(&mut self.code, 14, 48, 0); a_sub_imm(&mut self.code, 10, 10, 1);
+        a_u32(&mut self.code, 956301312 + 10 * 32 + 14);
+        a_patch_b(&mut self.code, done, self.code.len());
+        a_mov_reg(&mut self.code, 0, 10); a_sub_reg(&mut self.code, 1, 9, 10);
+        a_ldp_post(&mut self.code, 19, 20); a_ldp_post(&mut self.code, 29, 30);
+        a_ret(&mut self.code);
+    }
+}
+
+pub fn emit_arm64_rt_core(ctx: &mut Arm64Ctx) {
+    ctx.a64_rt_start();
+    ctx.a64_rt_alloc_memcpy();
+    ctx.a64_rt_memcmp_cstr();
+    ctx.a64_rt_str_ops();
+    ctx.a64_rt_int_to_str();
+}

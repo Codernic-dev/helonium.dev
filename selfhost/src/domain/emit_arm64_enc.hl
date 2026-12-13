@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub fn a_u32(code: &mut Bytes, w: i64) {
+    code.push(w % 256);
+    code.push((w / 256) % 256);
+    code.push((w / 65536) % 256);
+    code.push((w / 16777216) % 256);
+}
+
+pub fn a_wr_u32(code: &mut Bytes, off: i64, w: i64) {
+    code.set(off, w % 256);
+    code.set(off + 1, (w / 256) % 256);
+    code.set(off + 2, (w / 65536) % 256);
+    code.set(off + 3, (w / 16777216) % 256);
+}
+
+pub fn a_rd_u32(code: &Bytes, off: i64) -> i64 {
+    code.get(off) + code.get(off + 1) * 256 + code.get(off + 2) * 65536 + code.get(off + 3) * 16777216
+}
+
+pub fn a_movz(code: &mut Bytes, rd: i64, imm16: i64, hw: i64) {
+    a_u32(code, 3531603968 + hw * 2097152 + imm16 * 32 + rd);
+}
+
+pub fn a_movk(code: &mut Bytes, rd: i64, imm16: i64, hw: i64) {
+    a_u32(code, 4068474880 + hw * 2097152 + imm16 * 32 + rd);
+}
+
+pub fn a_movn(code: &mut Bytes, rd: i64, imm16: i64) {
+    a_u32(code, 2457862144 + imm16 * 32 + rd);
+}
+
+pub fn a_mov_pos(code: &mut Bytes, rd: i64, v: i64) {
+    let w0 = v % 65536;
+    let w1 = (v / 65536) % 65536;
+    let w2 = (v / 4294967296) % 65536;
+    let w3 = (v / 281474976710656) % 65536;
+    a_movz(code, rd, w0, 0);
+    if w1 != 0 { a_movk(code, rd, w1, 1); }
+    if w2 != 0 { a_movk(code, rd, w2, 2); }
+    if w3 != 0 { a_movk(code, rd, w3, 3); }
+}
+
+pub fn a_mov_imm64(code: &mut Bytes, rd: i64, v: i64) {
+    if v >= 0 {
+        a_mov_pos(code, rd, v);
+        return;
+    }
+    if v >= -65536 {
+        a_movn(code, rd, -1 - v);
+        return;
+    }
+    a_mov_pos(code, rd, 0 - v);
+    a_u32(code, 3405775840 + rd * 65536 + rd);
+}
+
+pub fn a_mov_reg(code: &mut Bytes, rd: i64, rm: i64) {
+    a_u32(code, 2852127712 + rm * 65536 + rd);
+}
+
+pub fn a_add_reg(code: &mut Bytes, rd: i64, rn: i64, rm: i64) {
+    a_u32(code, 2332033024 + rm * 65536 + rn * 32 + rd);
+}
+
+pub fn a_sub_reg(code: &mut Bytes, rd: i64, rn: i64, rm: i64) {
+    a_u32(code, 3405774848 + rm * 65536 + rn * 32 + rd);
+}
+
+pub fn a_mul_reg(code: &mut Bytes, rd: i64, rn: i64, rm: i64) {
+    a_u32(code, 2600500224 + rm * 65536 + rn * 32 + rd);
+}
+
+pub fn a_sdiv_reg(code: &mut Bytes, rd: i64, rn: i64, rm: i64) {
+    a_u32(code, 2596277248 + rm * 65536 + rn * 32 + rd);
+}
+
+pub fn a_msub_reg(code: &mut Bytes, rd: i64, rn: i64, rm: i64, ra: i64) {
+    a_u32(code, 2600501248 + rm * 65536 + ra * 1024 + rn * 32 + rd);
+}
+
+pub fn a_add_imm(code: &mut Bytes, rd: i64, rn: i64, imm12: i64) {
+    if imm12 < 4096 {
+        a_u32(code, 2432696320 + imm12 * 1024 + rn * 32 + rd);
+    } else {
+        a_mov_pos(code, 17, imm12);
+        a_add_reg(code, rd, rn, 17);
+    }
+}
+
+pub fn a_sub_imm(code: &mut Bytes, rd: i64, rn: i64, imm12: i64) {
+    if imm12 < 4096 {
+        a_u32(code, 3506438144 + imm12 * 1024 + rn * 32 + rd);
+    } else {
+        a_mov_pos(code, 17, imm12);
+        a_sub_reg(code, rd, rn, 17);
+    }
+}
+
+pub fn a_cmp_reg(code: &mut Bytes, rn: i64, rm: i64) {
+    a_u32(code, 3942645791 + rm * 65536 + rn * 32);
+}
+
+pub fn a_cmp_imm(code: &mut Bytes, rn: i64, imm12: i64) {
+    a_u32(code, 4043309087 + imm12 * 1024 + rn * 32);
+}
+
+pub fn a_cset(code: &mut Bytes, rd: i64, cond: i64) {
+    let inv = cond + 1 - 2 * (cond % 2);
+    a_u32(code, 2594113504 + inv * 4096 + rd);
+}
+
+pub fn a_ldr64(code: &mut Bytes, rt: i64, rn: i64, slot: i64) {
+    a_u32(code, 4181721088 + slot * 1024 + rn * 32 + rt);
+}
+
+pub fn a_str64(code: &mut Bytes, rt: i64, rn: i64, slot: i64) {
+    a_u32(code, 4177526784 + slot * 1024 + rn * 32 + rt);
+}
+
+pub fn a_ldrb_reg(code: &mut Bytes, rt: i64, rn: i64, rm: i64) {
+    a_u32(code, 945842176 + rm * 65536 + rn * 32 + rt);
+}
+
+pub fn a_strb_reg(code: &mut Bytes, rt: i64, rn: i64, rm: i64) {
+    a_u32(code, 941647872 + rm * 65536 + rn * 32 + rt);
+}
+
+pub fn a_stp_pre(code: &mut Bytes, rt: i64, rt2: i64) {
+    a_u32(code, 2847867872 + rt2 * 1024 + rt);
+}
+
+pub fn a_ldp_post(code: &mut Bytes, rt: i64, rt2: i64) {
+    a_u32(code, 2831221728 + rt2 * 1024 + rt);
+}
+
+pub fn a_stp_rn(code: &mut Bytes, rt: i64, rt2: i64, rn: i64) {
+    a_u32(code, 2835349504 + rt2 * 1024 + rn * 32 + rt);
+}
+
+pub fn a_ldp_rn(code: &mut Bytes, rt: i64, rt2: i64, rn: i64) {
+    a_u32(code, 2839543808 + rt2 * 1024 + rn * 32 + rt);
+}
+
+pub fn a_b(code: &mut Bytes) -> i64 { let o = code.len(); a_u32(code, 335544320); o }
+pub fn a_bl(code: &mut Bytes) -> i64 { let o = code.len(); a_u32(code, 2483027968); o }
+pub fn a_b_cond(code: &mut Bytes, c: i64) -> i64 { let o = code.len(); a_u32(code, 1409286144 + c); o }
+pub fn a_cbz(code: &mut Bytes, rn: i64) -> i64 { let o = code.len(); a_u32(code, 3019898880 + rn); o }
+pub fn a_cbnz(code: &mut Bytes, rn: i64) -> i64 { let o = code.len(); a_u32(code, 3036676096 + rn); o }
+pub fn a_tbnz63(code: &mut Bytes, rn: i64) -> i64 { let o = code.len(); a_u32(code, 3086483456 + rn); o }
+pub fn a_ret(code: &mut Bytes) { a_u32(code, 3596551104); }
+
+pub fn a_patch_b(code: &mut Bytes, off: i64, target_off: i64) {
+    let delta = (target_off - off) / 4;
+    let mut u26 = delta;
+    if delta < 0 { u26 = 67108864 + delta; }
+    let base = a_rd_u32(code, off);
+    a_wr_u32(code, off, base + (u26 % 67108864));
+}
+
+pub fn a_patch_cond(code: &mut Bytes, off: i64, target_off: i64) {
+    let delta = (target_off - off) / 4;
+    let mut u19 = delta;
+    if delta < 0 { u19 = 524288 + delta; }
+    let base = a_rd_u32(code, off);
+    a_wr_u32(code, off, base + (u19 % 524288) * 32);
+}
+
+pub fn a_patch_adrp(code: &mut Bytes, off: i64, rd: i64, pc_va: i64, dst_va: i64) {
+    let pc_pg = (pc_va / 4096) * 4096;
+    let dst_pg = (dst_va / 4096) * 4096;
+    let delta = (dst_pg - pc_pg) / 4096;
+    let mut u21 = delta;
+    if delta < 0 { u21 = 2097152 + delta; }
+    let lo2 = u21 % 4;
+    let hi19 = (u21 / 4) % 524288;
+    a_wr_u32(code, off, 2415919104 + lo2 * 536870912 + hi19 * 32 + rd);
+    a_wr_u32(code, off + 4, 2432696320 + (dst_va % 4096) * 1024 + rd * 32 + rd);
+}

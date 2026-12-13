@@ -5,8 +5,8 @@
 pub fn is_trusted_oracle(oracle_id: str) -> bool {
     oracle_id == "helo-oracle"
         || oracle_id == "helo-test"
-        || oracle_id == "compilegate"
-        || oracle_id == "aic-verify"
+        || oracle_id == "helo-check"
+        || oracle_id == "helo-verify"
 }
 
 pub struct FeatureBoard {

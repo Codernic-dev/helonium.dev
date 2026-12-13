@@ -1,0 +1,10 @@
+#[capabilities(pure)]
+fn main() {
+    let m = plugin::method();
+    let amount = plugin::arg0();
+    if m == "surcharge" {
+        plugin::ret(amount / 100);
+    } else {
+        plugin::ret(0);
+    }
+}

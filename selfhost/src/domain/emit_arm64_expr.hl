@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::tokens::*;
+use domain::ast::*;
+use domain::emit_arm64_enc::*;
+use domain::emit_arm64_ctx::*;
+use domain::emit_arm64_type::*;
+use domain::emit_arm64_calls::*;
+
+impl Arm64Ctx {
+    pub fn a64_expr_lit_var(&mut self, ast: &AstArena, eid: i64, k: i64) {
+        if k == expr_int() || k == expr_bool() {
+            a_mov_imm64(&mut self.code, 0, ast.expr_a.get(eid));
+            a_movz(&mut self.code, 1, 0, 0);
+            return;
+        }
+        if k == expr_str_lit() {
+            let lit_name = ast.expr_str.get(eid);
+            let slen = lit_name.len();
+            let roff = self.a_add_lit(lit_name);
+            let foff = self.code.len();
+            a_u32(&mut self.code, 0);
+            a_u32(&mut self.code, 0);
+            a_mov_imm64(&mut self.code, 1, slen);
+            self.lit_offs.push(foff);
+            self.lit_roffs.push(roff);
+            self.lit_lens.push(slen);
+            return;
+        }
+        let var_name = ast.expr_str.get(eid);
+        let li = self.a_find_local(var_name);
+        if li >= 0 {
+            let sl = self.local_slots.get(li);
+            a_sub_imm(&mut self.code, 16, 29, (sl + 1) * 16);
+            a_ldp_rn(&mut self.code, 0, 1, 16);
+            return;
+        }
+        let pi = self.a_find_param(ast, var_name);
+        if pi >= 0 {
+            let pc = ast.fn_params_count.get(self.cur_fn_idx);
+            let off = 16 + (pc - 1 - pi) * 16;
+            a_add_imm(&mut self.code, 16, 29, off);
+            a_ldp_rn(&mut self.code, 0, 1, 16);
+            return;
+        }
+        a_movz(&mut self.code, 0, 0, 0);
+        a_movz(&mut self.code, 1, 0, 0);
+    }
+
+    pub fn a64_emit_int_op(&mut self, op: i64) {
+        if op == tok_plus() { a_add_reg(&mut self.code, 0, 9, 10); }
+        else if op == tok_minus() { a_sub_reg(&mut self.code, 0, 9, 10); }
+        else if op == tok_star() { a_mul_reg(&mut self.code, 0, 9, 10); }
+        else if op == tok_slash() { a_sdiv_reg(&mut self.code, 0, 9, 10); }
+        else if op == tok_pct() {
+            a_sdiv_reg(&mut self.code, 11, 9, 10);
+            a_msub_reg(&mut self.code, 0, 11, 10, 9);
+        } else {
+            a_cmp_reg(&mut self.code, 9, 10);
+            if op == tok_eqeq() { a_cset(&mut self.code, 0, 0); }
+            else if op == tok_ne() { a_cset(&mut self.code, 0, 1); }
+            else if op == tok_lt() { a_cset(&mut self.code, 0, 11); }
+            else if op == tok_le() { a_cset(&mut self.code, 0, 13); }
+            else if op == tok_gt() { a_cset(&mut self.code, 0, 12); }
+            else if op == tok_ge() { a_cset(&mut self.code, 0, 10); }
+        }
+        a_movz(&mut self.code, 1, 0, 0);
+    }
+
+    pub fn a64_expr_logic(&mut self, ast: &AstArena, op: i64, lhs: i64, rhs: i64) {
+        self.a64_expr(ast, lhs);
+        let mut br = 0;
+        if op == tok_andand() { br = a_cbz(&mut self.code, 0); }
+        else { br = a_cbnz(&mut self.code, 0); }
+        self.a64_expr(ast, rhs);
+        a_cmp_imm(&mut self.code, 0, 0); a_cset(&mut self.code, 0, 1);
+        let d = a_b(&mut self.code);
+        a_patch_cond(&mut self.code, br, self.code.len());
+        let mut fallback = 1;
+        if op == tok_andand() { fallback = 0; }
+        a_movz(&mut self.code, 0, fallback, 0);
+        a_patch_b(&mut self.code, d, self.code.len());
+        a_movz(&mut self.code, 1, 0, 0);
+    }
+
+    pub fn a64_expr_binop(&mut self, ast: &AstArena, eid: i64) {
+        let op = ast.expr_a.get(eid);
+        let lhs = ast.expr_b.get(eid);
+        let rhs = ast.expr_c.get(eid);
+        if op == tok_andand() || op == tok_oror() {
+            self.a64_expr_logic(ast, op, lhs, rhs);
+            return;
+        }
+        if self.a64_is_str_expr(ast, lhs) || self.a64_is_str_expr(ast, rhs) {
+            self.a64_expr(ast, lhs); a_stp_pre(&mut self.code, 0, 1);
+            self.a64_expr(ast, rhs);
+            a_mov_reg(&mut self.code, 2, 0); a_mov_reg(&mut self.code, 3, 1);
+            a_ldp_post(&mut self.code, 0, 1);
+            let bl = a_bl(&mut self.code);
+            if op == tok_plus() { self.a_add_fix(bl, "__rt_str_concat"); return; }
+            self.a_add_fix(bl, "__rt_str_eq");
+            if op == tok_ne() { a_cmp_imm(&mut self.code, 0, 0); a_cset(&mut self.code, 0, 0); }
+            a_movz(&mut self.code, 1, 0, 0);
+            return;
+        }
+        self.a64_expr(ast, lhs); a_stp_pre(&mut self.code, 0, 1);
+        self.a64_expr(ast, rhs);
+        a_mov_reg(&mut self.code, 10, 0); a_ldp_post(&mut self.code, 9, 11);
+        self.a64_emit_int_op(op);
+    }
+
+    pub fn a64_expr_other(&mut self, ast: &AstArena, eid: i64, k: i64) {
+        if k == expr_unary() {
+            let op = ast.expr_a.get(eid);
+            self.a64_expr(ast, ast.expr_b.get(eid));
+            if op == tok_bang() { a_cmp_imm(&mut self.code, 0, 0); a_cset(&mut self.code, 0, 0); a_movz(&mut self.code, 1, 0, 0); }
+            else if op == tok_minus() { a_u32(&mut self.code, 3405775840); a_movz(&mut self.code, 1, 0, 0); }
+            return;
+        }
+        if k == expr_borrow() { self.a64_expr(ast, ast.expr_b.get(eid)); return; }
+        if k == expr_field() {
+            let obj = ast.expr_a.get(eid);
+            let s_name = self.a64_infer_struct_path(ast, obj);
+            let fidx = self.a_find_field(ast, s_name, ast.expr_str.get(eid));
+            self.a64_expr(ast, obj);
+            a_add_imm(&mut self.code, 16, 0, fidx * 16);
+            a_ldp_rn(&mut self.code, 0, 1, 16);
+            return;
+        }
+        let start_val = ast.expr_a.get(eid);
+        let count = ast.expr_b.get(eid);
+        let mut sz = count * 16;
+        if sz < 16 { sz = 16; }
+        a_mov_imm64(&mut self.code, 0, sz);
+        let ba = a_bl(&mut self.code); self.a_add_fix(ba, "__rt_alloc");
+        a_stp_pre(&mut self.code, 0, 1);
+        let mut i = 0;
+        while i < count {
+            self.a64_expr(ast, ast.struct_init_vals.get(start_val + i));
+            a_ldr64(&mut self.code, 9, 31, 0);
+            a_add_imm(&mut self.code, 16, 9, i * 16);
+            a_stp_rn(&mut self.code, 0, 1, 16);
+            i = i + 1;
+        }
+        a_ldp_post(&mut self.code, 0, 1); a_movz(&mut self.code, 1, 0, 0);
+    }
+
+    pub fn a64_expr(&mut self, ast: &AstArena, eid: i64) {
+        if eid < 0 { a_movz(&mut self.code, 0, 0, 0); a_movz(&mut self.code, 1, 0, 0); return; }
+        let k = ast.expr_kind.get(eid);
+        if k == expr_int() || k == expr_bool() || k == expr_str_lit() || k == expr_var() {
+            self.a64_expr_lit_var(ast, eid, k);
+        } else if k == expr_call() {
+            self.a64_expr_call(ast, eid);
+        } else if k == expr_path_call() {
+            self.a64_expr_path_call(ast, eid);
+        } else if k == expr_method_call() {
+            self.a64_expr_method(ast, eid);
+        } else if k == expr_binop() {
+            self.a64_expr_binop(ast, eid);
+        } else {
+            self.a64_expr_other(ast, eid, k);
+        }
+    }
+}

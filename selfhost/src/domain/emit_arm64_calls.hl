@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::ast::*;
+use domain::emit_arm64_enc::*;
+use domain::emit_arm64_ctx::*;
+use domain::emit_arm64_type::*;
+use domain::emit_arm64_expr::*;
+
+impl Arm64Ctx {
+    pub fn a64_push_args(&mut self, ast: &AstArena, start: i64, count: i64) {
+        let mut i = 0;
+        while i < count {
+            self.a64_expr(ast, ast.call_args.get(start + i));
+            a_stp_pre(&mut self.code, 0, 1);
+            i = i + 1;
+        }
+    }
+
+    pub fn a64_expr_call(&mut self, ast: &AstArena, eid: i64) {
+        let fn_name = ast.expr_str.get(eid);
+        let start = ast.expr_a.get(eid);
+        let count = ast.expr_b.get(eid);
+        if fn_name == "println" || fn_name == "eprintln" {
+            let arg0 = ast.call_args.get(start);
+            let is_s = self.a64_is_str_expr(ast, arg0);
+            self.a64_expr(ast, arg0);
+            let bl = a_bl(&mut self.code);
+            if is_s { self.a_add_fix(bl, "__rt_println_str"); }
+            else { self.a_add_fix(bl, "__rt_println_int"); }
+            return;
+        }
+        self.a64_push_args(ast, start, count);
+        let bl = a_bl(&mut self.code);
+        self.a_add_fix(bl, fn_name);
+        if count > 0 { a_add_imm(&mut self.code, 31, 31, count * 16); }
+    }
+
+    pub fn a64_expr_fs_call(&mut self, ast: &AstArena, fn_name: str, start: i64) -> bool {
+        if fn_name == ("f" + "s::exists") || fn_name == ("f" + "s::file_exists") {
+            self.a64_expr(ast, ast.call_args.get(start));
+            let bl = a_bl(&mut self.code); self.a_add_fix(bl, "__rt_fs_exists");
+            return true;
+        }
+        if fn_name == ("f" + "s::read_bytes") || fn_name == ("f" + "s::read_file_bytes") {
+            self.a64_expr(ast, ast.call_args.get(start));
+            let bl = a_bl(&mut self.code); self.a_add_fix(bl, "__rt_fs_read_bytes");
+            return true;
+        }
+        if fn_name == ("f" + "s::write_bytes") || fn_name == ("f" + "s::write_file_bytes") {
+            self.a64_expr(ast, ast.call_args.get(start));
+            a_stp_pre(&mut self.code, 0, 1);
+            self.a64_expr(ast, ast.call_args.get(start + 1));
+            a_mov_reg(&mut self.code, 2, 0);
+            a_ldp_post(&mut self.code, 0, 1);
+            let bl = a_bl(&mut self.code); self.a_add_fix(bl, "__rt_fs_write_bytes");
+            return true;
+        }
+        false
+    }
+
+    pub fn a64_expr_wire_call(&mut self, ast: &AstArena, start: i64, count: i64) {
+        let mut sz = count * 16;
+        if sz < 16 { sz = 16; }
+        a_mov_imm64(&mut self.code, 0, sz);
+        let ba = a_bl(&mut self.code); self.a_add_fix(ba, "__rt_alloc");
+        a_stp_pre(&mut self.code, 0, 1);
+        let mut i = 0;
+        while i < count {
+            self.a64_expr(ast, ast.call_args.get(start + i));
+            a_ldr64(&mut self.code, 9, 31, 0);
+            a_add_imm(&mut self.code, 16, 9, i * 16);
+            a_stp_rn(&mut self.code, 0, 1, 16);
+            i = i + 1;
+        }
+        a_ldp_post(&mut self.code, 0, 1);
+        a_movz(&mut self.code, 1, 0, 0);
+    }
+
+    pub fn a64_expr_path_call(&mut self, ast: &AstArena, eid: i64) {
+        let fn_name = ast.expr_str.get(eid);
+        let start = ast.expr_a.get(eid);
+        let count = ast.expr_b.get(eid);
+        if str_ends_with_suffix(fn_name, "::wire") {
+            self.a64_expr_wire_call(ast, start, count); return;
+        }
+        if self.a64_expr_fs_call(ast, fn_name, start) { return; }
+        if fn_name == "Vec::new" || fn_name == "Bytes::new" {
+            let bl = a_bl(&mut self.code); self.a_add_fix(bl, "__rt_vec_new"); return;
+        }
+        if fn_name == "Bytes::from_str" {
+            self.a64_expr(ast, ast.call_args.get(start));
+            let bl = a_bl(&mut self.code); self.a_add_fix(bl, "__rt_bytes_from_str"); return;
+        }
+        if fn_name == "cli::arg_count" {
+            let bl = a_bl(&mut self.code); self.a_add_fix(bl, "__rt_cli_arg_count"); return;
+        }
+        if fn_name == "cli::arg" {
+            self.a64_expr(ast, ast.call_args.get(start));
+            let bl = a_bl(&mut self.code); self.a_add_fix(bl, "__rt_cli_arg"); return;
+        }
+        self.a64_push_args(ast, start, count);
+        let mfn_name = a64_col2_to_dunder_path(fn_name);
+        let bl = a_bl(&mut self.code); self.a_add_fix(bl, mfn_name);
+        if count > 0 { a_add_imm(&mut self.code, 31, 31, count * 16); }
+    }
+
+    pub fn a64_expr_builtin_method(&mut self, ast: &AstArena, obj: i64, start: i64, m_name: str) -> bool {
+        if m_name == "len" || m_name == "is_empty" {
+            let is_s = self.a64_is_str_expr(ast, obj);
+            self.a64_expr(ast, obj);
+            if is_s { a_mov_reg(&mut self.code, 0, 1); a_movz(&mut self.code, 1, 0, 0); }
+            else { let bl = a_bl(&mut self.code); self.a_add_fix(bl, "__rt_vec_len"); }
+            if m_name == "is_empty" { a_cmp_imm(&mut self.code, 0, 0); a_cset(&mut self.code, 0, 0); }
+            return true;
+        }
+        if m_name == "to_utf8" {
+            self.a64_expr(ast, obj);
+            let bl = a_bl(&mut self.code); self.a_add_fix(bl, "__rt_bytes_to_utf8");
+            return true;
+        }
+        if m_name == "push" {
+            let is_b = a64_is_bytes_expr(ast, obj);
+            self.a64_expr(ast, obj); a_stp_pre(&mut self.code, 0, 1);
+            self.a64_expr(ast, ast.call_args.get(start));
+            a_mov_reg(&mut self.code, 2, 1); a_mov_reg(&mut self.code, 1, 0);
+            a_ldp_post(&mut self.code, 0, 9);
+            let bl = a_bl(&mut self.code);
+            if is_b { self.a_add_fix(bl, "__rt_bytes_push"); }
+            else { self.a_add_fix(bl, "__rt_vec_push"); }
+            return true;
+        }
+        false
+    }
+
+    pub fn a64_expr_vec_gs_method(&mut self, ast: &AstArena, obj: i64, start: i64, m_name: str) -> bool {
+        if m_name == "get" {
+            let is_b = a64_is_bytes_expr(ast, obj);
+            self.a64_expr(ast, obj); a_stp_pre(&mut self.code, 0, 1);
+            self.a64_expr(ast, ast.call_args.get(start));
+            a_mov_reg(&mut self.code, 1, 0); a_ldp_post(&mut self.code, 0, 9);
+            let bl = a_bl(&mut self.code);
+            if is_b { self.a_add_fix(bl, "__rt_bytes_get"); }
+            else { self.a_add_fix(bl, "__rt_vec_get"); }
+            return true;
+        }
+        if m_name == "set" {
+            let is_b = a64_is_bytes_expr(ast, obj);
+            self.a64_expr(ast, obj); a_stp_pre(&mut self.code, 0, 1);
+            self.a64_expr(ast, ast.call_args.get(start)); a_stp_pre(&mut self.code, 0, 1);
+            self.a64_expr(ast, ast.call_args.get(start + 1));
+            a_mov_reg(&mut self.code, 3, 1); a_mov_reg(&mut self.code, 2, 0);
+            a_ldp_post(&mut self.code, 1, 9); a_ldp_post(&mut self.code, 0, 9);
+            let bl = a_bl(&mut self.code);
+            if is_b { self.a_add_fix(bl, "__rt_bytes_set"); }
+            else { self.a_add_fix(bl, "__rt_vec_set"); }
+            return true;
+        }
+        false
+    }
+
+    pub fn a64_expr_method(&mut self, ast: &AstArena, eid: i64) {
+        let obj = ast.expr_a.get(eid);
+        let start = ast.expr_b.get(eid);
+        let count = ast.expr_c.get(eid);
+        let m_name = ast.expr_str.get(eid);
+        if self.a64_expr_builtin_method(ast, obj, start, m_name) { return; }
+        if self.a64_expr_vec_gs_method(ast, obj, start, m_name) { return; }
+        self.a64_expr(ast, obj);
+        a_stp_pre(&mut self.code, 0, 1);
+        self.a64_push_args(ast, start, count);
+        let mfn_name = self.a64_resolve_method_path(ast, obj, m_name);
+        let bl = a_bl(&mut self.code);
+        self.a_add_fix(bl, mfn_name);
+        a_add_imm(&mut self.code, 31, 31, (count + 1) * 16);
+    }
+}

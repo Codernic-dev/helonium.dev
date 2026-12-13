@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::ast::*;
+use domain::emit_x64_rt::*;
+use domain::emit_x64_ctx::*;
+use domain::emit_x64_expr::*;
+use domain::module_loader::*;
+
+#[capabilities(pure)]
+pub fn count_stmt_locals(ast: &AstArena, sid: i64) -> i64 {
+    if sid < 0 { return 0; }
+    let k = ast.stmt_kind.get(sid);
+    if k == stmt_let() { return 1; }
+    if k == stmt_block() {
+        let mut cnt = 0;
+        let mut cur = ast.stmt_a.get(sid);
+        while cur >= 0 {
+            cnt = cnt + count_stmt_locals(ast, cur);
+            cur = ast.stmt_next.get(cur);
+        }
+        return cnt;
+    }
+    if k == stmt_if() {
+        return count_stmt_locals(ast, ast.stmt_b.get(sid)) + count_stmt_locals(ast, ast.stmt_c.get(sid));
+    }
+    if k == stmt_while() { return count_stmt_locals(ast, ast.stmt_b.get(sid)); }
+    0
+}
+
+#[capabilities(pure)]
+pub fn infer_path_type(p: str) -> str {
+    if p == "Bytes::new" || p == "Bytes::from_str" || has_suffix(p, "read_bytes") { return "Bytes"; }
+    if p == "Vec::new" { return "Vec"; }
+    if p == "cli::arg" { return "str"; }
+    "SelfCompilerService"
+}
+
+#[capabilities(pure)]
+pub fn infer_expr_type(ctx: &CodeCtx, ast: &AstArena, eid: i64) -> str {
+    if eid < 0 { return ""; }
+    if expr_is_str(ctx, ast, eid) { return "str"; }
+    let k = ast.expr_kind.get(eid);
+    if k == expr_struct_init() { return ast.expr_str.get(eid); }
+    if k == expr_bool() { return "bool"; }
+    if k == expr_int() { return "i64"; }
+    if k == expr_path_call() { return infer_path_type(ast.expr_str.get(eid)); }
+    if k == expr_var() { return lookup_var_type(&*ctx, ast.expr_str.get(eid)); }
+    if k == expr_field() {
+        let f = ast.expr_str.get(eid);
+        if f == "io" { return "CompilerIoPort"; }
+        if is_bytes_var(f) { return "Bytes"; }
+        return "Vec";
+    }
+    ""
+}
+
+#[capabilities(pure)]
+pub fn compile_let(ctx: &mut CodeCtx, ast: &AstArena, sid: i64) {
+    let init = ast.stmt_a.get(sid);
+    let vname = ast.stmt_str.get(sid);
+    let vtype = infer_expr_type(&*ctx, ast, init);
+    let slot = add_local(&mut *ctx, vname, vtype);
+    if init >= 0 {
+        compile_expr(&mut *ctx, ast, init);
+        emit_store_local(&mut *ctx, slot);
+    } else {
+        ctx.rt.code.push(49); ctx.rt.code.push(192); ctx.rt.code.push(49); ctx.rt.code.push(210);
+        emit_store_local(&mut *ctx, slot);
+    }
+}
+
+#[capabilities(pure)]
+pub fn compile_assign(ctx: &mut CodeCtx, ast: &AstArena, sid: i64) {
+    let val = ast.stmt_a.get(sid);
+    let vname = ast.stmt_str.get(sid);
+    compile_expr(&mut *ctx, ast, val);
+    let idx = lookup_var_idx(&*ctx, vname);
+    if idx >= 0 && ctx.local_is_param.get(idx) == 1 {
+        let pidx = ctx.local_param_idx.get(idx);
+        emit_store_param(&mut *ctx, pidx);
+    } else if idx >= 0 {
+        let lslot = ctx.local_slot.get(idx);
+        emit_store_local(&mut *ctx, lslot);
+    }
+}
+
+#[capabilities(pure)]
+pub fn compile_field_assign(ctx: &mut CodeCtx, ast: &AstArena, sid: i64) {
+    let base = ast.stmt_a.get(sid);
+    let val = ast.stmt_b.get(sid);
+    let fname = ast.stmt_str.get(sid);
+    let fidx = resolve_field_idx(ast, fname);
+    compile_expr(&mut *ctx, ast, base);
+    ctx.rt.code.push(80);
+    compile_expr(&mut *ctx, ast, val);
+    ctx.rt.code.push(89);
+    emit_store_field(&mut *ctx, fidx);
+}
+
+#[capabilities(pure)]
+pub fn compile_if(ctx: &mut CodeCtx, ast: &AstArena, sid: i64) {
+    let cond = ast.stmt_a.get(sid);
+    let then_blk = ast.stmt_b.get(sid);
+    let else_st = ast.stmt_c.get(sid);
+    compile_expr(&mut *ctx, ast, cond);
+    ctx.rt.code.push(72); ctx.rt.code.push(133); ctx.rt.code.push(192);
+    ctx.rt.code.push(15); ctx.rt.code.push(132);
+    let jz_pos = ctx.rt.code.len();
+    push32(&mut ctx.rt.code, 0);
+    compile_stmt(&mut *ctx, ast, then_blk);
+    if else_st >= 0 {
+        ctx.rt.code.push(233);
+        let jmp_pos = ctx.rt.code.len();
+        push32(&mut ctx.rt.code, 0);
+        patch32(&mut ctx.rt.code, jz_pos, ctx.rt.code.len() - (jz_pos + 4));
+        compile_stmt(&mut *ctx, ast, else_st);
+        patch32(&mut ctx.rt.code, jmp_pos, ctx.rt.code.len() - (jmp_pos + 4));
+    } else {
+        patch32(&mut ctx.rt.code, jz_pos, ctx.rt.code.len() - (jz_pos + 4));
+    }
+}
+
+#[capabilities(pure)]
+pub fn compile_while(ctx: &mut CodeCtx, ast: &AstArena, sid: i64) {
+    let cond = ast.stmt_a.get(sid);
+    let body = ast.stmt_b.get(sid);
+    let loop_start = ctx.rt.code.len();
+    compile_expr(&mut *ctx, ast, cond);
+    ctx.rt.code.push(72); ctx.rt.code.push(133); ctx.rt.code.push(192);
+    ctx.rt.code.push(15); ctx.rt.code.push(132);
+    let jz_pos = ctx.rt.code.len();
+    push32(&mut ctx.rt.code, 0);
+    compile_stmt(&mut *ctx, ast, body);
+    let rel_back = loop_start - (ctx.rt.code.len() + 5);
+    ctx.rt.code.push(233); push32(&mut ctx.rt.code, rel_back);
+    patch32(&mut ctx.rt.code, jz_pos, ctx.rt.code.len() - (jz_pos + 4));
+}
+
+#[capabilities(pure)]
+pub fn compile_return(ctx: &mut CodeCtx, ast: &AstArena, sid: i64) {
+    let val = ast.stmt_a.get(sid);
+    if val >= 0 { compile_expr(&mut *ctx, ast, val); }
+    else { ctx.rt.code.push(49); ctx.rt.code.push(192); ctx.rt.code.push(49); ctx.rt.code.push(210); }
+    ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(236); ctx.rt.code.push(93); ctx.rt.code.push(195);
+}
+
+#[capabilities(pure)]
+pub fn compile_block(ctx: &mut CodeCtx, ast: &AstArena, sid: i64) {
+    let mut cur = ast.stmt_a.get(sid);
+    while cur >= 0 {
+        compile_stmt(&mut *ctx, ast, cur);
+        cur = ast.stmt_next.get(cur);
+    }
+}
+
+#[capabilities(pure)]
+pub fn compile_stmt(ctx: &mut CodeCtx, ast: &AstArena, sid: i64) {
+    if sid < 0 { return; }
+    let k = ast.stmt_kind.get(sid);
+    if k == stmt_block() { compile_block(&mut *ctx, ast, sid); }
+    else if k == stmt_let() { compile_let(&mut *ctx, ast, sid); }
+    else if k == stmt_assign() { compile_assign(&mut *ctx, ast, sid); }
+    else if k == stmt_field_assign() { compile_field_assign(&mut *ctx, ast, sid); }
+    else if k == stmt_if() { compile_if(&mut *ctx, ast, sid); }
+    else if k == stmt_while() { compile_while(&mut *ctx, ast, sid); }
+    else if k == stmt_return() { compile_return(&mut *ctx, ast, sid); }
+    else if k == stmt_expr() { compile_expr(&mut *ctx, ast, ast.stmt_a.get(sid)); }
+}

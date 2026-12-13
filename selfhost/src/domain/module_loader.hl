@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::tokens::*;
+use domain::ast::*;
+use domain::emit_x64_ctx::*;
+
+#[capabilities(pure)]
+pub fn is_hl_file(path: str) -> bool {
+    let b = Bytes::from_str(path);
+    let n = b.len();
+    if n < 3 { return false; }
+    b.get(n - 3) == 46 && b.get(n - 2) == 104 && b.get(n - 1) == 108
+}
+
+#[capabilities(pure)]
+pub fn compute_src_root(entry_path: str) -> str {
+    let b = Bytes::from_str(entry_path);
+    let n = b.len();
+    if n >= 8 && b.get(n - 8) == 47 && b.get(n - 7) == 109 && b.get(n - 6) == 97 && b.get(n - 5) == 105 && b.get(n - 4) == 110 && b.get(n - 3) == 46 && b.get(n - 2) == 104 && b.get(n - 1) == 108 {
+        let mut res = Bytes::new();
+        let mut i = 0;
+        while i < n - 8 {
+            res.push(b.get(i));
+            i = i + 1;
+        }
+        return res.to_utf8();
+    }
+    let mut last_slash = 0 - 1;
+    let mut i = 0;
+    while i < n {
+        if b.get(i) == 47 { last_slash = i; }
+        i = i + 1;
+    }
+    if last_slash < 0 { return "."; }
+    let mut res = Bytes::new();
+    let mut j = 0;
+    while j < last_slash {
+        res.push(b.get(j));
+        j = j + 1;
+    }
+    res.to_utf8()
+}
+
+#[capabilities(pure)]
+pub fn vec_contains(v: &Vec<str>, s: str) -> bool {
+    let mut i = 0;
+    while i < v.len() {
+        if v.get(i) == s { return true; }
+        i = i + 1;
+    }
+    false
+}
+
+#[capabilities(pure)]
+pub fn split_use_segs(u: str) -> Vec<str> {
+    let b = Bytes::from_str(u);
+    let mut segs: Vec<str> = Vec::new();
+    let mut cur = Bytes::new();
+    let mut i = 0;
+    while i < b.len() {
+        if i + 1 < b.len() && b.get(i) == 58 && b.get(i + 1) == 58 {
+            if cur.len() > 0 {
+                segs.push(cur.to_utf8());
+                cur = Bytes::new();
+            }
+            i = i + 2;
+        } else {
+            cur.push(b.get(i));
+            i = i + 1;
+        }
+    }
+    if cur.len() > 0 { segs.push(cur.to_utf8()); }
+    segs
+}
+
+#[capabilities(pure)]
+pub fn join_segs(root: str, segs: &Vec<str>, count: i64) -> str {
+    let mut res = root;
+    let mut i = 0;
+    while i < count {
+        res = res + "/" + segs.get(i);
+        i = i + 1;
+    }
+    res
+}
+
+#[capabilities(pure)]
+pub fn rel_sop(op: i64) -> i64 {
+    if op == tok_eqeq() { return 148; }
+    if op == tok_ne() { return 149; }
+    if op == tok_lt() { return 156; }
+    if op == tok_le() { return 158; }
+    if op == tok_gt() { return 159; }
+    157
+}
+
+#[capabilities(pure)]
+pub fn compile_int_binop(ctx: &mut CodeCtx, op: i64) {
+    if op == tok_plus() { ctx.rt.code.push(76); ctx.rt.code.push(1); ctx.rt.code.push(192); }
+    else if op == tok_minus() { ctx.rt.code.push(73); ctx.rt.code.push(41); ctx.rt.code.push(192); ctx.rt.code.push(76); ctx.rt.code.push(137); ctx.rt.code.push(192); }
+    else if op == tok_star() { ctx.rt.code.push(73); ctx.rt.code.push(15); ctx.rt.code.push(175); ctx.rt.code.push(192); }
+    else if op == tok_slash() || op == tok_pct() {
+        ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(193); ctx.rt.code.push(76); ctx.rt.code.push(137); ctx.rt.code.push(192);
+        ctx.rt.code.push(72); ctx.rt.code.push(153); ctx.rt.code.push(72); ctx.rt.code.push(247); ctx.rt.code.push(249);
+        if op == tok_pct() { ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(208); }
+    } else if op == tok_andand() {
+        ctx.rt.code.push(76); ctx.rt.code.push(33); ctx.rt.code.push(192);
+    } else if op == tok_oror() {
+        ctx.rt.code.push(76); ctx.rt.code.push(9); ctx.rt.code.push(192);
+    } else {
+        ctx.rt.code.push(73); ctx.rt.code.push(57); ctx.rt.code.push(192);
+        let sop = rel_sop(op);
+        ctx.rt.code.push(15); ctx.rt.code.push(sop); ctx.rt.code.push(192);
+        ctx.rt.code.push(72); ctx.rt.code.push(15); ctx.rt.code.push(182); ctx.rt.code.push(192);
+    }
+    ctx.rt.code.push(49); ctx.rt.code.push(210);
+}
+
+#[capabilities(pure)]
+pub fn is_str_vec(name: str) -> bool {
+    if name == "names" || name == "strs" || name == "uses" || name == "segs" { return true; }
+    if name == "worklist" || name == "visited" || name == "v" || name == "locals" { return true; }
+    if name == "local_types" || name == "stmt_str" || name == "expr_str" { return true; }
+    has_suffix(name, "name") || has_suffix(name, "names") || has_suffix(name, "literals") || has_suffix(name, "target")
+}
+
+#[capabilities(pure)]
+pub fn is_bytes_var(name: str) -> bool {
+    if name == "code" || name == "src" || name == "data" || name == "out" { return true; }
+    if name == "out_bin" || name == "buf" || name == "b" || name == "res" { return true; }
+    name == "cur" || name == "bytes" || name == "bs" || name == "bf"
+}
+
+#[capabilities(pure)]
+pub fn is_vec_type(ctx: &CodeCtx, ast: &AstArena, eid: i64) -> bool {
+    let k = ast.expr_kind.get(eid);
+    if k == expr_path_call() && ast.expr_str.get(eid) == "Vec::new" { return true; }
+    if k == expr_var() {
+        let vname = ast.expr_str.get(eid);
+        let ty = lookup_var_type(&*ctx, vname);
+        if ty == "Vec" { return true; }
+        if ty == "Bytes" || ty == "str" { return false; }
+        return !is_bytes_var(vname);
+    }
+    k == expr_field() && !is_bytes_var(ast.expr_str.get(eid))
+}
+
+#[capabilities(pure)]
+pub fn is_str_var_name(name: str) -> bool {
+    if name == "entry" || name == "target" || name == "flag" || name == "cmd" || name == "last" { return true; }
+    if name == "t" || name == "suff" || name == "u" { return true; }
+    has_suffix(name, "path") || has_suffix(name, "root") || has_suffix(name, "name")
+}
+
+#[capabilities(pure)]
+pub fn is_str_method(m: str, receiver_name: str) -> bool {
+    if m == "to_utf8" || (m == "get" && is_str_vec(receiver_name)) { return true; }
+    has_suffix(m, "_path")
+}
+
+#[capabilities(pure)]
+pub fn is_str_call(fn_name: str) -> bool {
+    if fn_name == "join_segs" || fn_name == "norm_name" { return true; }
+    has_suffix(fn_name, "_root") || has_suffix(fn_name, "_path")
+}
+
+#[capabilities(pure)]
+pub fn expr_is_str(ctx: &CodeCtx, ast: &AstArena, eid: i64) -> bool {
+    if eid < 0 { return false; }
+    let k = ast.expr_kind.get(eid);
+    if k == expr_str_lit() { return true; }
+    if k == expr_path_call() && ast.expr_str.get(eid) == "cli::arg" { return true; }
+    if k == expr_var() {
+        let vname = ast.expr_str.get(eid);
+        if lookup_var_type(&*ctx, vname) == "str" { return true; }
+        return is_str_var_name(vname);
+    }
+    if k == expr_method_call() {
+        return is_str_method(ast.expr_str.get(eid), ast.expr_str.get(ast.expr_a.get(eid)));
+    }
+    if k == expr_call() {
+        return is_str_call(ast.expr_str.get(eid));
+    }
+    if k == expr_binop() {
+        if ast.expr_a.get(eid) == tok_plus() {
+            if expr_is_str(ctx, ast, ast.expr_b.get(eid)) { return true; }
+            if expr_is_str(ctx, ast, ast.expr_c.get(eid)) { return true; }
+        }
+    }
+    false
+}

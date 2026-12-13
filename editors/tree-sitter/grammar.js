@@ -1,6 +1,6 @@
 /**
  * @file Tree-sitter grammar for Helonium v2.0 (.hl)
- * @author Tadeop / Codernic
+ * @author Helonium Contributors
  * @license Apache-2.0
  */
 

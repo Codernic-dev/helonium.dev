@@ -1,0 +1,11 @@
+{
+  "name": "helo_selfhost",
+  "version": "1.0.0",
+  "capabilities": [
+    "fs"
+  ],
+  "oracles": {
+    "max_file_lines": 200,
+    "max_fn_lines": 40
+  }
+}

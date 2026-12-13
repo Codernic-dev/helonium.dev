@@ -40,6 +40,7 @@ export default defineConfig({
           { text: 'Download & Install', link: '/guide/download' },
           { text: 'Getting Started (5-Min Tour)', link: '/guide/getting-started' },
           { text: 'Language Syntax', link: '/guide/language-syntax' },
+          { text: 'Reproducible Benchmarks', link: '/guide/benchmarks' },
         ],
       },
       {

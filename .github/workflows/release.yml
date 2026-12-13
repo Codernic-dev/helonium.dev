@@ -1,0 +1,120 @@
+name: Release Helonium (macOS / Linux / Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 2.0.0)'
+        required: true
+        default: '2.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-14
+            shell: bash
+          - target: x86_64-apple-darwin
+            os: macos-14
+            shell: bash
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            shell: bash
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            shell: bash
+            cross_apt: gcc-aarch64-linux-gnu
+            linker_env: CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            shell: pwsh
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux ARM64 cross-linker
+        if: matrix.cross_apt != ''
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.cross_apt }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [[ -n "${{ github.event.inputs.version }}" ]]; then
+            RAW="${{ github.event.inputs.version }}"
+          else
+            RAW="${GITHUB_REF_NAME#v}"
+          fi
+          echo "plain=${RAW#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Package Unix bundle
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: |
+          chmod +x scripts/package-release.sh
+          if [[ -n "${{ matrix.linker_env }}" ]]; then
+            export ${{ matrix.linker_env }}
+          fi
+          ./scripts/package-release.sh --version "${{ steps.ver.outputs.plain }}" --target "${{ matrix.target }}" --out-dir dist
+
+      - name: Package Windows bundle
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          ./scripts/package-release.ps1 -Version "${{ steps.ver.outputs.plain }}" -Target "${{ matrix.target }}" -OutDir "dist"
+
+      - name: Upload bundle artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-dist
+
+      - name: Consolidate release assets & SHA256SUMS.txt
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          : > release-assets/SHA256SUMS.txt
+          find all-dist -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec cp {} release-assets/ \;
+          find all-dist -type f -name "SHA256SUMS.txt" -exec cat {} + >> release-assets/SHA256SUMS.txt
+          sort -u -o release-assets/SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          cp scripts/install.sh release-assets/install.sh
+          cp scripts/install.ps1 release-assets/install.ps1
+          ls -lh release-assets/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.version && format('v{0}', github.event.inputs.version) || github.ref_name }}
+          name: Helonium ${{ github.event.inputs.version && format('v{0}', github.event.inputs.version) || github.ref_name }}
+          generate_release_notes: true
+          files: release-assets/*

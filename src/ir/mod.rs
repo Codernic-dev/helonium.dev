@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+
+mod calls;
+mod calls_assert;
+mod calls_builtin;
+mod calls_extern;
+mod calls_rt;
+mod calls_rt_containers;
+mod closure;
+mod closure_sync;
+mod context;
+mod control_flow;
+mod expr;
+mod expr_aggregates;
+mod expr_binary;
+mod expr_dispatch;
+mod expr_if;
+mod expr_match;
+mod expr_slice;
+mod expr_try;
+mod expr_unary;
+pub mod fuel_pass;
+pub mod gpu_ir;
+pub mod gpu_ir_lower;
+pub mod opt;
+mod helpers;
+mod json_emit;
+mod lower_fn;
+mod module;
+mod places;
+mod port_box;
+mod port_branch;
+mod port_calls;
+mod scope_drop;
+mod stmts;
+mod temp_drop;
+mod types;
+pub mod types_compact;
+pub mod types_simd;
+
+pub use gpu_ir::{GpuBinding, GpuBindingKind, GpuInst, GpuIrModule, GpuKernel, GpuKernelFlavor, GpuMathIntrinsic};
+pub use gpu_ir_lower::lower_to_gpu_ir;
+pub use lower_fn::{lower_program, populate_ir_debug_locs};
+pub use module::{IrFunc, IrModule, IrParamKind};
+pub use types::{Inst, IrBinOp, IrFloatOp, IrFloatUnOp, IrUnOp, LabelId, VReg};
+pub use types_compact::{IrFloatCastOp, ScalarKind};
+pub use types_simd::IrSimdOp;
+pub use crate::rt::RtOp;
+pub use crate::sema::FuncId;
+
+pub type IrInst = Inst;
+pub type IrOperand = VReg;
+pub type IrOp = IrBinOp;
+pub type RtSubsystemMask = u32;

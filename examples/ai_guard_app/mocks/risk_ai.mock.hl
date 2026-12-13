@@ -1,0 +1,15 @@
+// Dedicated Mockup File (`*.mock.hl`): strictly forbidden in production builds (`O302`/`O303`)
+// and unlocked exclusively during `helo test`! Still bound by `RiskAiPort` `requires`/`ensures`!
+
+use ports::risk_ai::RiskAiPort;
+
+pub mock DeterministicRiskMock for RiskAiPort {
+    pub forced_score: i64,
+
+    pub fn score_order(&self, _memo: str, amount_cents: i64) -> i64 {
+        if amount_cents > 100000 {
+            return 85;
+        }
+        self.forced_score
+    }
+}

@@ -6,11 +6,29 @@
 
 **Helonium** (`.hl`) is a statically typed, zero-LLVM systems and AI-native programming language built for **verifiable software** and **autonomous coding agents**.
 
-This public repository hosts the official website ([helonium.dev](https://helonium.dev)), full VitePress Wiki & AI specification ([`llms.txt`](docs/public/llms.txt)), release installers (`scripts/install.sh` / `scripts/install.ps1`), seven official `packages/helo-*` libraries, IDE/Tree-sitter/LSP integrations (`editors/`), and Open-Core governance policies.
+This public repository hosts the **complete Apache-2.0 source code of Helonium v2.0.0**: the zero-LLVM compiler (`Cargo.toml`, `src/`), companion migration tool (`tools/helo-migrate/`), self-hosting bootstrap (`selfhost/`), test suite (`tests/`), seven official `packages/helo-*` libraries, editor/Tree-sitter/LSP integrations (`editors/`), release scripts (`scripts/`), and the [helonium.dev](https://helonium.dev) website & technical wiki (`site/`, `docs/`).
 
 ---
 
-## Install Helonium v2.0.0
+## Build & Verify from Source
+
+```bash
+# Requires only Rust (cargo) — zero external crate dependencies, zero LLVM
+git clone https://github.com/Codernic-dev/helonium.dev
+cd helonium.dev
+
+cargo build --release --bin helo --bin helo-host
+cargo test --no-fail-fast
+cargo test --manifest-path tools/helo-migrate/Cargo.toml --no-fail-fast
+```
+
+Or build the redistributable bundle directly:
+
+```bash
+./scripts/package-release.sh --version 2.0.0
+```
+
+## Install Prebuilt Binary (Linux x86_64)
 
 ```bash
 # Linux x86_64 (prebuilt v2.0.0 release binary):
@@ -33,10 +51,10 @@ git clone https://github.com/Codernic-dev/helonium.dev; cd helonium.dev; .\scrip
 
 ## Core Guarantees (v2.0.0)
 
-- **Hard Compiler Oracles (`O001`–`O708`)**: Enforces `<= 200` lines/file, `<= 40` lines/fn, zero suppressions (`O101`), zero stubs (`O201`–`O203`), static 11-bit capabilities (`O502`), unprintable `Secret<str>` (`O503`), recursive `#[budget]` governance (`O601`–`O602`), and Helonium UI rules (`O701`–`O708`).
-- **Deterministic RAII & IR Optimizer**: Zero-LLVM native ARM64, x86_64, WASM32, Metal 3, CUDA PTX, WGSL, and SPIR-V codegen with `mem2reg`, `devirt`, `licm`, `const_cse`, `bce`, `unroll`, and linear-scan regalloc.
+- **Hard Compiler Oracles (`O001`–`O708`, configurable in `helo.toml`)**: Enforces `<= 200` lines/file (`1..=400` configurable) and `<= 40` lines/fn (`1..=90` configurable), zero suppressions (`O101`), zero stubs (`O201`–`O203`), static 11-bit capabilities (`O502`), unprintable `Secret<str>` (`O503`), recursive `#[budget]` governance (`O601`–`O602`), and Helonium UI rules (`O701`–`O708`).
+- **Deterministic RAII & IR Optimizer**: Zero-LLVM native ARM64, x86_64, WASM32, Metal 3, CUDA PTX, WGSL, and SPIR-V codegen (`345,271 lines/s` in `helo bench loc`; `4,643 bytes` release binary on `examples/showcase.hl`).
 - **Hexagonal IoC, Contracts & SMT**: First-class `port`, `service`, `inject`, `mock`, `requires`/`ensures`, `O403` interval & `QF_UFLIA` collection SMT proofs, `Send` `DynPort` boxing, and isolated `helo test --mutate`.
-- **Fullstack & AI Runtime**: Built-in TLS/HTTP/1.1/SSE/WebSocket (`epoll` reactor), PostgreSQL pools & RLS transactions, `AES-256-GCM` & `Argon2id`, `zip::`/`doc::` PDF/DOCX, Apple AMX & Metal 3 ternary kernels, and BLAKE3 execution traces.
+- **Fullstack & AI Runtime**: Built-in TLS/HTTP/1.1/SSE/WebSocket (`epoll` reactor), PostgreSQL pools & RLS transactions, `AES-256-GCM` & `Argon2id`, `zip::`/`doc::` PDF/DOCX, Apple AMX & Metal 3 ternary kernels (`12.13x` vs scalar reference on `256x1024`), and BLAKE3 execution traces.
 - **Compliance Attestations**: `helo oracle --compliance=eu-ai-act,iso42001,nist --json` with BLAKE3 compliance seals.
 
 ---
@@ -71,9 +89,8 @@ Helonium follows an **Open Core** distribution model:
 
 | Component | Availability | License |
 | :--- | :--- | :--- |
-| Language specification, public docs & website (`helonium.dev`) | Public | [Apache-2.0](LICENSE) |
-| Core language toolchain & public contracts | Open Core | [Apache-2.0](LICENSE) |
-| Advanced compliance analyzers, sandboxed extensions & enterprise support | Commercial | [Commercial License](COMMERCIAL.md) |
+| Compiler, stdlib, migrator, packages, editors & docs (`Codernic-dev/helonium.dev`) | Public (Open Source) | [Apache-2.0](LICENSE) |
+| Managed enterprise infrastructure, SLAs/LTS & custom accelerators | Commercial | [Commercial License](COMMERCIAL.md) |
 
 The **Helonium** name, `helonium.dev` domain, and official logos remain protected trademarks. See [TRADEMARK.md](TRADEMARK.md) for usage guidelines.
 
@@ -82,13 +99,19 @@ The **Helonium** name, `helonium.dev` domain, and official logos remain protecte
 ## Repository Layout
 
 ```text
-├── site/                  # Static website & Helonium UI showcase (helonium.dev)
-├── docs/                  # Full VitePress Wiki source & AI spec (llms.txt)
+├── Cargo.toml             # Zero-dependency pure-std compiler crate (helo, helo-host)
+├── src/                   # Lexer, parser, sema, NLL, oracles, IR optimizer, native/WASM/GPU backends
+├── tools/helo-migrate/    # Companion Rust/Go/TS-to-Helonium migration engine
+├── selfhost/              # Self-hosted Helonium compiler & E2E bootstrap
+├── tests/                 # Full compiler, oracle, runtime, UI & backend test suite
 ├── packages/              # Official Helonium packages (math, kernels, patterns, physics, compute, agent, ui)
 ├── editors/               # Tree-sitter C11 grammar, TextMate, VS Code LSP, Zed, Neovim, AI skills
-├── scripts/               # Cross-platform install.sh & install.ps1
+├── examples/              # End-to-end sample programs (showcase.hl, fullstack_demo.hl, etc.)
+├── scripts/               # Cross-platform install & release packaging scripts
+├── site/                  # Static website & Helonium UI showcase (helonium.dev)
+├── docs/                  # Full VitePress Wiki source, benchmarks & AI spec (llms.txt)
 ├── LICENSE                # Apache License 2.0
-├── COMMERCIAL.md          # Open Core & Enterprise Edition licensing boundary
+├── COMMERCIAL.md          # Open Core & Enterprise Edition boundary
 ├── TRADEMARK.md           # Trademark policy for Helonium & helonium.dev
 ├── CONTRIBUTING.md        # Contribution guidelines & CLA terms
 └── SECURITY.md            # Responsible vulnerability disclosure policy

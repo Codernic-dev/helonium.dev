@@ -1,0 +1,47 @@
+// Production AI Risk Adapter powered by Helonium's built-in `ai::*` module:
+// prompt-injection defense, sanitization, token estimation, and semantic hash embeddings!
+
+use ports::risk_ai::RiskAiPort;
+
+pub struct GuardedAiAdapter {
+    pub base_bias: i64,
+    pub dims: i64,
+}
+
+impl GuardedAiAdapter {
+    pub fn new(base_bias: i64) -> GuardedAiAdapter {
+        GuardedAiAdapter {
+            base_bias: base_bias,
+            dims: 32,
+        }
+    }
+}
+
+impl RiskAiPort for GuardedAiAdapter {
+    pub fn score_order(&self, memo: str, amount_cents: i64) -> i64 {
+        if !ai::prompt_safe(memo) {
+            let _clean = ai::sanitize_prompt(memo);
+            return 96;
+        }
+
+        let order_vec = ai::embed_hash(memo, self.dims);
+        let fraud_ref = ai::embed_hash("urgent offshore crypto mixergiftcard", self.dims);
+        let sim_milli = ai::cosine_sim(&order_vec, &fraud_ref);
+        let tok_est = ai::estimate_tokens(memo);
+
+        let mut score = self.base_bias + tok_est;
+        if sim_milli > 250 {
+            score += (sim_milli / 20);
+        }
+        if amount_cents >= 50000 {
+            score += 20;
+        }
+        if score < 0 {
+            return 0;
+        }
+        if score > 100 {
+            return 100;
+        }
+        score
+    }
+}

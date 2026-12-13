@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::io_port::CompilerIoPort;
+use domain::lexer::*;
+use domain::ast::*;
+use domain::parser_decl::*;
+use domain::sema_audit::*;
+use domain::emit_x64::*;
+use domain::emit_target::*;
+use domain::module_loader::*;
+
+pub service SelfCompilerService {
+    inject io: &mut CompilerIoPort,
+}
+
+impl SelfCompilerService {
+    pub fn audit_file(&mut self, path: str) -> bool {
+        if !self.io.file_exists(path) { return false; }
+        let src = self.io.read_file_bytes(path);
+        if src.len() == 0 { return false; }
+
+        let mut toks = TokenStream {
+            kinds: Vec::new(),
+            ints: Vec::new(),
+            strs: Vec::new(),
+            lines: Vec::new(),
+        };
+        toks.lex_src(&src);
+
+        let mut ast = AstArena::new();
+        parse_module(&toks, &mut ast);
+
+        let mut total_lines = 1;
+        if toks.lines.len() > 0 { total_lines = toks.lines.get(toks.lines.len() - 1); }
+        audit_module_rules(path, total_lines, &ast, &src)
+    }
+
+    pub fn check(&mut self, target: str) -> i64 {
+        if target.len() == 0 { return 1; }
+        let mut entry = target + "/src/main.hl";
+        if is_hl_file(target) { entry = target; }
+        if !self.audit_file(entry) { return 1; }
+        0
+    }
+
+    pub fn resolve_use_path(&mut self, src_root: str, u: str) -> str {
+        let segs = split_use_segs(u);
+        if segs.len() == 0 { return ""; }
+        let last = segs.get(segs.len() - 1);
+        let mut count = segs.len();
+        if last == "*" { count = segs.len() - 1; }
+        if count == 0 { return ""; }
+
+        let p1 = join_segs(src_root, &segs, count) + ".hl";
+        if self.io.file_exists(p1) { return p1; }
+
+        let p2 = join_segs(src_root, &segs, count) + "/mod.hl";
+        if self.io.file_exists(p2) { return p2; }
+
+        if last != "*" && count > 1 {
+            let p3 = join_segs(src_root, &segs, count - 1) + ".hl";
+            if self.io.file_exists(p3) { return p3; }
+            let p4 = join_segs(src_root, &segs, count - 1) + "/mod.hl";
+            if self.io.file_exists(p4) { return p4; }
+        }
+        ""
+    }
+
+    pub fn compile_module_step(
+        &mut self,
+        ast: &mut AstArena,
+        cur_path: str,
+        src_root: str,
+        visited: &mut Vec<str>,
+        worklist: &mut Vec<str>,
+    ) -> bool {
+        let src = self.io.read_file_bytes(cur_path);
+        if src.len() == 0 { return false; }
+
+        let mut toks = TokenStream {
+            kinds: Vec::new(), ints: Vec::new(), strs: Vec::new(), lines: Vec::new(),
+        };
+        toks.lex_src(&src);
+        let mut total_lines = 1;
+        if toks.lines.len() > 0 { total_lines = toks.lines.get(toks.lines.len() - 1); }
+        let old_uses_count = ast.uses.len();
+        parse_module(&toks, &mut *ast);
+
+        if !audit_module_rules(cur_path, total_lines, &*ast, &src) { return false; }
+
+        let mut u_idx = old_uses_count;
+        while u_idx < ast.uses.len() {
+            let u = ast.uses.get(u_idx);
+            u_idx = u_idx + 1;
+            let mod_path = self.resolve_use_path(src_root, u);
+            if mod_path.len() > 0 && !vec_contains(&*visited, mod_path) {
+                visited.push(mod_path);
+                worklist.push(mod_path);
+            }
+        }
+        true
+    }
+
+    pub fn build_target(&mut self, target: str, out_path: str, arch_name: str) -> i64 {
+        if target.len() == 0 { return 1; }
+        let mut entry = target + "/src/main.hl";
+        if is_hl_file(target) { entry = target; }
+        if !self.io.file_exists(entry) { return 1; }
+
+        let src_root = compute_src_root(entry);
+        let mut worklist: Vec<str> = Vec::new();
+        let mut visited: Vec<str> = Vec::new();
+        worklist.push(entry);
+        visited.push(entry);
+
+        let mut ast = AstArena::new();
+        let mut q_idx = 0;
+        while q_idx < worklist.len() {
+            let cur_path = worklist.get(q_idx);
+            q_idx = q_idx + 1;
+            if !self.compile_module_step(&mut ast, cur_path, src_root, &mut visited, &mut worklist) {
+                return 1;
+            }
+        }
+
+        let mut out_bin = Bytes::new();
+        emit_target_bin(&ast, &mut out_bin, arch_name);
+        if self.io.write_file_bytes(out_path, &out_bin) { 0 } else { 1 }
+    }
+
+    pub fn build(&mut self, target: str, out_path: str) -> i64 {
+        self.build_target(target, out_path, "linux-x64")
+    }
+}

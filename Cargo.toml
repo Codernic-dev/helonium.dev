@@ -1,0 +1,42 @@
+[workspace]
+exclude = ["tools/helo-migrate", "examples/rust_checkout_crate"]
+
+[package]
+name = "helonium"
+version = "2.0.0"
+edition = "2021"
+license = "Apache-2.0"
+homepage = "https://helonium.dev"
+repository = "https://github.com/Codernic-dev/helonium.dev"
+description = "Helonium (helo): Zero-LLVM native compiler with NLL borrow checking, static verification oracles, Hexagonal IoC, ternary SIMD/GPU, Helonium UI & fullstack stdlib"
+
+[[bin]]
+name = "helo"
+path = "src/main.rs"
+
+[[bin]]
+name = "helo-host"
+path = "src/host_main.rs"
+
+[lib]
+name = "helonium"
+path = "src/lib.rs"
+
+[features]
+default = ["rt-fs", "rt-db", "rt-http", "rt-ai", "rt-ockham", "rt-plugin", "rt-deming"]
+rt-fs = []
+rt-db = []
+rt-http = []
+rt-ai = []
+rt-ockham = []
+rt-plugin = []
+rt-deming = []
+
+[dependencies]
+# ZERO external dependencies. Pure std, Data-Oriented Design.
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"
+

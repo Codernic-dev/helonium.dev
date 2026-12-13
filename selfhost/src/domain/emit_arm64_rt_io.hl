@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::emit_arm64_enc::*;
+use domain::emit_arm64_ctx::*;
+
+impl Arm64Ctx {
+    pub fn a64_sys_leaf(&mut self, sym_name: str, mac_nr: i64, lin_nr: i64) {
+        self.a_add_sym(sym_name, self.code.len());
+        if self.is_mac == 1 {
+            a_movz(&mut self.code, 16, mac_nr, 0);
+            a_u32(&mut self.code, 3556773889);
+            a_u32(&mut self.code, 1409286211);
+            a_movn(&mut self.code, 0, 0);
+        } else {
+            a_movz(&mut self.code, 8, lin_nr, 0);
+            a_u32(&mut self.code, 3556769793);
+        }
+        a_ret(&mut self.code);
+    }
+
+    pub fn a64_rt_syscalls(&mut self) {
+        self.a_add_sym("__rt_sys_open", self.code.len());
+        if self.is_mac == 1 {
+            a_movz(&mut self.code, 16, 5, 0);
+            a_u32(&mut self.code, 3556773889);
+            a_u32(&mut self.code, 1409286211);
+            a_movn(&mut self.code, 0, 0);
+        } else {
+            a_mov_reg(&mut self.code, 3, 2); a_mov_reg(&mut self.code, 2, 1);
+            a_mov_reg(&mut self.code, 1, 0); a_u32(&mut self.code, 2457865312);
+            a_movz(&mut self.code, 8, 56, 0); a_u32(&mut self.code, 3556769793);
+        }
+        a_ret(&mut self.code);
+        self.a64_sys_leaf("__rt_sys_read", 3, 63);
+        self.a64_sys_leaf("__rt_sys_write", 4, 64);
+        self.a64_sys_leaf("__rt_sys_close", 6, 57);
+        self.a_add_sym("__rt_sys_access", self.code.len());
+        if self.is_mac == 1 {
+            a_movz(&mut self.code, 1, 0, 0); a_movz(&mut self.code, 16, 33, 0);
+            a_u32(&mut self.code, 3556773889); a_u32(&mut self.code, 1409286211);
+            a_movn(&mut self.code, 0, 0);
+        } else {
+            a_mov_reg(&mut self.code, 1, 0); a_u32(&mut self.code, 2457865312);
+            a_movz(&mut self.code, 2, 0, 0); a_movz(&mut self.code, 3, 0, 0);
+            a_movz(&mut self.code, 8, 48, 0); a_u32(&mut self.code, 3556769793);
+        }
+        a_ret(&mut self.code);
+    }
+
+    pub fn a64_rt_cli(&mut self) {
+        self.a_add_sym("__rt_cli_arg_count", self.code.len());
+        a_ldr64(&mut self.code, 0, 28, 1);
+        a_movz(&mut self.code, 1, 0, 0);
+        a_ret(&mut self.code);
+
+        self.a_add_sym("__rt_cli_arg", self.code.len());
+        a_ldr64(&mut self.code, 9, 28, 1);
+        a_cmp_reg(&mut self.code, 0, 9);
+        let oob = a_b_cond(&mut self.code, 2);
+        a_ldr64(&mut self.code, 11, 28, 2);
+        a_mov_reg(&mut self.code, 10, 0);
+        a_u32(&mut self.code, 4167071744 + 10 * 65536 + 11 * 32 + 12);
+        let nul = a_cbz(&mut self.code, 12);
+        a_movz(&mut self.code, 13, 0, 0);
+        let lp = self.code.len();
+        a_ldrb_reg(&mut self.code, 14, 12, 13);
+        let end_s = a_cbz(&mut self.code, 14);
+        a_add_imm(&mut self.code, 13, 13, 1);
+        let bk = a_b(&mut self.code); a_patch_b(&mut self.code, bk, lp);
+        a_patch_cond(&mut self.code, end_s, self.code.len());
+        a_mov_reg(&mut self.code, 0, 12); a_mov_reg(&mut self.code, 1, 13); a_ret(&mut self.code);
+        a_patch_cond(&mut self.code, oob, self.code.len());
+        a_patch_cond(&mut self.code, nul, self.code.len());
+        a_movz(&mut self.code, 0, 0, 0); a_movz(&mut self.code, 1, 0, 0); a_ret(&mut self.code);
+    }
+
+    pub fn a64_rt_fs_exists(&mut self) {
+        self.a_add_sym("__rt_fs_exists", self.code.len());
+        a_stp_pre(&mut self.code, 29, 30);
+        let bc = a_bl(&mut self.code); self.a_add_fix(bc, "__rt_cstr");
+        let ba = a_bl(&mut self.code); self.a_add_fix(ba, "__rt_sys_access");
+        a_cmp_imm(&mut self.code, 0, 0); a_cset(&mut self.code, 0, 0);
+        a_movz(&mut self.code, 1, 0, 0);
+        a_ldp_post(&mut self.code, 29, 30); a_ret(&mut self.code);
+    }
+
+    pub fn a64_rt_fs_read(&mut self) {
+        self.a_add_sym("__rt_fs_read_bytes", self.code.len());
+        a_stp_pre(&mut self.code, 29, 30); a_stp_pre(&mut self.code, 19, 20);
+        let bc2 = a_bl(&mut self.code); self.a_add_fix(bc2, "__rt_cstr");
+        a_movz(&mut self.code, 1, 0, 0); a_movz(&mut self.code, 2, 0, 0);
+        let bo = a_bl(&mut self.code); self.a_add_fix(bo, "__rt_sys_open");
+        a_mov_reg(&mut self.code, 19, 0);
+        let bvn = a_bl(&mut self.code); self.a_add_fix(bvn, "__rt_vec_new");
+        a_mov_reg(&mut self.code, 20, 0);
+        let err = a_tbnz63(&mut self.code, 19);
+        a_mov_imm64(&mut self.code, 0, 524288);
+        let bal = a_bl(&mut self.code); self.a_add_fix(bal, "__rt_alloc");
+        a_str64(&mut self.code, 0, 20, 2);
+        a_mov_imm64(&mut self.code, 9, 524288);
+        a_str64(&mut self.code, 9, 20, 1);
+        let lp = self.code.len();
+        a_ldr64(&mut self.code, 9, 20, 0); a_ldr64(&mut self.code, 1, 20, 2);
+        a_add_reg(&mut self.code, 1, 1, 9);
+        a_mov_imm64(&mut self.code, 2, 524288); a_sub_reg(&mut self.code, 2, 2, 9);
+        let full = a_cbz(&mut self.code, 2);
+        a_mov_reg(&mut self.code, 0, 19);
+        let br = a_bl(&mut self.code); self.a_add_fix(br, "__rt_sys_read");
+        let eof = a_cbz(&mut self.code, 0);
+        let rneg = a_tbnz63(&mut self.code, 0);
+        a_ldr64(&mut self.code, 9, 20, 0); a_add_reg(&mut self.code, 9, 9, 0);
+        a_str64(&mut self.code, 9, 20, 0);
+        let bk = a_b(&mut self.code); a_patch_b(&mut self.code, bk, lp);
+        a_patch_cond(&mut self.code, full, self.code.len());
+        a_patch_cond(&mut self.code, eof, self.code.len());
+        a_patch_cond(&mut self.code, rneg, self.code.len());
+        a_mov_reg(&mut self.code, 0, 19);
+        let bcl = a_bl(&mut self.code); self.a_add_fix(bcl, "__rt_sys_close");
+        a_patch_cond(&mut self.code, err, self.code.len());
+        a_mov_reg(&mut self.code, 0, 20); a_movz(&mut self.code, 1, 0, 0);
+        a_ldp_post(&mut self.code, 19, 20); a_ldp_post(&mut self.code, 29, 30); a_ret(&mut self.code);
+    }
+
+    pub fn a64_rt_fs_write(&mut self) {
+        self.a_add_sym("__rt_fs_write_bytes", self.code.len());
+        a_stp_pre(&mut self.code, 29, 30); a_stp_pre(&mut self.code, 19, 20);
+        a_mov_reg(&mut self.code, 20, 2);
+        let bc = a_bl(&mut self.code); self.a_add_fix(bc, "__rt_cstr");
+        let mut oflags = 577;
+        if self.is_mac == 1 { oflags = 1537; }
+        a_movz(&mut self.code, 1, oflags, 0); a_movz(&mut self.code, 2, 493, 0);
+        let bo = a_bl(&mut self.code); self.a_add_fix(bo, "__rt_sys_open");
+        a_mov_reg(&mut self.code, 19, 0);
+        let err = a_tbnz63(&mut self.code, 19);
+        let nul = a_cbz(&mut self.code, 20);
+        a_ldr64(&mut self.code, 2, 20, 0);
+        let emp = a_cbz(&mut self.code, 2);
+        a_mov_reg(&mut self.code, 0, 19); a_ldr64(&mut self.code, 1, 20, 2);
+        let bw = a_bl(&mut self.code); self.a_add_fix(bw, "__rt_sys_write");
+        a_patch_cond(&mut self.code, nul, self.code.len());
+        a_patch_cond(&mut self.code, emp, self.code.len());
+        a_mov_reg(&mut self.code, 0, 19);
+        let bcl = a_bl(&mut self.code); self.a_add_fix(bcl, "__rt_sys_close");
+        a_movz(&mut self.code, 0, 1, 0);
+        let done = a_b(&mut self.code);
+        a_patch_cond(&mut self.code, err, self.code.len());
+        a_movz(&mut self.code, 0, 0, 0);
+        a_patch_b(&mut self.code, done, self.code.len());
+        a_movz(&mut self.code, 1, 0, 0);
+        a_ldp_post(&mut self.code, 19, 20); a_ldp_post(&mut self.code, 29, 30); a_ret(&mut self.code);
+    }
+
+    pub fn a64_rt_println(&mut self) {
+        self.a_add_sym("__rt_println_str", self.code.len());
+        a_stp_pre(&mut self.code, 29, 30);
+        a_mov_reg(&mut self.code, 2, 1); a_mov_reg(&mut self.code, 1, 0);
+        a_movz(&mut self.code, 0, 1, 0);
+        let bw1 = a_bl(&mut self.code); self.a_add_fix(bw1, "__rt_sys_write");
+        a_sub_imm(&mut self.code, 31, 31, 16);
+        a_movz(&mut self.code, 9, 10, 0); a_u32(&mut self.code, 956301312 + 31 * 32 + 9);
+        a_movz(&mut self.code, 0, 1, 0); a_add_imm(&mut self.code, 1, 31, 0); a_movz(&mut self.code, 2, 1, 0);
+        let bw2 = a_bl(&mut self.code); self.a_add_fix(bw2, "__rt_sys_write");
+        a_add_imm(&mut self.code, 31, 31, 16);
+        a_movz(&mut self.code, 0, 0, 0); a_movz(&mut self.code, 1, 0, 0);
+        a_ldp_post(&mut self.code, 29, 30); a_ret(&mut self.code);
+
+        self.a_add_sym("__rt_println_int", self.code.len());
+        a_stp_pre(&mut self.code, 29, 30);
+        let bi = a_bl(&mut self.code); self.a_add_fix(bi, "__rt_int_to_str");
+        let bp = a_bl(&mut self.code); self.a_add_fix(bp, "__rt_println_str");
+        a_ldp_post(&mut self.code, 29, 30); a_ret(&mut self.code);
+    }
+}
+
+pub fn emit_arm64_rt_io(ctx: &mut Arm64Ctx) {
+    ctx.a64_rt_syscalls();
+    ctx.a64_rt_cli();
+    ctx.a64_rt_fs_exists();
+    ctx.a64_rt_fs_read();
+    ctx.a64_rt_fs_write();
+    ctx.a64_rt_println();
+}

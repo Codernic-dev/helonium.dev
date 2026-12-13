@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::tokens::*;
+use domain::ast::*;
+use domain::emit_x64_rt::*;
+use domain::emit_x64_ctx::*;
+use domain::module_loader::*;
+
+
+#[capabilities(pure)]
+pub fn emit_str_binop_rt(ctx: &mut CodeCtx, off: i64) {
+    ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(209); ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(194);
+    ctx.rt.code.push(76); ctx.rt.code.push(137); ctx.rt.code.push(199); ctx.rt.code.push(76); ctx.rt.code.push(137); ctx.rt.code.push(206);
+    emit_call_rel(&mut ctx.rt.code, off);
+}
+
+#[capabilities(pure)]
+pub fn compile_binop(ctx: &mut CodeCtx, ast: &AstArena, eid: i64) {
+    let op = ast.expr_a.get(eid); let lhs = ast.expr_b.get(eid);
+    let is_str = expr_is_str(&*ctx, ast, lhs);
+    compile_expr(&mut *ctx, ast, lhs); ctx.rt.code.push(82); ctx.rt.code.push(80);
+    compile_expr(&mut *ctx, ast, ast.expr_c.get(eid));
+    ctx.rt.code.push(65); ctx.rt.code.push(88); ctx.rt.code.push(65); ctx.rt.code.push(89);
+    if is_str && (op == tok_eqeq() || op == tok_ne()) {
+        emit_str_binop_rt(&mut *ctx, ctx.rt.off_str_eq);
+        if op == tok_ne() { ctx.rt.code.push(72); ctx.rt.code.push(131); ctx.rt.code.push(240); ctx.rt.code.push(1); }
+        ctx.rt.code.push(49); ctx.rt.code.push(210); return;
+    }
+    if is_str && op == tok_plus() { emit_str_binop_rt(&mut *ctx, ctx.rt.off_str_concat); return; }
+    compile_int_binop(&mut *ctx, op);
+}
+
+#[capabilities(pure)]
+pub fn emit_str_unary_rt(ctx: &mut CodeCtx, ast: &AstArena, s: i64, off: i64) {
+    compile_expr(&mut *ctx, ast, ast.call_args.get(s)); ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(199);
+    ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(214); emit_call_rel(&mut ctx.rt.code, off);
+}
+
+#[capabilities(pure)]
+pub fn compile_path_call(ctx: &mut CodeCtx, ast: &AstArena, eid: i64) {
+    let p = ast.expr_str.get(eid); let s = ast.expr_a.get(eid);
+    if p == "Bytes::new" { emit_call_rel(&mut ctx.rt.code, ctx.rt.off_bytes_new); }
+    else if p == "Vec::new" { emit_call_rel(&mut ctx.rt.code, ctx.rt.off_vec_new); }
+    else if p == "cli::arg_count" { emit_call_rel(&mut ctx.rt.code, ctx.rt.off_cli_argc); }
+    else if p == "Bytes::from_str" { emit_str_unary_rt(&mut *ctx, ast, s, ctx.rt.off_bytes_from_str); }
+    else if has_suffix(p, "exists") { emit_str_unary_rt(&mut *ctx, ast, s, ctx.rt.off_fs_exists); }
+    else if has_suffix(p, "read_bytes") { emit_str_unary_rt(&mut *ctx, ast, s, ctx.rt.off_fs_read_bytes); }
+    else if p == "cli::arg" {
+        compile_expr(&mut *ctx, ast, ast.call_args.get(s)); ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(199); emit_call_rel(&mut ctx.rt.code, ctx.rt.off_cli_arg); return;
+    } else if has_suffix(p, "write_bytes") {
+        compile_expr(&mut *ctx, ast, ast.call_args.get(s)); ctx.rt.code.push(82); ctx.rt.code.push(80);
+        compile_expr(&mut *ctx, ast, ast.call_args.get(s + 1)); ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(194); ctx.rt.code.push(95); ctx.rt.code.push(94);
+        emit_call_rel(&mut ctx.rt.code, ctx.rt.off_fs_write_bytes);
+    } else if has_suffix(p, "::wire") {
+        compile_expr(&mut *ctx, ast, ast.call_args.get(s)); ctx.rt.code.push(80); ctx.rt.code.push(191); push32(&mut ctx.rt.code, 16);
+        emit_call_rel(&mut ctx.rt.code, ctx.rt.off_alloc); ctx.rt.code.push(89); ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(8);
+    } else {
+        let cnt = ast.expr_b.get(eid);
+        push_call_args(&mut *ctx, ast, s, cnt); record_fn_call(&mut *ctx, p);
+        if cnt > 0 { ctx.rt.code.push(72); ctx.rt.code.push(129); ctx.rt.code.push(196); push32(&mut ctx.rt.code, cnt * 16); }
+    }
+    ctx.rt.code.push(49); ctx.rt.code.push(210);
+}
+
+#[capabilities(pure)]
+pub fn compile_rt_method(ctx: &mut CodeCtx, ast: &AstArena, recv: i64, s: i64, m: str) {
+    let is_str = expr_is_str(&*ctx, ast, recv);
+    let is_vec = is_vec_type(&*ctx, ast, recv);
+    compile_expr(&mut *ctx, ast, recv);
+    if m == "to_utf8" {
+        ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(199); emit_call_rel(&mut ctx.rt.code, ctx.rt.off_bytes_to_utf8);
+        return;
+    }
+    if m == "len" {
+        if is_str { ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(208); }
+        else { ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(199); emit_call_rel(&mut ctx.rt.code, rt_off(is_vec, ctx.rt.off_vec_len, ctx.rt.off_bytes_len)); }
+        ctx.rt.code.push(49); ctx.rt.code.push(210);
+        return;
+    }
+    if m == "push" {
+        ctx.rt.code.push(80); compile_expr(&mut *ctx, ast, ast.call_args.get(s));
+        ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(198); ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(209);
+        ctx.rt.code.push(88); ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(199); ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(202);
+        emit_call_rel(&mut ctx.rt.code, rt_off(is_vec, ctx.rt.off_vec_push, ctx.rt.off_bytes_push));
+        ctx.rt.code.push(49); ctx.rt.code.push(192); ctx.rt.code.push(49); ctx.rt.code.push(210);
+        return;
+    }
+    if m == "set" {
+        compile_rt_set(&mut *ctx, ast, recv, s, is_vec);
+        return;
+    }
+    ctx.rt.code.push(80); compile_expr(&mut *ctx, ast, ast.call_args.get(s));
+    ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(198); ctx.rt.code.push(88); ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(199);
+    emit_call_rel(&mut ctx.rt.code, rt_off(is_vec, ctx.rt.off_vec_get, ctx.rt.off_bytes_get));
+    if !is_vec { ctx.rt.code.push(49); ctx.rt.code.push(210); }
+}
+
+#[capabilities(pure)]
+pub fn compile_rt_set(ctx: &mut CodeCtx, ast: &AstArena, recv: i64, s: i64, is_vec: bool) {
+    compile_expr(&mut *ctx, ast, recv); ctx.rt.code.push(80);
+    compile_expr(&mut *ctx, ast, ast.call_args.get(s)); ctx.rt.code.push(80);
+    compile_expr(&mut *ctx, ast, ast.call_args.get(s + 1));
+    ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(209);
+    ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(194);
+    ctx.rt.code.push(94); ctx.rt.code.push(95);
+    emit_call_rel(&mut ctx.rt.code, rt_off(is_vec, ctx.rt.off_vec_set, ctx.rt.off_bytes_set));
+    ctx.rt.code.push(49); ctx.rt.code.push(192); ctx.rt.code.push(49); ctx.rt.code.push(210);
+}
+
+#[capabilities(pure)]
+pub fn push_call_args(ctx: &mut CodeCtx, ast: &AstArena, s: i64, cnt: i64) {
+    let mut i = cnt - 1;
+    while i >= 0 {
+        compile_expr(&mut *ctx, ast, ast.call_args.get(s + i)); ctx.rt.code.push(82); ctx.rt.code.push(80);
+        i = i - 1;
+    }
+}
+
+#[capabilities(pure)]
+pub fn compile_method_call(ctx: &mut CodeCtx, ast: &AstArena, eid: i64) {
+    let recv = ast.expr_a.get(eid); let s = ast.expr_b.get(eid);
+    let cnt = ast.expr_c.get(eid); let m = ast.expr_str.get(eid);
+    if m == "len" || m == "push" || m == "get" || m == "set" || m == "to_utf8" { compile_rt_method(&mut *ctx, ast, recv, s, m); return; }
+    push_call_args(&mut *ctx, ast, s, cnt); compile_expr(&mut *ctx, ast, recv); ctx.rt.code.push(82); ctx.rt.code.push(80);
+    record_fn_call(&mut *ctx, m); ctx.rt.code.push(72); ctx.rt.code.push(129); ctx.rt.code.push(196); push32(&mut ctx.rt.code, (cnt + 1) * 16);
+}
+
+#[capabilities(pure)]
+pub fn compile_call_free(ctx: &mut CodeCtx, ast: &AstArena, eid: i64) {
+    let name = ast.expr_str.get(eid); let s = ast.expr_a.get(eid); let cnt = ast.expr_b.get(eid);
+    if name == "println" {
+        let arg = ast.call_args.get(s); let is_str = expr_is_str(&*ctx, ast, arg);
+        compile_expr(&mut *ctx, ast, arg); ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(199);
+        if is_str { ctx.rt.code.push(72); ctx.rt.code.push(137); ctx.rt.code.push(214); emit_call_rel(&mut ctx.rt.code, ctx.rt.off_println_str); } else { emit_call_rel(&mut ctx.rt.code, ctx.rt.off_println_i64); }
+        ctx.rt.code.push(49); ctx.rt.code.push(192); ctx.rt.code.push(49); ctx.rt.code.push(210); return;
+    }
+    push_call_args(&mut *ctx, ast, s, cnt); record_fn_call(&mut *ctx, name);
+    if cnt > 0 { ctx.rt.code.push(72); ctx.rt.code.push(129); ctx.rt.code.push(196); push32(&mut ctx.rt.code, cnt * 16); }
+}
+
+#[capabilities(pure)]
+pub fn compile_struct_init(ctx: &mut CodeCtx, ast: &AstArena, eid: i64) {
+    let s = ast.expr_a.get(eid); let cnt = ast.expr_b.get(eid);
+    let mut sz = 16;
+    if cnt > 0 { sz = cnt * 16; }
+    ctx.rt.code.push(191); push32(&mut ctx.rt.code, sz); emit_call_rel(&mut ctx.rt.code, ctx.rt.off_alloc); ctx.rt.code.push(80);
+    let mut i = 0;
+    while i < cnt {
+        compile_expr(&mut *ctx, ast, ast.struct_init_vals.get(s + i));
+        ctx.rt.code.push(72); ctx.rt.code.push(139); ctx.rt.code.push(12); ctx.rt.code.push(36);
+        emit_store_field(&mut *ctx, i);
+        i = i + 1;
+    }
+    ctx.rt.code.push(88); ctx.rt.code.push(49); ctx.rt.code.push(210);
+}
+
+#[capabilities(pure)]
+pub fn compile_atom(ctx: &mut CodeCtx, ast: &AstArena, eid: i64) {
+    let k = ast.expr_kind.get(eid);
+    if k == expr_int() || k == expr_bool() {
+        ctx.rt.code.push(72); ctx.rt.code.push(184); push64(&mut ctx.rt.code, ast.expr_a.get(eid)); ctx.rt.code.push(49); ctx.rt.code.push(210);
+    } else if k == expr_str_lit() {
+        let sid = add_string_literal(&mut *ctx, ast.expr_str.get(eid)); record_str_fixup(&mut *ctx, sid);
+        ctx.rt.code.push(72); ctx.rt.code.push(186); push64(&mut ctx.rt.code, ast.expr_str.get(eid).len());
+    } else if k == expr_var() {
+        let idx = lookup_var_idx(&*ctx, ast.expr_str.get(eid));
+        if idx >= 0 && ctx.local_is_param.get(idx) == 1 { let pidx = ctx.local_param_idx.get(idx); emit_load_param(&mut *ctx, pidx); }
+        else if idx >= 0 { let lslot = ctx.local_slot.get(idx); emit_load_local(&mut *ctx, lslot); }
+        else { ctx.rt.code.push(49); ctx.rt.code.push(192); ctx.rt.code.push(49); ctx.rt.code.push(210); }
+    } else if k == expr_borrow() { compile_expr(&mut *ctx, ast, ast.expr_b.get(eid)); }
+    else if k == expr_unary() {
+        compile_expr(&mut *ctx, ast, ast.expr_b.get(eid));
+        if ast.expr_a.get(eid) == tok_bang() { ctx.rt.code.push(72); ctx.rt.code.push(133); ctx.rt.code.push(192); ctx.rt.code.push(15); ctx.rt.code.push(148); ctx.rt.code.push(192); ctx.rt.code.push(72); ctx.rt.code.push(15); ctx.rt.code.push(182); ctx.rt.code.push(192); ctx.rt.code.push(49); ctx.rt.code.push(210); } else if ast.expr_a.get(eid) == tok_minus() { ctx.rt.code.push(72); ctx.rt.code.push(247); ctx.rt.code.push(216); }
+    }
+}
+
+#[capabilities(pure)]
+pub fn compile_expr(ctx: &mut CodeCtx, ast: &AstArena, eid: i64) {
+    let k = ast.expr_kind.get(eid);
+    if k <= expr_unary() || k == expr_borrow() { compile_atom(&mut *ctx, ast, eid); }
+    else if k == expr_binop() { compile_binop(&mut *ctx, ast, eid); }
+    else if k == expr_path_call() { compile_path_call(&mut *ctx, ast, eid); }
+    else if k == expr_method_call() { compile_method_call(&mut *ctx, ast, eid); }
+    else if k == expr_call() { compile_call_free(&mut *ctx, ast, eid); }
+    else if k == expr_field() { compile_expr(&mut *ctx, ast, ast.expr_a.get(eid)); emit_load_field(&mut *ctx, resolve_field_idx(ast, ast.expr_str.get(eid))); }
+    else if k == expr_struct_init() { compile_struct_init(&mut *ctx, ast, eid); }
+}

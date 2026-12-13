@@ -76,7 +76,7 @@
             <span class="pain-tag">Pain 03 · Toolchain Drag</span>
             <h3>Multi-minute builds break agent loops</h3>
             <p>Heavy LLVM toolchains and gigabyte dependency graphs slow down every compile-verify cycle for both humans and RLVR agents.</p>
-            <p class="fix-line"><strong>Helonium removes it:</strong> Pure Rust <code>std</code> compiler, sub-millisecond JIT, in-memory parallel verification (<code>helo check --json</code>), and <code>&lt;35 KB</code> binaries.</p>
+            <p class="fix-line"><strong>Helonium removes it:</strong> Pure Rust <code>std</code> compiler, sub-millisecond JIT, parallel verification (<code>helo check --json</code>), and tiny static executables (4.6 KB on <code>showcase.hl</code>).</p>
           </article>
         </div>
       </div>
@@ -187,11 +187,11 @@
         <div class="grid-2">
           <article class="card">
             <h3>Working Today</h3>
-            <p>Zero-LLVM native/WASM/GPU codegen with RAII &amp; IR optimizer, static compiler oracles (<code>O001</code>–<code>O708</code>), interval &amp; collection SMT checks, TLS/SSE/WebSocket server, PostgreSQL pools, <code>zip::</code>/<code>doc::</code>, SIMD/Metal 3 BitNet kernels, <code>helo ui</code>, <code>helo test --mutate</code>, and <code>helo lsp</code>.</p>
+            <p>Zero-LLVM native/WASM/GPU codegen with RAII &amp; IR optimizer, static compiler oracles (<code>O001</code>–<code>O708</code>, configurable in <code>helo.toml</code>), interval &amp; collection SMT checks, TLS/SSE/WebSocket server, PostgreSQL pools, <code>zip::</code>/<code>doc::</code>, SIMD/Metal 3 kernels, <code>helo ui</code>, <code>helo test --mutate</code>, and <code>helo lsp</code>. See <a href="./wiki/guide/benchmarks" style="color: var(--cyan);">Reproducible Benchmarks</a>.</p>
           </article>
           <article class="card">
-            <h3>Open-Core Distribution &amp; SDKs</h3>
-            <p>Download the prebuilt Linux x86_64 bundle (or build cleanly from source on macOS/ARM64/Windows) including <code>helo</code>, <code>helo-host</code>, <code>helo-migrate</code>, Tree-sitter, and IDE extensions—or emit closed-source native libraries with <code>helo sdk</code> and signed <code>.hplug</code> plugins. Browse the <a href="./wiki/" style="color: var(--cyan);">Technical Wiki</a> or <a href="./wiki/llms.txt" style="color: var(--cyan);">llms.txt</a>.</p>
+            <h3>Open-Core Source &amp; SDK Distribution</h3>
+            <p>The full Apache-2.0 compiler source (<code>Cargo.toml</code>, <code>src/</code>, <code>tools/helo-migrate/</code>, <code>packages/helo-*</code>, and editor integrations) is open and buildable on <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer" style="color: var(--cyan);">GitHub</a>—alongside prebuilt Linux x86_64 bundles and closed-source native SDK output via <code>helo sdk</code> / signed <code>.hplug</code> plugins. Browse the <a href="./wiki/" style="color: var(--cyan);">Technical Wiki</a> or <a href="./wiki/llms.txt" style="color: var(--cyan);">llms.txt</a>.</p>
           </article>
         </div>
       </div>

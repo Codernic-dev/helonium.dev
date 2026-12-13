@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub struct MachoBuf {
+    pub buf: Bytes,
+}
+
+pub fn macho_buf_new() -> MachoBuf {
+    MachoBuf { buf: Bytes::new() }
+}
+
+impl MachoBuf {
+    pub fn m_u32(&mut self, v: i64) {
+        self.buf.push(v % 256);
+        self.buf.push((v / 256) % 256);
+        self.buf.push((v / 65536) % 256);
+        self.buf.push((v / 16777216) % 256);
+    }
+
+    pub fn m_u64(&mut self, v: i64) {
+        self.m_u32(v % 4294967296);
+        self.m_u32((v / 4294967296) % 4294967296);
+    }
+
+    pub fn m_be32(&mut self, v: i64) {
+        self.buf.push((v / 16777216) % 256);
+        self.buf.push((v / 65536) % 256);
+        self.buf.push((v / 256) % 256);
+        self.buf.push(v % 256);
+    }
+
+    pub fn m_be64(&mut self, v: i64) {
+        self.m_be32((v / 4294967296) % 4294967296);
+        self.m_be32(v % 4294967296);
+    }
+
+    pub fn m_zeros(&mut self, mut cnt: i64) {
+        while cnt > 0 { self.buf.push(0); cnt = cnt - 1; }
+    }
+
+    pub fn m_str16(&mut self, s_name: str) {
+        let bs = Bytes::from_str(s_name);
+        let n = bs.len();
+        let mut i = 0;
+        while i < 16 {
+            if i < n { self.buf.push(bs.get(i)); } else { self.buf.push(0); }
+            i = i + 1;
+        }
+    }
+
+    pub fn m_cstr_pad(&mut self, val_name: str, pad_to: i64) {
+        let bs = Bytes::from_str(val_name);
+        let n = bs.len();
+        let mut i = 0;
+        while i < n { self.buf.push(bs.get(i)); i = i + 1; }
+        self.m_zeros(pad_to - n);
+    }
+
+    pub fn m_seg64_head(&mut self, seg_name: str, csize: i64, vma: i64, vms: i64) {
+        self.m_u32(25);
+        self.m_u32(csize);
+        self.m_str16(seg_name);
+        self.m_u64(vma);
+        self.m_u64(vms);
+    }
+
+    pub fn m_seg64_tail(&mut self, foff: i64, fsz: i64, prot: i64, nsect: i64) {
+        self.m_u64(foff);
+        self.m_u64(fsz);
+        self.m_u32(prot);
+        self.m_u32(prot);
+        self.m_u32(nsect);
+        self.m_u32(0);
+    }
+
+    pub fn m_text_sect(&mut self, code_sz: i64) {
+        self.m_str16("__text");
+        self.m_str16("__TEXT");
+        self.m_u64(4294968320);
+        self.m_u64(code_sz);
+        self.m_u32(1024);
+        self.m_u32(4);
+        self.m_u32(0);
+        self.m_u32(0);
+        self.m_u32(2147484672);
+        self.m_u32(0);
+        self.m_u32(0);
+        self.m_u32(0);
+    }
+
+    pub fn m_dyn_cmds(&mut self, linkoff: i64, sigoff: i64, sigsz: i64) {
+        self.m_u32(2147483700); self.m_u32(16); self.m_u32(linkoff); self.m_u32(56);
+        self.m_u32(2); self.m_u32(24); self.m_u32(linkoff + 56); self.m_u32(1);
+        self.m_u32(linkoff + 72); self.m_u32(8);
+        self.m_u32(11); self.m_u32(80); self.m_zeros(8); self.m_u32(0);
+        self.m_u32(1); self.m_u32(1); self.m_u32(0); self.m_zeros(48);
+        self.m_u32(14); self.m_u32(32); self.m_u32(12);
+        self.m_cstr_pad("/usr/lib/dyld", 20);
+        self.m_u32(50); self.m_u32(24); self.m_u32(1);
+        self.m_u32(917504); self.m_u32(983040); self.m_u32(0);
+        self.m_u32(2147483688); self.m_u32(24); self.m_u64(1024); self.m_u64(0);
+        self.m_u32(12); self.m_u32(56); self.m_u32(24); self.m_u32(2);
+        self.m_u32(88539136); self.m_u32(65536);
+        self.m_cstr_pad("/usr/lib/libSystem.B.dylib", 32);
+        self.m_u32(29); self.m_u32(16); self.m_u32(sigoff); self.m_u32(sigsz);
+    }
+}

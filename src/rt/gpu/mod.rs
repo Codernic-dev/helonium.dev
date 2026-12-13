@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub mod cpu_fallback;
+pub mod cuda_driver;
+pub mod cuda_exec;
+pub mod dynlib;
+pub mod metal_bitnet_graph;
+pub mod metal_bitnet_ops;
+pub mod metal_bitnet_state;
+pub mod metal_buf_pool;
+pub mod metal_compute;
+pub mod metal_nn_ops;
+pub mod metal_driver;
+pub mod metal_ops;
+pub mod metal_vocab_ffi;
+pub mod metal_vocab_ops;
+pub mod metal_vocab_state;
+pub mod vulkan_driver;
+pub mod vulkan_exec;
+pub mod weight_cache;
+
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::OnceLock;
+use crate::rt::cpu_features::cpu_features;
+use crate::rt::ffi::{read_arg, read_jit_bytes, write_ret};
+use crate::rt::store::alloc_rt_str;
+use crate::rt::RtOp;
+
+static ACTIVE_DISPATCH_BACKEND: AtomicU8 = AtomicU8::new(3);
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum GpuBackendKind {
+    Metal,
+    CudaPtx,
+    VulkanSpirv,
+    CpuSimd,
+}
+
+impl GpuBackendKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Metal => "metal",
+            Self::CudaPtx => "cuda-ptx",
+            Self::VulkanSpirv => "vulkan-spirv",
+            Self::CpuSimd => "cpu-simd",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GpuRuntimeInfo {
+    pub backend: GpuBackendKind,
+    pub device_count: i64,
+    pub device_name: String,
+    pub cpu_isa: &'static str,
+}
+
+fn probe_gpu_runtime() -> GpuRuntimeInfo {
+    let cpu_isa = cpu_features().label;
+    if let Some(m) = metal_driver::probe_metal() {
+        return GpuRuntimeInfo {
+            backend: GpuBackendKind::Metal, device_count: m.device_count,
+            device_name: m.device_name, cpu_isa,
+        };
+    }
+    if let Some(c) = cuda_driver::probe_cuda() {
+        return GpuRuntimeInfo {
+            backend: GpuBackendKind::CudaPtx, device_count: c.device_count,
+            device_name: c.device_name, cpu_isa,
+        };
+    }
+    if let Some(v) = vulkan_driver::probe_vulkan() {
+        return GpuRuntimeInfo {
+            backend: GpuBackendKind::VulkanSpirv, device_count: v.device_count,
+            device_name: v.device_name, cpu_isa,
+        };
+    }
+    GpuRuntimeInfo {
+        backend: GpuBackendKind::CpuSimd,
+        device_count: 0,
+        device_name: format!("CPU SIMD ({cpu_isa})"),
+        cpu_isa,
+    }
+}
+
+pub fn detect_gpu_runtime() -> &'static GpuRuntimeInfo {
+    static INFO: OnceLock<GpuRuntimeInfo> = OnceLock::new();
+    INFO.get_or_init(probe_gpu_runtime)
+}
+
+pub fn set_active_dispatch_backend(kind: GpuBackendKind) {
+    let code = match kind {
+        GpuBackendKind::Metal => 0,
+        GpuBackendKind::CudaPtx => 1,
+        GpuBackendKind::VulkanSpirv => 2,
+        GpuBackendKind::CpuSimd => 3,
+    };
+    ACTIVE_DISPATCH_BACKEND.store(code, Ordering::Relaxed);
+}
+
+pub fn active_dispatch_backend_name() -> &'static str {
+    match ACTIVE_DISPATCH_BACKEND.load(Ordering::Relaxed) {
+        0 => "metal",
+        1 => "cuda-ptx",
+        2 => "vulkan-spirv",
+        _ => "cpu-simd",
+    }
+}
+
+pub fn gpu_device_info_json() -> String {
+    let info = detect_gpu_runtime();
+    let esc = info.device_name.replace('"', "\\\"");
+    let (wc_entries, wc_hits, wc_misses) = weight_cache::weight_cache_stats();
+    let vk_ready = info.backend == GpuBackendKind::VulkanSpirv && vulkan_exec::vulkan_shader_validated();
+    format!(
+        "{{\"backend\":\"{}\",\"active_dispatch_backend\":\"{}\",\"vulkan_shader_validated\":{},\"weight_cache_entries\":{},\"weight_cache_hits\":{},\"weight_cache_misses\":{},\"device_count\":{},\"device_name\":\"{}\",\"cpu_isa\":\"{}\"}}",
+        info.backend.name(),
+        active_dispatch_backend_name(),
+        vk_ready,
+        wc_entries,
+        wc_hits,
+        wc_misses,
+        info.device_count,
+        esc,
+        info.cpu_isa,
+    )
+}
+
+fn write_i32_slice_to_addr(addr: usize, out: &[i32]) {
+    let mut i = 0usize;
+    let mut slot = 0usize;
+    while i + 1 < out.len() {
+        let lo = (out[i] as u32) as u64;
+        let hi = (out[i + 1] as u32) as u64;
+        write_ret(addr, slot, lo | (hi << 32));
+        i += 2;
+        slot += 1;
+    }
+    if i < out.len() {
+        let tail = read_jit_bytes((addr + slot * 8) as u64, 8);
+        let arr: [u8; 8] = tail.try_into().unwrap_or([0; 8]);
+        let prev = u64::from_le_bytes(arr);
+        let val = ((out[i] as u32) as u64) | (prev & 0xFFFF_FFFF_0000_0000);
+        write_ret(addr, slot, val);
+    }
+}
+
+fn dispatch_ternary(args_ptr: usize) -> u64 {
+    let a = |i: usize| read_arg(args_ptr, i);
+    let (w_ptr, w_len) = (a(0), a(1));
+    let (x_ptr, x_len) = (a(2), a(3));
+    let (o_ptr, o_len) = (a(4) as usize, a(5) as usize);
+    let (rows, cols) = (a(6) as i64, a(7) as i64);
+    if w_ptr == 0 || x_ptr == 0 || o_ptr == 0 || rows <= 0 || cols <= 0 {
+        return 0;
+    }
+    let (ru, cu) = (rows as usize, cols as usize);
+    let stride = (cu + 3) >> 2;
+    if o_len < ru || (x_len as usize) < cu || (w_len as usize) < ru.saturating_mul(stride) {
+        return 0;
+    }
+    let w = read_jit_bytes(w_ptr, w_len);
+    let x: Vec<i8> = read_jit_bytes(x_ptr, x_len).into_iter().map(|b| b as i8).collect();
+    let mut out = vec![0i32; ru];
+    if !metal_compute::metal_ternary_matvec(&w, &x, &mut out, ru, cu) {
+        cpu_fallback::dispatch_ternary_matvec_auto(&w, &x, &mut out, ru, cu);
+    }
+    write_i32_slice_to_addr(o_ptr, &out);
+    0
+}
+
+pub fn dispatch(op: u64, args_ptr: usize, rets_ptr: usize) -> u64 {
+    let ret_str = |s: String| {
+        let (p, l) = alloc_rt_str(s);
+        write_ret(rets_ptr, 0, p);
+        write_ret(rets_ptr, 1, l);
+        0
+    };
+    match op {
+        x if x == RtOp::GpuBackendName as u64 => ret_str(detect_gpu_runtime().backend.name().to_string()),
+        x if x == RtOp::GpuDeviceCount as u64 => detect_gpu_runtime().device_count as u64,
+        x if x == RtOp::GpuDeviceInfoJson as u64 => ret_str(gpu_device_info_json()),
+        x if x == RtOp::GpuCpuIsa as u64 => ret_str(cpu_features().label.to_string()),
+        x if x == RtOp::GpuTernaryMatVec as u64 => dispatch_ternary(args_ptr),
+        _ => 0,
+    }
+}

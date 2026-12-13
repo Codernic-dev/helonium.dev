@@ -2,14 +2,14 @@
 // Official Helonium AI-Agent Package: Closed-Loop Operational Tolerance Bands Sentinel.
 
 pub struct ToleranceBand {
-    pub min_pirsig: i64,
+    pub min_oracle_score: i64,
     pub min_pass_rate: f64,
     pub max_latency_ms: i64,
     pub max_token_budget: i64,
 }
 
 pub struct TelemetrySample {
-    pub pirsig_score: i64,
+    pub oracle_score: i64,
     pub pass_rate: f64,
     pub latency_ms: i64,
     pub tokens_used: i64,
@@ -23,9 +23,9 @@ pub struct BandReport {
 }
 
 #[capabilities(pure)]
-pub fn default_sovereign_band() -> ToleranceBand {
+pub fn default_tolerance_band() -> ToleranceBand {
     ToleranceBand {
-        min_pirsig: 100,
+        min_oracle_score: 100,
         min_pass_rate: 0.98,
         max_latency_ms: 2000,
         max_token_budget: 50000,
@@ -34,8 +34,8 @@ pub fn default_sovereign_band() -> ToleranceBand {
 
 #[capabilities(pure)]
 fn pick_primary_reason(band: &ToleranceBand, sample: &TelemetrySample) -> str {
-    if sample.pirsig_score < band.min_pirsig {
-        return "PIRSIG_DROP";
+    if sample.oracle_score < band.min_oracle_score {
+        return "ORACLE_SCORE_DROP";
     }
     if sample.pass_rate < band.min_pass_rate {
         return "PASS_RATE_DROP";
@@ -54,7 +54,7 @@ fn count_breaches(band: &ToleranceBand, sample: &TelemetrySample) -> i64
     ensures result >= 0
 {
     let mut count: i64 = 0;
-    if sample.pirsig_score < band.min_pirsig { count = count + 1; }
+    if sample.oracle_score < band.min_oracle_score { count = count + 1; }
     if sample.pass_rate < band.min_pass_rate { count = count + 1; }
     if sample.latency_ms > band.max_latency_ms { count = count + 1; }
     if sample.tokens_used > band.max_token_budget { count = count + 1; }
@@ -75,7 +75,7 @@ pub fn evaluate_band(band: ToleranceBand, sample: TelemetrySample) -> BandReport
             severity: "OK",
         };
     }
-    let critical = sample.pirsig_score < band.min_pirsig
+    let critical = sample.oracle_score < band.min_oracle_score
         || sample.pass_rate < band.min_pass_rate
         || breach_count >= 2;
     let severity = if critical { "CRITICAL" } else { "WARN" };
