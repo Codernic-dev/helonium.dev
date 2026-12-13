@@ -104,6 +104,7 @@ fn s2_i8_dot_sdot_signed_and_x64_avx2_win64_emission() {
 
 #[test]
 fn s2_sharded_bytes_stress_and_condvar_latency() {
+    let _host_jit_lock = helonium::codegen::jit::lock_host_exec();
     let mut workers = Vec::new();
     for tid in 0..4usize {
         workers.push(thread::spawn(move || {
