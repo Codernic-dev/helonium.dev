@@ -3,7 +3,7 @@
 use super::cfg::{inst_def, BasicBlock};
 use super::func_attrs::{call_is_pure, FuncSummaries};
 use super::licm_mem::FuncMemInfo;
-use super::stack_alias::{canon_stack_addr, ptrs_may_alias};
+use super::stack_alias::{call_passes_stack_root, canon_stack_addr, ptrs_may_alias};
 use crate::ir::{Inst, VReg};
 use std::collections::HashMap;
 
@@ -91,6 +91,16 @@ fn kill_ptr_vreg(state: &mut BitSet, locs: &[LocKey], v: VReg) {
     }
 }
 
+fn kill_call_locs(state: &mut BitSet, table: &LocTable, args: &[VReg], dst: Option<VReg>, mem: &FuncMemInfo) {
+    state.intersect_from(&table.stack_mask);
+    for (id, &loc) in table.locs.iter().enumerate() {
+        if let LocKey::Stack(root, _) = loc {
+            if call_passes_stack_root(args, root, &mem.alias) { state.remove(id); }
+        }
+    }
+    if let Some(d) = dst { kill_ptr_vreg(state, &table.locs, d); }
+}
+
 fn step_backward(
     inst: &Inst,
     state: &mut BitSet,
@@ -115,7 +125,8 @@ fn step_backward(
         Inst::Call { func, .. } if call_is_pure(func, summaries) => {
             if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, &table.locs, d); }
         }
-        Inst::Call { .. } | Inst::CallIndirect { .. } | Inst::RtCall { .. }
+        Inst::Call { ref args, dst, .. } => kill_call_locs(state, table, args, dst, mem),
+        Inst::CallIndirect { .. } | Inst::RtCall { .. }
         | Inst::Spawn { .. } | Inst::SimdOp { .. } | Inst::LoadElem { .. }
         | Inst::StoreElem { .. } | Inst::PrintInt { .. }
         | Inst::PrintBool { .. } | Inst::PrintStr { .. } => {

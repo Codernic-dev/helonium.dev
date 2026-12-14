@@ -78,11 +78,29 @@ pub(super) fn build_seccomp_bpf() -> Vec<SockFilter> {
     build_seccomp_bpf_for(arch, mmap_nr, block_x32, allow)
 }
 
+fn push_mmap_filter(bpf: &mut Vec<SockFilter>, mmap_nr: u32, allow: u32, kill: u32) {
+    const MAP_FLAGS_MASK: u32 = 0x10_0033;
+    bpf.extend_from_slice(&[
+        SockFilter { code: 0x15, jt: 0, jf: 12, k: mmap_nr },
+        SockFilter { code: 0x20, jt: 0, jf: 0, k: 36 },
+        SockFilter { code: 0x15, jt: 0, jf: 9, k: 0 },
+        SockFilter { code: 0x20, jt: 0, jf: 0, k: 32 },
+        SockFilter { code: 0x54, jt: 0, jf: 0, k: !0x3u32 },
+        SockFilter { code: 0x15, jt: 0, jf: 6, k: 0 },
+        SockFilter { code: 0x20, jt: 0, jf: 0, k: 44 },
+        SockFilter { code: 0x15, jt: 0, jf: 4, k: 0 },
+        SockFilter { code: 0x20, jt: 0, jf: 0, k: 40 },
+        SockFilter { code: 0x54, jt: 0, jf: 0, k: MAP_FLAGS_MASK },
+        SockFilter { code: 0x15, jt: 0, jf: 1, k: 0x22 },
+        SockFilter { code: 0x06, jt: 0, jf: 0, k: allow },
+        SockFilter { code: 0x06, jt: 0, jf: 0, k: kill },
+    ]);
+}
+
 pub(super) fn build_seccomp_bpf_for(arch: u32, mmap_nr: u32, block_x32: bool, allow: &[u32]) -> Vec<SockFilter> {
     const KILL: u32 = 0x8000_0000;
     const ALLOW: u32 = 0x7fff_0000;
-    const MAP_FLAGS_MASK: u32 = 0x10_0033;
-    let mut bpf = Vec::with_capacity(allow.len() * 2 + 20);
+    let mut bpf = Vec::with_capacity(allow.len() * 2 + 24);
     if arch != 0 {
         bpf.extend_from_slice(&[
             SockFilter { code: 0x20, jt: 0, jf: 0, k: 4 },
@@ -96,17 +114,7 @@ pub(super) fn build_seccomp_bpf_for(arch: u32, mmap_nr: u32, block_x32: bool, al
                 SockFilter { code: 0x06, jt: 0, jf: 0, k: KILL },
             ]);
         }
-        bpf.extend_from_slice(&[
-            SockFilter { code: 0x15, jt: 0, jf: 8, k: mmap_nr },
-            SockFilter { code: 0x20, jt: 0, jf: 0, k: 32 },
-            SockFilter { code: 0x54, jt: 0, jf: 0, k: !0x3u32 },
-            SockFilter { code: 0x15, jt: 0, jf: 4, k: 0 },
-            SockFilter { code: 0x20, jt: 0, jf: 0, k: 40 },
-            SockFilter { code: 0x54, jt: 0, jf: 0, k: MAP_FLAGS_MASK },
-            SockFilter { code: 0x15, jt: 0, jf: 1, k: 0x22 },
-            SockFilter { code: 0x06, jt: 0, jf: 0, k: ALLOW },
-            SockFilter { code: 0x06, jt: 0, jf: 0, k: KILL },
-        ]);
+        push_mmap_filter(&mut bpf, mmap_nr, ALLOW, KILL);
     }
     bpf.push(SockFilter { code: 0x20, jt: 0, jf: 0, k: 0 });
     for &nr in allow {
@@ -155,6 +163,10 @@ mod tests {
         assert!(arm_bpf.iter().any(|f| f.k == 0xc000_00b7));
         assert!(arm_bpf.iter().any(|f| f.k == 0x10_0033));
         assert!(x86_bpf.iter().any(|f| f.k == !0x3u32));
+        assert!(x86_bpf.iter().any(|f| f.code == 0x20 && f.k == 36));
+        assert!(x86_bpf.iter().any(|f| f.code == 0x20 && f.k == 44));
+        assert!(arm_bpf.iter().any(|f| f.code == 0x20 && f.k == 36));
+        assert!(arm_bpf.iter().any(|f| f.code == 0x20 && f.k == 44));
         assert!(!build_seccomp_bpf().is_empty());
         assert!(is_landlock_unsupported(Some(38)));
         assert!(is_landlock_unsupported(Some(95)));

@@ -9,6 +9,7 @@ pub mod dom;
 pub mod dse;
 mod dse_cfg;
 pub mod func_attrs;
+mod func_param_attrs;
 pub mod gvn_iv;
 mod gvn_reassoc;
 mod gvn_state;
@@ -24,6 +25,7 @@ mod stack_alias;
 pub mod tco;
 mod tco_peel;
 pub mod unroll;
+pub mod unswitch;
 
 use self::func_attrs::{summarize_module, FuncSummaries};
 use crate::ir::{IrFunc, IrModule};
@@ -49,6 +51,10 @@ fn post_inline_opt(f: &mut IrFunc, summaries: &FuncSummaries) {
         dead::eliminate_dead_insts_with(f, summaries);
     }
     licm::run_licm_with(f, summaries);
+    if unswitch::run_loop_unswitch(f) {
+        dead::eliminate_dead_insts_with(f, summaries);
+        licm::run_licm_with(f, summaries);
+    }
     gvn_iv::run_gvn_iv_with(f, summaries);
     tco::run_tail_call_opt(f);
     gvn_iv::run_gvn_iv_with(f, summaries);

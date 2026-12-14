@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{inst_def, push_uses};
-use crate::ir::{Inst, IrBinOp, VReg};
+use super::func_attrs::{
+    call_arg_is_nocapture, call_arg_is_readonly, call_is_pure, call_writes_mem, FuncSummaries,
+};
+use crate::ir::{FuncId, Inst, IrBinOp, VReg};
 use std::collections::{HashMap, HashSet};
 
 pub struct StackAliasInfo {
@@ -69,10 +72,8 @@ fn try_propagate_reg(
 }
 
 fn mark_escaped_inst(
-    inst: &Inst,
-    stack_regs: &HashMap<VReg, (u32, u32)>,
-    escaped: &mut HashSet<u32>,
-    uses: &mut Vec<VReg>,
+    inst: &Inst, stack_regs: &HashMap<VReg, (u32, u32)>,
+    summaries: &FuncSummaries, escaped: &mut HashSet<u32>, uses: &mut Vec<VReg>,
 ) {
     match *inst {
         Inst::StackAddr { .. } => {}
@@ -93,46 +94,44 @@ fn mark_escaped_inst(
                 if eff_offset(cur, offset).is_none() { escaped.insert(root); }
             }
         }
+        Inst::Call { func, ref args, .. } => {
+            for (i, a) in args.iter().enumerate() {
+                if let Some(&(r, _)) = stack_regs.get(a) {
+                    if !call_arg_is_nocapture(func, i, summaries) { escaped.insert(r); }
+                }
+            }
+        }
         _ => {
             uses.clear();
             push_uses(inst, uses);
-            for u in uses.iter() {
-                if let Some(&(root, _)) = stack_regs.get(u) { escaped.insert(root); }
-            }
+            for u in uses.iter() { if let Some(&(r, _)) = stack_regs.get(u) { escaped.insert(r); } }
         }
     }
 }
 
 pub fn build_stack_alias_info(insts: &[Inst], defs: &HashMap<VReg, usize>) -> StackAliasInfo {
-    let mut stack_regs = HashMap::new();
-    let mut consts = HashMap::new();
-    let mut escaped_bases = HashSet::new();
-    let mut all_bases = Vec::new();
+    build_stack_alias_info_with(insts, defs, &FuncSummaries::new())
+}
+
+pub fn build_stack_alias_info_with(
+    insts: &[Inst], defs: &HashMap<VReg, usize>, summaries: &FuncSummaries,
+) -> StackAliasInfo {
+    let (mut stack_regs, mut consts) = (HashMap::new(), HashMap::new());
+    let (mut escaped_bases, mut all_bases) = (HashSet::new(), Vec::new());
     for inst in insts {
         if let Inst::StackAddr { dst, byte_offset } = *inst {
             all_bases.push(byte_offset);
-            if defs.get(&dst).copied().unwrap_or(0) == 1 {
-                stack_regs.insert(dst, (byte_offset, byte_offset));
-            } else {
-                escaped_bases.insert(byte_offset);
-            }
+            if defs.get(&dst).copied().unwrap_or(0) == 1 { stack_regs.insert(dst, (byte_offset, byte_offset)); }
+            else { escaped_bases.insert(byte_offset); }
         } else if let Inst::ConstInt { dst, val } = *inst {
             if defs.get(&dst).copied().unwrap_or(0) == 1 { consts.insert(dst, val); }
         }
     }
     if !stack_regs.is_empty() {
-        loop {
-            let mut changed = false;
-            for i in insts {
-                if try_propagate_reg(i, defs, &consts, &mut stack_regs) {
-                    changed = true;
-                }
-            }
-            if !changed { break; }
-        }
+        while insts.iter().any(|i| try_propagate_reg(i, defs, &consts, &mut stack_regs)) {}
         let mut uses = Vec::new();
         for inst in insts {
-            mark_escaped_inst(inst, &stack_regs, &mut escaped_bases, &mut uses);
+            mark_escaped_inst(inst, &stack_regs, summaries, &mut escaped_bases, &mut uses);
         }
     }
     all_bases.sort_unstable();
@@ -161,4 +160,27 @@ pub fn ptrs_may_alias(a1: VReg, o1: i64, a2: VReg, o2: i64, info: &StackAliasInf
         return false;
     }
     true
+}
+
+pub fn call_passes_stack_root(args: &[VReg], root: u32, info: &StackAliasInfo) -> bool {
+    args.iter().any(|a| matches!(info.stack_regs.get(a), Some(&(ar, _)) if ar == root))
+}
+
+pub fn call_clobbers_addr(
+    func: FuncId, args: &[VReg], addr: VReg, info: &StackAliasInfo, summaries: &FuncSummaries,
+) -> bool {
+    if !call_writes_mem(func, summaries) { return false; }
+    let Some((root, _)) = is_non_escaped_addr(addr, info) else { return true; };
+    args.iter().enumerate().any(|(i, arg)| {
+        matches!(info.stack_regs.get(arg), Some(&(ar, _)) if ar == root)
+            && !call_arg_is_readonly(func, i, summaries)
+    })
+}
+
+pub fn call_may_access_addr(
+    func: FuncId, args: &[VReg], addr: VReg, info: &StackAliasInfo, summaries: &FuncSummaries,
+) -> bool {
+    if call_is_pure(func, summaries) { return false; }
+    let Some((root, _)) = is_non_escaped_addr(addr, info) else { return true; };
+    call_passes_stack_root(args, root, info)
 }

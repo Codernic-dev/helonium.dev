@@ -994,3 +994,50 @@ Converged all Cycle 12 verified IR optimizer improvements (`StackAddr + BinOp` E
 - Explore loop unswitching / loop-invariant branch splitting or induction-variable range narrowing (`bce.rs` / `licm.rs`) to eliminate redundant loop-internal checks on multi-element kernels.
 - Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime verification.
 
+---
+
+## 26. Cycle 14 — `helonium-core` `explore` & `converge` (2026-12-15)
+
+### Parallel Breakthrough Probes Conducted & Converged
+
+1. **Inter-Procedural `nocapture` & `readonly_args` Pointer Parameter Attributes (`src/ir/opt/`)**:
+   - Extended `FuncSummary` in `src/ir/opt/func_attrs.rs` (`141` LOC) with `readonly_args: u64` and `nocapture_args: u64` bitmasks propagated across the call-graph fixpoint, plus `call_arg_is_nocapture` and `call_arg_is_readonly`.
+   - Added `src/ir/opt/func_param_attrs.rs` (`70` LOC) for parameter origin tracking (`Mov`, `Add`, `Sub`) and local `nocapture` / `readonly` use scanning across `Store64`, `StoreElem`, `Ret`, mutating `SimdOp`, `CallIndirect`/`RtCall`/`Spawn`, and `Call`.
+   - Updated `src/ir/opt/stack_alias.rs` (`186` LOC) with `build_stack_alias_info_with`, `call_passes_stack_root`, `call_clobbers_addr`, and `call_may_access_addr` so `StackAddr`s passed only to `nocapture` callee arguments do not escape.
+   - Threaded `call_clobbers_addr` / `call_may_access_addr` / `call_passes_stack_root` through `src/ir/opt/gvn_state.rs` (`192` LOC), `src/ir/opt/gvn_iv.rs` (`178` LOC), `src/ir/opt/licm_mem.rs` (`152` LOC), `src/ir/opt/licm.rs` (`181` LOC), `src/ir/opt/licm_sink.rs` (`145` LOC), `src/ir/opt/dse.rs` (`134` LOC), and `src/ir/opt/dse_cfg.rs` (`178` LOC).
+   - Added `tests/v39_ir_nocapture_readonly_tests.rs` (`190` LOC): `BENCH_V39_NOCAP opt_50x_us=28554 total_insts=623->527 (-15.4%) mem_ops=128->32 (-75.0%)`.
+
+2. **Loop Unswitching (`src/ir/opt/unswitch.rs`, `src/ir/opt/mod.rs`)**:
+   - Implemented `src/ir/opt/unswitch.rs` (`197` LOC): `run_loop_unswitch` detects single-entry inner loops (`<= 48` insts, max `4` unswitches/func) with a loop-internal `Branch` on a loop-invariant condition, clones the loop into `true` and `false` specializations with isolated preheaders and remapped `LabelId`s, and wires into `post_inline_opt` in `src/ir/opt/mod.rs` (`93` LOC) followed by `dead` and `licm`.
+   - Added `tests/v39_ir_unswitch_tests.rs` (`190` LOC): `BENCH_V39_UNSWITCH opt_50x_us=42318 total_after=1024 loop_insts=480->672 loop_branches=64` (eliminates all loop-internal invariant branches and enables post-unswitch LICM hoisting of invariant `LoadElem`).
+
+3. **Seccomp BPF 64-bit `mmap` Upper-32-Bit Validation (`src/rt/plugin_os_sandbox_linux.rs`, `tests/v34_sandbox_wx_landlock_tests.rs`)**:
+   - Audited Linux seccomp/Landlock, macOS `sandbox_init` / `MAP_JIT`, Windows `JOB_OBJECT`, and `codegen/jit/pages.rs` W^X + guard pages.
+   - Identified and fixed a seccomp BPF gap in `src/rt/plugin_os_sandbox_linux.rs` (`175` LOC): extracted `push_mmap_filter` and added upper-32-bit zero checks (`k = 36` for `args[2]`/`prot`, `k = 44` for `args[3]`/`flags`) on both `x86_64` and `aarch64` so high-32-bit non-zero `prot`/`flags` values are killed fail-closed.
+   - Upgraded `tests/v34_sandbox_wx_landlock_tests.rs` (`131` LOC) to 64-bit `x86_64_mmap_code_u64` testing high-32-bit `prot`/`flags` kills and expanded `blocked_nrs` coverage (`socket`, `connect`, `clone`, `fork`, `vfork`, `execve`, `ptrace`, `execveat`).
+
+### Post-Edit Converge Verification
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `357` passed (`103` result blocks), `0` failed, `0` ignored |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v39_ir_nocapture_readonly_tests --test v39_ir_unswitch_tests --test v34_sandbox_wx_landlock_tests --test v29_plugin_hostile_sandbox_tests --test v33_sandbox_provenance_tests -- --nocapture` | `24` passed, `0` failed |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
+| `cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json src/ir/opt/` | `27 / 27` passing (`0` violations) |
+| `codernic-pirsig-audit --json tests/` | `90 / 90` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/` | `574 / 591` passing (`17` pre-existing OS/FFI/Metal failing files, `145` violations; `0` violations in all modified/added files) |
+
+### Dead-Ends & Remaining Gaps
+
+- Direct `git worktree add -b exp/... scratch/wt/...` inside the sandbox remains blocked by `.git/refs/heads/exp/...` lock creation; `share` subagent workspaces were used instead.
+- `aarch64-unknown-linux-gnu` and `aarch64-apple-darwin` target crates are not installed on this x86_64 Linux host, requiring native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime execution.
+
+### Next-Cycle Recommendations & Targets
+
+- Explore induction-variable range narrowing and multi-element `bce.rs` bounds-check elimination (e.g., `i < len - k` / dominating `Ge 0` checks) and `LoadElem`/`StoreElem` alias disambiguation across non-escaping slices.
+- Explore loop-invariant `LoadElem` / `StackAddr` alias disambiguation and scalar-to-register promotion across unswitched loop branches in `licm.rs` / `dse_cfg.rs`.
+- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime verification.
+

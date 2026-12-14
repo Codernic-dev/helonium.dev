@@ -2,10 +2,10 @@
 
 use super::cfg::{build_blocks, inst_def, mutates_memory, push_uses, rewrite_uses, BasicBlock};
 use super::dom::build_dom_tree;
-use super::func_attrs::{call_writes_mem, FuncSummaries};
+use super::func_attrs::FuncSummaries;
 use super::gvn_reassoc::{fold_bin, fold_cast, fold_identity, reassoc_binop};
 use super::gvn_state::{gvn_key, GvnKey, GvnState};
-use super::stack_alias::{build_stack_alias_info, count_global_defs, StackAliasInfo};
+use super::stack_alias::{build_stack_alias_info_with, count_global_defs, StackAliasInfo};
 use crate::ir::{Inst, IrBinOp, IrFunc, IrUnOp};
 
 fn count_defs(func: &IrFunc) -> Vec<u32> {
@@ -96,7 +96,9 @@ fn update_state(inst: &Inst, st: &mut GvnState, alias: &StackAliasInfo, summarie
             let (base, off) = st.resolve_addr(addr, offset);
             st.kill_aliasing_mem(base, off, alias);
             st.mem.insert((base, off), src);
-        } else if !matches!(inst, Inst::Call { func, .. } if !call_writes_mem(*func, summaries)) {
+        } else if let Inst::Call { func, ref args, .. } = *inst {
+            st.kill_call_mem(func, args, alias, summaries);
+        } else {
             st.kill_opaque_mem(alias);
         }
     }
@@ -161,7 +163,7 @@ pub fn run_gvn_iv_with(func: &mut IrFunc, summaries: &FuncSummaries) {
     let dom = build_dom_tree(&blocks);
     let mut defs = count_defs(func);
     let global_defs = count_global_defs(&func.insts);
-    let alias = build_stack_alias_info(&func.insts, &global_defs);
+    let alias = build_stack_alias_info_with(&func.insts, &global_defs, summaries);
     let mut out_blocks = vec![Vec::new(); blocks.len()];
     let mut exit_states: Vec<Option<GvnState>> = vec![None; blocks.len()];
     for &b in &dom.rpo {

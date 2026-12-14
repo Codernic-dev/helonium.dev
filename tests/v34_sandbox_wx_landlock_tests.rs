@@ -37,14 +37,15 @@ mod linux_wx_sandbox {
         blob
     }
 
-    fn x86_64_mmap_code(prot: u8, flags: u32) -> Vec<u8> {
+    fn x86_64_mmap_code_u64(prot: u64, flags: u64) -> Vec<u8> {
+        let pb = prot.to_le_bytes();
         let fb = flags.to_le_bytes();
-        let mut c = Vec::with_capacity(44);
+        let mut c = Vec::with_capacity(56);
         c.extend_from_slice(&[0xb8, 9, 0, 0, 0]);
         c.extend_from_slice(&[0x31, 0xff]);
         c.extend_from_slice(&[0xbe, 0x00, 0x10, 0x00, 0x00]);
-        c.extend_from_slice(&[0xba, prot, 0, 0, 0]);
-        c.extend_from_slice(&[0x41, 0xba, fb[0], fb[1], fb[2], fb[3]]);
+        c.extend_from_slice(&[0x48, 0xba, pb[0], pb[1], pb[2], pb[3], pb[4], pb[5], pb[6], pb[7]]);
+        c.extend_from_slice(&[0x49, 0xba, fb[0], fb[1], fb[2], fb[3], fb[4], fb[5], fb[6], fb[7]]);
         c.extend_from_slice(&[0x41, 0xb8, 0xff, 0xff, 0xff, 0xff]);
         c.extend_from_slice(&[0x45, 0x31, 0xc9]);
         c.extend_from_slice(&[0x0f, 0x05]);
@@ -59,30 +60,31 @@ mod linux_wx_sandbox {
 
     #[test]
     fn isolated_worker_enforces_wx_on_mmap_and_allows_rw_mmap() {
-        let rw_blob = wrap_jit_blob(&x86_64_mmap_code(0x03, 0x22));
+        let rw_blob = wrap_jit_blob(&x86_64_mmap_code_u64(0x03, 0x22));
         let (rw_status, rw_out) = spawn_worker_with_blob(&rw_blob);
         assert!(rw_status.success(), "RW anonymous mmap must succeed");
         assert!(rw_out.len() >= 5 && rw_out[0] == 1, "expected ok reply for RW mmap");
 
-        let rwx_blob = wrap_jit_blob(&x86_64_mmap_code(0x07, 0x22));
-        let (rwx_status, rwx_out) = spawn_worker_with_blob(&rwx_blob);
-        assert!(!rwx_status.success(), "PROT_EXEC mmap must be killed by sandbox");
-        assert!(rwx_out.is_empty(), "killed worker must not emit reply");
-
-        let fixed_blob = wrap_jit_blob(&x86_64_mmap_code(0x03, 0x32));
-        let (fixed_status, fixed_out) = spawn_worker_with_blob(&fixed_blob);
-        assert!(!fixed_status.success(), "MAP_FIXED mmap must be killed by sandbox");
-        assert!(fixed_out.is_empty(), "killed MAP_FIXED worker must not emit reply");
-
-        let exotic_prot_blob = wrap_jit_blob(&x86_64_mmap_code(0x0b, 0x22));
-        let (exotic_status, exotic_out) = spawn_worker_with_blob(&exotic_prot_blob);
-        assert!(!exotic_status.success(), "exotic prot bits mmap must be killed by sandbox");
-        assert!(exotic_out.is_empty(), "killed exotic-prot worker must not emit reply");
+        for (label, prot, flags) in [
+            ("PROT_EXEC", 0x07u64, 0x22u64),
+            ("MAP_FIXED", 0x03, 0x32),
+            ("exotic prot", 0x0b, 0x22),
+            ("high-32 prot", 0x1_0000_0003, 0x22),
+            ("high-32 flags", 0x03, 0x1_0000_0022),
+        ] {
+            let blob = wrap_jit_blob(&x86_64_mmap_code_u64(prot, flags));
+            let (status, out) = spawn_worker_with_blob(&blob);
+            assert!(!status.success(), "{label} mmap must be killed by sandbox");
+            assert!(out.is_empty(), "killed {label} worker must not emit reply");
+        }
     }
 
     #[test]
     fn isolated_worker_kills_mprotect_and_dangerous_syscalls() {
-        let blocked_nrs = [10u32, 25, 30, 157, 329, 425, 426, 319, 323, 310, 311, 298, 321, 257, 435];
+        let blocked_nrs = [
+            10u32, 25, 30, 41, 42, 56, 57, 58, 59, 101, 157, 257, 298, 310, 311, 319, 321, 322,
+            323, 329, 425, 426, 435,
+        ];
         for nr in blocked_nrs {
             let blob = wrap_jit_blob(&x86_64_syscall_nr_code(nr));
             let (status, out) = spawn_worker_with_blob(&blob);

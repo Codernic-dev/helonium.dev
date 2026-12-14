@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::stack_alias::{is_non_escaped_addr, ptrs_may_alias, StackAliasInfo};
-use crate::ir::{Inst, IrBinOp, VReg};
+use super::func_attrs::{call_writes_mem, FuncSummaries};
+use super::stack_alias::{call_clobbers_addr, is_non_escaped_addr, ptrs_may_alias, StackAliasInfo};
+use crate::ir::{FuncId, Inst, IrBinOp, VReg};
 use std::collections::HashMap;
 
 #[derive(Hash, PartialEq, Eq, Clone)]
@@ -172,6 +173,18 @@ impl GvnState {
         self.mem.retain(|&(kb, _), _| is_non_escaped_addr(kb, alias).is_some());
         self.cse.retain(|k, _| match k {
             GvnKey::Load64(a, _) => is_non_escaped_addr(*a, alias).is_some(),
+            GvnKey::LoadElem(_, _, _) => false,
+            _ => true,
+        });
+    }
+
+    pub fn kill_call_mem(
+        &mut self, func: FuncId, args: &[VReg], alias: &StackAliasInfo, summaries: &FuncSummaries,
+    ) {
+        if !call_writes_mem(func, summaries) { return; }
+        self.mem.retain(|&(kb, _), _| !call_clobbers_addr(func, args, kb, alias, summaries));
+        self.cse.retain(|k, _| match k {
+            GvnKey::Load64(a, _) => !call_clobbers_addr(func, args, *a, alias, summaries),
             GvnKey::LoadElem(_, _, _) => false,
             _ => true,
         });

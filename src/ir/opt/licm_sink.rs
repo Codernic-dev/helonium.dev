@@ -6,9 +6,10 @@ use super::cfg::inst_def;
 use super::func_attrs::FuncSummaries;
 use super::licm::find_inner_loops;
 use super::licm_mem::{
-    build_func_mem_info, is_non_escaped_stack, load64_aliases_store64, summarize_loop_mem,
+    build_func_mem_info_with, is_non_escaped_stack, load64_aliases_store64, summarize_loop_mem,
     FuncMemInfo, LoopMemSummary,
 };
+use super::stack_alias::call_passes_stack_root;
 use crate::ir::{Inst, IrFunc, LabelId, VReg};
 
 fn record_exit(lbl: LabelId, exit_lbl: &mut Option<LabelId>) -> bool {
@@ -73,8 +74,13 @@ fn is_sinkable_store(
     if !header_ctrl_free(slice, idx) || loop_defs.contains(&src) || loop_defs.contains(&addr) {
         return false;
     }
-    let non_esc = is_non_escaped_stack(addr, mem).is_some();
-    if !non_esc && (lmem.has_opaque_call || lmem.has_mem_read_call || !lmem.store_elems.is_empty()) {
+    let root_opt = is_non_escaped_stack(addr, mem);
+    let non_esc = root_opt.is_some();
+    let has_call_access = match root_opt {
+        Some(r) => lmem.reading_calls.iter().any(|(_, a)| call_passes_stack_root(a, r, &mem.alias)),
+        None => !lmem.mutating_calls.is_empty() || !lmem.reading_calls.is_empty(),
+    };
+    if has_call_access || (!non_esc && (lmem.has_opaque_call || lmem.has_mem_read_call || !lmem.store_elems.is_empty())) {
         return false;
     }
     for (j, ins) in slice.iter().enumerate() {
@@ -124,7 +130,7 @@ pub(super) fn sink_loop_stores(func: &mut IrFunc, summaries: &FuncSummaries) {
     for ins in &func.insts {
         if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; }
     }
-    let mem = build_func_mem_info(&func.insts, &global_defs);
+    let mem = build_func_mem_info_with(&func.insts, &global_defs, summaries);
     for pass in 0..16 {
         if pass > 0 { loops = find_inner_loops(&func.insts); }
         let mut sank = false;

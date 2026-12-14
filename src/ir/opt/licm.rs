@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::cfg::{inst_def, push_uses};
 use super::func_attrs::{call_is_pure, FuncSummaries};
-use super::licm_mem::{build_func_mem_info, is_hoistable_load, summarize_loop_mem, FuncMemInfo};
+use super::licm_mem::{build_func_mem_info_with, is_hoistable_load, summarize_loop_mem, FuncMemInfo};
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
 
 fn is_hoistable_pure(inst: &Inst, summaries: &FuncSummaries) -> bool {
@@ -64,7 +64,7 @@ fn collect_invariant_indices(
             .collect();
         for (idx, ins) in slice.iter().enumerate() {
             if idx == 0 || hoisted.contains(&idx) { continue; }
-            if !is_hoistable_pure(ins, summaries) && !is_hoistable_load(ins, idx, slice, mem, &lmem) {
+            if !is_hoistable_pure(ins, summaries) && !is_hoistable_load(ins, idx, slice, mem, &lmem, summaries) {
                 continue;
             }
             let Some(d) = inst_def(ins) else { continue; };
@@ -93,7 +93,7 @@ fn used_before_idx(slice: &[Inst], v: VReg, idx: usize) -> bool {
     false
 }
 
-fn preheader_insert_pos(insts: &[Inst], start: usize, end: usize) -> Option<usize> {
+pub(super) fn preheader_insert_pos(insts: &[Inst], start: usize, end: usize) -> Option<usize> {
     let Inst::Label(hdr) = insts[start] else { return None; };
     let has_fallthrough_jump = start > 0 && matches!(insts[start - 1], Inst::Jump(l) if l == hdr);
     let insert_pos = if has_fallthrough_jump { start - 1 } else { start };
@@ -166,7 +166,7 @@ pub fn run_licm_with(func: &mut IrFunc, summaries: &FuncSummaries) {
     for ins in &func.insts {
         if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; }
     }
-    let mem = build_func_mem_info(&func.insts, &global_defs);
+    let mem = build_func_mem_info_with(&func.insts, &global_defs, summaries);
     let mut done: HashSet<LabelId> = HashSet::new();
     for pass in 0..16 {
         if pass > 0 { loops = find_inner_loops(&func.insts); }

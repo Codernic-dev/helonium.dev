@@ -4,8 +4,11 @@ use std::collections::{HashMap, HashSet};
 
 use super::cfg::{inst_def, mutates_memory};
 use super::func_attrs::{call_is_pure, call_writes_mem, FuncSummaries};
-use super::stack_alias::{build_stack_alias_info, is_non_escaped_addr, ptrs_may_alias, StackAliasInfo};
-use crate::ir::{Inst, IrSimdOp, LabelId, VReg};
+use super::stack_alias::{
+    build_stack_alias_info_with, call_clobbers_addr, is_non_escaped_addr, ptrs_may_alias,
+    StackAliasInfo,
+};
+use crate::ir::{FuncId, Inst, IrSimdOp, LabelId, VReg};
 
 pub struct FuncMemInfo {
     pub alias: StackAliasInfo,
@@ -14,18 +17,26 @@ pub struct FuncMemInfo {
 pub struct LoopMemSummary {
     pub has_opaque_call: bool,
     pub has_mem_read_call: bool,
+    pub mutating_calls: Vec<(FuncId, Vec<VReg>)>,
+    pub reading_calls: Vec<(FuncId, Vec<VReg>)>,
     pub stores64: Vec<(VReg, i32)>,
     pub store_elems: Vec<(VReg, VReg)>,
 }
 
-pub fn build_func_mem_info(insts: &[Inst], global_defs: &HashMap<VReg, usize>) -> FuncMemInfo {
-    FuncMemInfo { alias: build_stack_alias_info(insts, global_defs) }
+pub fn build_func_mem_info_with(
+    insts: &[Inst],
+    global_defs: &HashMap<VReg, usize>,
+    summaries: &FuncSummaries,
+) -> FuncMemInfo {
+    FuncMemInfo { alias: build_stack_alias_info_with(insts, global_defs, summaries) }
 }
 
 pub fn summarize_loop_mem(slice: &[Inst], summaries: &FuncSummaries) -> LoopMemSummary {
     let mut summary = LoopMemSummary {
         has_opaque_call: false,
         has_mem_read_call: false,
+        mutating_calls: Vec::new(),
+        reading_calls: Vec::new(),
         stores64: Vec::new(),
         store_elems: Vec::new(),
     };
@@ -33,9 +44,9 @@ pub fn summarize_loop_mem(slice: &[Inst], summaries: &FuncSummaries) -> LoopMemS
         match *ins {
             Inst::Store64 { addr, offset, .. } => summary.stores64.push((addr, offset)),
             Inst::StoreElem { ptr, idx, .. } => summary.store_elems.push((ptr, idx)),
-            Inst::Call { func, .. } => {
-                if call_writes_mem(func, summaries) { summary.has_opaque_call = true; }
-                if !call_is_pure(func, summaries) { summary.has_mem_read_call = true; }
+            Inst::Call { func, ref args, .. } => {
+                if call_writes_mem(func, summaries) { summary.mutating_calls.push((func, args.clone())); }
+                if !call_is_pure(func, summaries) { summary.reading_calls.push((func, args.clone())); }
             }
             Inst::SimdOp {
                 op: IrSimdOp::F32Fma | IrSimdOp::TernaryMatVec | IrSimdOp::F64Axpy,
@@ -110,6 +121,7 @@ pub fn is_hoistable_load(
     slice: &[Inst],
     mem: &FuncMemInfo,
     lmem: &LoopMemSummary,
+    summaries: &FuncSummaries,
 ) -> bool {
     if has_unsafe_ctrl_before(idx, slice) {
         return false;
@@ -117,22 +129,20 @@ pub fn is_hoistable_load(
     match *inst {
         Inst::Load64 { addr, offset, .. } => {
             let non_esc = is_non_escaped_stack(addr, mem).is_some();
-            if lmem.has_opaque_call && !non_esc {
-                return false;
-            }
-            if lmem.stores64.iter().any(|&(sa, so)| load64_aliases_store64(addr, offset, sa, so, mem)) {
-                return false;
-            }
-            if !non_esc && !lmem.store_elems.is_empty() {
+            if (lmem.has_opaque_call && !non_esc)
+                || lmem.mutating_calls.iter().any(|(f, a)| call_clobbers_addr(*f, a, addr, &mem.alias, summaries))
+                || lmem.stores64.iter().any(|&(sa, so)| load64_aliases_store64(addr, offset, sa, so, mem))
+                || (!non_esc && !lmem.store_elems.is_empty())
+            {
                 return false;
             }
             inst_def(inst).is_some()
         }
         Inst::LoadElem { ptr, idx: l_idx, .. } => {
-            if lmem.has_opaque_call {
-                return false;
-            }
-            if lmem.stores64.iter().any(|&(sa, _)| is_non_escaped_stack(sa, mem).is_none()) {
+            if lmem.has_opaque_call
+                || lmem.mutating_calls.iter().any(|(f, a)| call_clobbers_addr(*f, a, ptr, &mem.alias, summaries))
+                || lmem.stores64.iter().any(|&(sa, _)| is_non_escaped_stack(sa, mem).is_none())
+            {
                 return false;
             }
             !lmem.store_elems.iter().any(|&(sp, si)| load_elem_aliases_store_elem(ptr, l_idx, sp, si, mem))

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{build_blocks, inst_def, BasicBlock};
-use super::func_attrs::{call_is_pure, call_writes_mem, FuncSummaries};
-use super::licm_mem::{build_func_mem_info, FuncMemInfo};
-use super::stack_alias::{canon_stack_addr, is_non_escaped_addr, ptrs_may_alias};
+use super::func_attrs::FuncSummaries;
+use super::licm_mem::{build_func_mem_info_with, FuncMemInfo};
+use super::stack_alias::{
+    call_clobbers_addr, call_may_access_addr, canon_stack_addr, is_non_escaped_addr, ptrs_may_alias,
+};
 use crate::ir::{Inst, IrFunc, VReg};
 use std::collections::HashMap;
 
@@ -54,8 +56,10 @@ fn dse_block_backward(
                 overwritten.retain(|&(sa, so)| sa != dst && !may_alias(sa, so, addr, offset, mem));
             }
             Inst::Ret { .. } | Inst::Exit { .. } => overwritten.clear(),
-            Inst::Call { func, .. } if call_is_pure(func, summaries) => {
-                if let Some(d) = inst_def(&insts[i]) { overwritten.retain(|&(sa, _)| sa != d); }
+            Inst::Call { func, ref args, dst } => {
+                overwritten.retain(|&(sa, _)| {
+                    Some(sa) != dst && !call_may_access_addr(func, args, sa, &mem.alias, summaries)
+                });
             }
             _ if is_opaque_mem_inst(&insts[i]) => {
                 let d = inst_def(&insts[i]);
@@ -85,8 +89,12 @@ fn dse_block_forward(
                 known.retain(|&(ka, _), &mut v| ka != dst && v != dst);
                 if dst != addr { known.insert((addr, offset), dst); }
             }
-            Inst::Call { func, .. } if !call_writes_mem(func, summaries) => {
-                if let Some(d) = inst_def(inst) { known.retain(|&(ka, _), &mut v| ka != d && v != d); }
+            Inst::Call { func, ref args, dst } => {
+                known.retain(|&(ka, _), &mut v| {
+                    Some(ka) != dst
+                        && Some(v) != dst
+                        && !call_clobbers_addr(func, args, ka, &mem.alias, summaries)
+                });
             }
             _ if is_opaque_mem_inst(inst) => {
                 let d = inst_def(inst);
@@ -107,7 +115,7 @@ pub fn eliminate_dead_stores_with(func: &mut IrFunc, summaries: &FuncSummaries) 
     for ins in &func.insts {
         if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; }
     }
-    let mem = build_func_mem_info(&func.insts, &global_defs);
+    let mem = build_func_mem_info_with(&func.insts, &global_defs, summaries);
     let blocks = build_blocks(&func.insts);
     let mut dead = vec![false; func.insts.len()];
     for blk in &blocks {
