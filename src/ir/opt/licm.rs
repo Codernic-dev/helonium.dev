@@ -3,10 +3,11 @@
 use std::collections::{HashMap, HashSet};
 
 use super::cfg::{inst_def, push_uses};
+use super::func_attrs::{call_is_pure, FuncSummaries};
 use super::licm_mem::{build_func_mem_info, is_hoistable_load, summarize_loop_mem, FuncMemInfo};
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
 
-fn is_hoistable_pure(inst: &Inst) -> bool {
+fn is_hoistable_pure(inst: &Inst, summaries: &FuncSummaries) -> bool {
     match inst {
         Inst::ConstInt { .. }
         | Inst::ConstStrPtr { .. }
@@ -17,6 +18,7 @@ fn is_hoistable_pure(inst: &Inst) -> bool {
         | Inst::FloatCast { .. }
         | Inst::IntCast { .. } => true,
         Inst::BinOp { op, .. } => !matches!(op, IrBinOp::Div | IrBinOp::Rem),
+        Inst::Call { func, .. } => call_is_pure(*func, summaries),
         _ => false,
     }
 }
@@ -49,8 +51,9 @@ fn collect_invariant_indices(
     slice: &[Inst],
     global_defs: &HashMap<VReg, usize>,
     mem: &FuncMemInfo,
+    summaries: &FuncSummaries,
 ) -> Vec<usize> {
-    let lmem = summarize_loop_mem(slice);
+    let lmem = summarize_loop_mem(slice, summaries);
     let mut hoisted: HashSet<usize> = HashSet::new();
     let mut uses = Vec::new();
     loop {
@@ -61,7 +64,7 @@ fn collect_invariant_indices(
             .collect();
         for (idx, ins) in slice.iter().enumerate() {
             if idx == 0 || hoisted.contains(&idx) { continue; }
-            if !is_hoistable_pure(ins) && !is_hoistable_load(ins, idx, slice, mem, &lmem) {
+            if !is_hoistable_pure(ins, summaries) && !is_hoistable_load(ins, idx, slice, mem, &lmem) {
                 continue;
             }
             let Some(d) = inst_def(ins) else { continue; };
@@ -130,13 +133,13 @@ fn select_non_overlapping_loops(
 
 fn hoist_loop(
     insts: &mut Vec<Inst>,
-    start: usize,
-    end: usize,
-    insert_pos: usize,
+    bounds: (usize, usize, usize),
     global_defs: &HashMap<VReg, usize>,
     mem: &FuncMemInfo,
+    summaries: &FuncSummaries,
 ) {
-    let inv = collect_invariant_indices(&insts[start..=end], global_defs, mem);
+    let (start, end, insert_pos) = bounds;
+    let inv = collect_invariant_indices(&insts[start..=end], global_defs, mem, summaries);
     if inv.is_empty() { return; }
     let inv_set: HashSet<usize> = inv.iter().map(|&rel| start + rel).collect();
     let mut out = Vec::with_capacity(insts.len());
@@ -153,6 +156,10 @@ fn hoist_loop(
 }
 
 pub fn run_licm(func: &mut IrFunc) {
+    run_licm_with(func, &FuncSummaries::new());
+}
+
+pub fn run_licm_with(func: &mut IrFunc, summaries: &FuncSummaries) {
     let mut loops = find_inner_loops(&func.insts);
     if loops.is_empty() { return; }
     let mut global_defs: HashMap<VReg, usize> = HashMap::new();
@@ -165,10 +172,10 @@ pub fn run_licm(func: &mut IrFunc) {
         if pass > 0 { loops = find_inner_loops(&func.insts); }
         let (selected, skipped_overlap) = select_non_overlapping_loops(&func.insts, &loops, &mut done);
         if selected.is_empty() { break; }
-        for (start, end, insert_pos) in selected {
-            hoist_loop(&mut func.insts, start, end, insert_pos, &global_defs, &mem);
+        for bounds in selected {
+            hoist_loop(&mut func.insts, bounds, &global_defs, &mem, summaries);
         }
         if !skipped_overlap { break; }
     }
-    super::licm_sink::sink_loop_stores(func);
+    super::licm_sink::sink_loop_stores(func, summaries);
 }

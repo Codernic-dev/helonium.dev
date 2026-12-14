@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::cfg::{inst_def, mutates_memory};
+use super::func_attrs::{call_is_pure, call_writes_mem, FuncSummaries};
 use super::stack_alias::{build_stack_alias_info, is_non_escaped_addr, ptrs_may_alias, StackAliasInfo};
 use crate::ir::{Inst, IrSimdOp, LabelId, VReg};
 
@@ -12,6 +13,7 @@ pub struct FuncMemInfo {
 
 pub struct LoopMemSummary {
     pub has_opaque_call: bool,
+    pub has_mem_read_call: bool,
     pub stores64: Vec<(VReg, i32)>,
     pub store_elems: Vec<(VReg, VReg)>,
 }
@@ -20,9 +22,10 @@ pub fn build_func_mem_info(insts: &[Inst], global_defs: &HashMap<VReg, usize>) -
     FuncMemInfo { alias: build_stack_alias_info(insts, global_defs) }
 }
 
-pub fn summarize_loop_mem(slice: &[Inst]) -> LoopMemSummary {
+pub fn summarize_loop_mem(slice: &[Inst], summaries: &FuncSummaries) -> LoopMemSummary {
     let mut summary = LoopMemSummary {
         has_opaque_call: false,
+        has_mem_read_call: false,
         stores64: Vec::new(),
         store_elems: Vec::new(),
     };
@@ -30,11 +33,21 @@ pub fn summarize_loop_mem(slice: &[Inst]) -> LoopMemSummary {
         match *ins {
             Inst::Store64 { addr, offset, .. } => summary.stores64.push((addr, offset)),
             Inst::StoreElem { ptr, idx, .. } => summary.store_elems.push((ptr, idx)),
+            Inst::Call { func, .. } => {
+                if call_writes_mem(func, summaries) { summary.has_opaque_call = true; }
+                if !call_is_pure(func, summaries) { summary.has_mem_read_call = true; }
+            }
             Inst::SimdOp {
                 op: IrSimdOp::F32Fma | IrSimdOp::TernaryMatVec | IrSimdOp::F64Axpy,
                 ..
-            } => summary.has_opaque_call = true,
-            _ if mutates_memory(ins) => summary.has_opaque_call = true,
+            } => {
+                summary.has_opaque_call = true;
+                summary.has_mem_read_call = true;
+            }
+            _ if mutates_memory(ins) => {
+                summary.has_opaque_call = true;
+                summary.has_mem_read_call = true;
+            }
             _ => {}
         }
     }

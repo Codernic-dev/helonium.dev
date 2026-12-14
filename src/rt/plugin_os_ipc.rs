@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
 
 pub(crate) type WorkerRequest = (u32, i64, i64, usize, usize, Vec<u8>);
 
@@ -22,8 +24,26 @@ pub(crate) fn write_reply_frame_bounded(out: &mut impl Write, ok: u8, payload: &
 }
 
 pub(crate) fn write_worker_reply(ok: u8, payload: &[u8]) -> i32 {
+    if std::env::var_os("HELO_SANDBOX_IPC_FD").as_deref() == Some(std::ffi::OsStr::new("2")) {
+        let mut stderr = std::io::stderr().lock();
+        return write_reply_frame_bounded(&mut stderr, ok, payload, MAX_WORKER_REPLY_BYTES);
+    }
     let mut stdout = std::io::stdout().lock();
     write_reply_frame_bounded(&mut stdout, ok, payload, MAX_WORKER_REPLY_BYTES)
+}
+
+pub(crate) fn spawn_isolated_worker(exe: PathBuf) -> std::io::Result<Child> {
+    let mut cmd = Command::new(exe);
+    cmd.env_clear()
+        .env("HELO_SANDBOX_WORKER", "1")
+        .env("HELO_SANDBOX_IPC_FD", "2");
+    #[cfg(windows)]
+    for key in ["SystemRoot", "WINDIR"] {
+        if let Some(val) = std::env::var_os(key) {
+            cmd.env(key, val);
+        }
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()
 }
 
 pub(crate) fn read_bounded_worker_request() -> Result<WorkerRequest, &'static [u8]> {

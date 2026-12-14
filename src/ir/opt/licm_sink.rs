@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::cfg::inst_def;
+use super::func_attrs::FuncSummaries;
 use super::licm::find_inner_loops;
 use super::licm_mem::{
     build_func_mem_info, is_non_escaped_stack, load64_aliases_store64, summarize_loop_mem,
@@ -73,7 +74,7 @@ fn is_sinkable_store(
         return false;
     }
     let non_esc = is_non_escaped_stack(addr, mem).is_some();
-    if !non_esc && (lmem.has_opaque_call || !lmem.store_elems.is_empty()) {
+    if !non_esc && (lmem.has_opaque_call || lmem.has_mem_read_call || !lmem.store_elems.is_empty()) {
         return false;
     }
     for (j, ins) in slice.iter().enumerate() {
@@ -89,11 +90,17 @@ fn is_sinkable_store(
     true
 }
 
-fn try_sink_one_loop(insts: &mut Vec<Inst>, start: usize, end: usize, mem: &FuncMemInfo) -> bool {
+fn try_sink_one_loop(
+    insts: &mut Vec<Inst>,
+    start: usize,
+    end: usize,
+    mem: &FuncMemInfo,
+    summaries: &FuncSummaries,
+) -> bool {
     let Some(exit_pos) = find_unique_dedicated_exit(insts, start, end) else { return false; };
     let slice = &insts[start..=end];
     let loop_defs: HashSet<VReg> = slice.iter().filter_map(inst_def).collect();
-    let lmem = summarize_loop_mem(slice);
+    let lmem = summarize_loop_mem(slice, summaries);
     let sink_idxs: Vec<usize> = (1..slice.len())
         .filter(|&idx| is_sinkable_store(idx, slice, &loop_defs, mem, &lmem))
         .collect();
@@ -110,7 +117,7 @@ fn try_sink_one_loop(insts: &mut Vec<Inst>, start: usize, end: usize, mem: &Func
     true
 }
 
-pub(super) fn sink_loop_stores(func: &mut IrFunc) {
+pub(super) fn sink_loop_stores(func: &mut IrFunc, summaries: &FuncSummaries) {
     let mut loops = find_inner_loops(&func.insts);
     if loops.is_empty() { return; }
     let mut global_defs: HashMap<VReg, usize> = HashMap::new();
@@ -122,7 +129,7 @@ pub(super) fn sink_loop_stores(func: &mut IrFunc) {
         if pass > 0 { loops = find_inner_loops(&func.insts); }
         let mut sank = false;
         for &(start, end) in &loops {
-            if try_sink_one_loop(&mut func.insts, start, end, &mem) {
+            if try_sink_one_loop(&mut func.insts, start, end, &mem, summaries) {
                 sank = true;
                 break;
             }

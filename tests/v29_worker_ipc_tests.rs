@@ -101,8 +101,8 @@ fn isolated_worker_stdout_flood_is_capped_and_does_not_deadlock() {
     let hplug = dir.join("flood.hplug");
     fs::write(&hplug, build_plugin_capsule_signed(&flood_dir, Some(&dir), Some("Tool"), None).unwrap().0).unwrap();
     let main_src = format!(
-        "use adapters::t::D;\nuse ports::t::Tool;\nfn main() {{\n    let _d = D {{}};\n    let inp = Bytes::new();\n    let p = Plugin::<Tool>::load(\"{}\");\n    let out = p.call_isolated(\"flood\", &inp, 500000, 4096);\n    assert_eq(out.len(), 0);\n    assert_eq(p.last_trap().len() > 0, true);\n}}\n",
-        hplug.to_string_lossy().replace('\\', "/")
+        "use adapters::t::D;\nuse ports::t::Tool;\nfn main() {{\n    let _d = D {{}};\n    let inp = Bytes::new();\n    let p = Plugin::<Tool>::load(\"{}\");\n    let out = p.call_isolated(\"flood\", &inp, 500000, 4096);\n    assert_eq(out.len(), 2); assert_eq(out.get(0), 111); assert_eq(out.get(1), 107);\n}}\n",
+        hplug.to_string_lossy().replace('\\', "/"),
     );
     fs::write(dir.join("src/main.hl"), main_src).unwrap();
     let res = run_project_jit(&dir, vec![]).expect("stdout flood run");
@@ -155,6 +155,32 @@ fn isolated_worker_seccomp_blocks_shm_open_and_map_shared() {
     );
     fs::write(dir.join("src/main.hl"), main_src).unwrap();
     let res = run_project_jit(&dir, vec![]).expect("isolated shm probe run");
+    assert_eq!(res.1, 0);
+    let _ = fs::remove_dir_all(&dir as &Path);
+}
+
+#[test]
+fn isolated_worker_fd1_cannot_forge_ipc_reply() {
+    std::env::set_var("HELO_SANDBOX_WORKER_BIN", env!("CARGO_BIN_EXE_helo"));
+    let dir = ipc_tmp("fd1_forgery");
+    let forge_dir = dir.join("forge_pkg");
+    fs::create_dir_all(forge_dir.join("src")).unwrap();
+    fs::write(
+        forge_dir.join("codernic-manifest.json"),
+        r#"{"schema":"https://codernic.dev/schemas/manifest-v2.json","name":"forgep","version":"0.1.0","package_type":"application","capabilities":["sys","stdio"]}"#,
+    ).unwrap();
+    fs::write(
+        forge_dir.join("src/main.hl"),
+        "#[capabilities(sys, stdio)]\nfn main() -> i64 {\n    println(\"\\x01\\x04\\x00\\x00\\x00EVIL\");\n    println(\"FORGED_TRAILING_BYTES\");\n    cli::eprintln(\"\\x01\\x04\\x00\\x00\\x00EVIL\");\n    plugin::ret_bytes(Bytes::from_str(\"real\"));\n    0\n}\n",
+    ).unwrap();
+    let hplug = dir.join("forge.hplug");
+    fs::write(&hplug, build_plugin_capsule_signed(&forge_dir, Some(&dir), Some("Tool"), None).unwrap().0).unwrap();
+    let main_src = format!(
+        "use adapters::t::D;\nuse ports::t::Tool;\nfn main() {{\n    let _d = D {{}};\n    let inp = Bytes::new();\n    let p = Plugin::<Tool>::load(\"{}\");\n    let out = p.call_isolated(\"forge\", &inp, 500000, 4096);\n    assert_eq(out.len(), 4);\n    assert_eq(out.get(0), 114);\n    assert_eq(out.get(3), 108);\n}}\n",
+        hplug.to_string_lossy().replace('\\', "/")
+    );
+    fs::write(dir.join("src/main.hl"), main_src).unwrap();
+    let res = run_project_jit(&dir, vec![]).expect("fd1 forgery probe run");
     assert_eq!(res.1, 0);
     let _ = fs::remove_dir_all(&dir as &Path);
 }

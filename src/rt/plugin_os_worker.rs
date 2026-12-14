@@ -2,10 +2,11 @@
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
 
 use crate::rt::bytes_store::{alloc_bytes_buf, read_bytes_buf};
+use crate::rt::plugin_os_ipc::spawn_isolated_worker;
 use crate::rt::plugin_rt::get_plugin_blob;
 use crate::rt::plugin_sandbox;
 
@@ -118,32 +119,22 @@ fn decode_worker_reply(status: ExitStatus, stdout: &[u8]) -> u64 {
     }
 }
 
-fn spawn_isolated_worker(exe: PathBuf) -> std::io::Result<Child> {
-    let mut cmd = Command::new(exe);
-    cmd.env_clear().env("HELO_SANDBOX_WORKER", "1");
-    #[cfg(windows)]
-    for key in ["SystemRoot", "WINDIR"] {
-        if let Some(val) = std::env::var_os(key) {
-            cmd.env(key, val);
-        }
-    }
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+fn spawn_reply_reader<R: Read + Send + 'static>(r: R, cap: u64) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || { let mut buf = Vec::new(); let _ = r.take(cap).read_to_end(&mut buf); buf })
 }
 
 fn run_worker_io(
     child: &mut Child, req: Vec<u8>, max_ticks: i64, max_bytes: i64,
 ) -> Result<(ExitStatus, Vec<u8>), String> {
     let cap = 5u64.saturating_add((max_bytes.max(65_536) as u64).min(64 * 1024 * 1024));
-    let out_reader = child.stdout.take().map(|out| {
-        std::thread::spawn(move || { let mut buf = Vec::new(); let _ = out.take(cap).read_to_end(&mut buf); buf })
-    });
+    let out_reader = child.stderr.take().map(|err| spawn_reply_reader(err, cap));
     let in_writer = child.stdin.take().map(|mut stdin| {
         std::thread::spawn(move || { let _ = stdin.write_all(&req); })
     });
     let status = wait_with_deadline(child, max_ticks, max_bytes);
     if let Some(h) = in_writer { let _ = h.join(); }
-    let stdout = out_reader.and_then(|h| h.join().ok()).unwrap_or_default();
-    status.map(|s| (s, stdout))
+    let reply = out_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+    status.map(|s| (s, reply))
 }
 
 pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks: i64, max_bytes: i64) -> u64 {
@@ -164,7 +155,7 @@ pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks
         return 0;
     };
     match run_worker_io(&mut child, req, max_ticks, max_bytes) {
-        Ok((status, stdout)) => decode_worker_reply(status, &stdout),
+        Ok((status, reply)) => decode_worker_reply(status, &reply),
         Err(msg) => { plugin_sandbox::set_last_trap(msg); 0 }
     }
 }

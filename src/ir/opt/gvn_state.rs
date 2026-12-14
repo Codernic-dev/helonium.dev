@@ -106,6 +106,27 @@ impl GvnState {
         s
     }
 
+    pub fn intersect_preds_mem(&mut self, preds: &[&GvnState], defs: &[u32]) {
+        let Some((first, rest)) = preds.split_first() else { return; };
+        for (&(base, off), &val) in &first.mem {
+            if is_single_def(base, defs)
+                && is_single_def(val, defs)
+                && rest.iter().all(|p| p.mem.get(&(base, off)) == Some(&val))
+            {
+                self.mem.insert((base, off), val);
+            }
+        }
+        for (k, &dst) in &first.cse {
+            if matches!(k, GvnKey::Load64(_, _) | GvnKey::LoadElem(_, _, _))
+                && is_single_def(dst, defs)
+                && key_single_def(k, defs)
+                && rest.iter().all(|p| p.cse.get(k) == Some(&dst))
+            {
+                self.cse.insert(k.clone(), dst);
+            }
+        }
+    }
+
     pub fn resolve(&self, mut v: VReg) -> VReg {
         for _ in 0..16 {
             if let Some(&c) = self.copies.get(&v) { v = c; } else { break; }

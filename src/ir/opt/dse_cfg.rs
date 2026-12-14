@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{inst_def, BasicBlock};
+use super::func_attrs::{call_is_pure, FuncSummaries};
 use super::licm_mem::FuncMemInfo;
 use super::stack_alias::{canon_stack_addr, ptrs_may_alias};
 use crate::ir::{Inst, VReg};
@@ -60,12 +61,18 @@ fn loc_may_alias(loc: LocKey, addr: VReg, off: i32, mem: &FuncMemInfo) -> bool {
     }
 }
 
-fn collect_locs(insts: &[Inst], mem: &FuncMemInfo) -> (Vec<LocKey>, HashMap<LocKey, usize>, BitSet) {
-    let (mut locs, mut map) = (Vec::new(), HashMap::new());
+struct LocTable {
+    locs: Vec<LocKey>,
+    loc_map: HashMap<LocKey, usize>,
+    stack_mask: BitSet,
+}
+
+fn collect_locs(insts: &[Inst], mem: &FuncMemInfo) -> LocTable {
+    let (mut locs, mut loc_map) = (Vec::new(), HashMap::new());
     for ins in insts {
         if let Inst::Store64 { addr, offset, .. } = *ins {
             let k = loc_key(addr, offset, mem);
-            if let std::collections::hash_map::Entry::Vacant(e) = map.entry(k) {
+            if let std::collections::hash_map::Entry::Vacant(e) = loc_map.entry(k) {
                 e.insert(locs.len());
                 locs.push(k);
             }
@@ -75,7 +82,7 @@ fn collect_locs(insts: &[Inst], mem: &FuncMemInfo) -> (Vec<LocKey>, HashMap<LocK
     for (id, &loc) in locs.iter().enumerate() {
         if matches!(loc, LocKey::Stack(..)) { stack_mask.insert(id); }
     }
-    (locs, map, stack_mask)
+    LocTable { locs, loc_map, stack_mask }
 }
 
 fn kill_ptr_vreg(state: &mut BitSet, locs: &[LocKey], v: VReg) {
@@ -87,33 +94,35 @@ fn kill_ptr_vreg(state: &mut BitSet, locs: &[LocKey], v: VReg) {
 fn step_backward(
     inst: &Inst,
     state: &mut BitSet,
-    locs: &[LocKey],
-    loc_map: &HashMap<LocKey, usize>,
-    stack_mask: &BitSet,
+    table: &LocTable,
     mem: &FuncMemInfo,
+    summaries: &FuncSummaries,
 ) -> bool {
     match *inst {
         Inst::Store64 { addr, offset, .. } => {
-            let id = loc_map[&loc_key(addr, offset, mem)];
+            let id = table.loc_map[&loc_key(addr, offset, mem)];
             if state.contains(id) { return true; }
             state.insert(id);
         }
         Inst::Load64 { dst, addr, offset } => {
-            for (id, &loc) in locs.iter().enumerate() {
+            for (id, &loc) in table.locs.iter().enumerate() {
                 if matches!(loc, LocKey::Ptr(a, _) if a == dst) || loc_may_alias(loc, addr, offset, mem) {
                     state.remove(id);
                 }
             }
         }
-        Inst::Ret { .. } | Inst::Exit { .. } => state.words.copy_from_slice(&stack_mask.words),
+        Inst::Ret { .. } | Inst::Exit { .. } => state.words.copy_from_slice(&table.stack_mask.words),
+        Inst::Call { func, .. } if call_is_pure(func, summaries) => {
+            if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, &table.locs, d); }
+        }
         Inst::Call { .. } | Inst::CallIndirect { .. } | Inst::RtCall { .. }
         | Inst::Spawn { .. } | Inst::SimdOp { .. } | Inst::LoadElem { .. }
         | Inst::StoreElem { .. } | Inst::PrintInt { .. }
         | Inst::PrintBool { .. } | Inst::PrintStr { .. } => {
-            state.intersect_from(stack_mask);
-            if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, locs, d); }
+            state.intersect_from(&table.stack_mask);
+            if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, &table.locs, d); }
         }
-        _ => if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, locs, d); },
+        _ => if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, &table.locs, d); },
     }
     false
 }
@@ -125,17 +134,23 @@ fn compute_block_out(blk: &BasicBlock, in_states: &[BitSet], n_bits: usize) -> B
     out
 }
 
-pub(super) fn dse_cfg_backward(insts: &[Inst], blocks: &[BasicBlock], mem: &FuncMemInfo, dead: &mut [bool]) {
-    let (locs, loc_map, stack_mask) = collect_locs(insts, mem);
-    if locs.is_empty() { return; }
-    let n_bits = locs.len();
+pub(super) fn dse_cfg_backward(
+    insts: &[Inst],
+    blocks: &[BasicBlock],
+    mem: &FuncMemInfo,
+    summaries: &FuncSummaries,
+    dead: &mut [bool],
+) {
+    let table = collect_locs(insts, mem);
+    if table.locs.is_empty() { return; }
+    let n_bits = table.locs.len();
     let mut in_states: Vec<BitSet> = (0..blocks.len()).map(|_| BitSet::new(n_bits, true)).collect();
     for _ in 0..64 {
         let mut changed = false;
         for (bi, blk) in blocks.iter().enumerate().rev() {
             let mut state = compute_block_out(blk, &in_states, n_bits);
             for (i, ins) in insts.iter().enumerate().take(blk.end).skip(blk.start).rev() {
-                if !dead[i] { step_backward(ins, &mut state, &locs, &loc_map, &stack_mask, mem); }
+                if !dead[i] { step_backward(ins, &mut state, &table, mem, summaries); }
             }
             if state.words != in_states[bi].words { in_states[bi] = state; changed = true; }
         }
@@ -144,7 +159,7 @@ pub(super) fn dse_cfg_backward(insts: &[Inst], blocks: &[BasicBlock], mem: &Func
     for blk in blocks {
         let mut state = compute_block_out(blk, &in_states, n_bits);
         for (i, ins) in insts.iter().enumerate().take(blk.end).skip(blk.start).rev() {
-            if !dead[i] && step_backward(ins, &mut state, &locs, &loc_map, &stack_mask, mem) {
+            if !dead[i] && step_backward(ins, &mut state, &table, mem, summaries) {
                 dead[i] = true;
             }
         }

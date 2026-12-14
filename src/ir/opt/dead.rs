@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{build_blocks, inst_def, push_uses};
+use super::func_attrs::{call_is_pure, FuncSummaries};
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId};
 use std::collections::HashSet;
 
@@ -71,13 +72,17 @@ fn max_vreg_bound(func: &IrFunc) -> usize {
     max_v
 }
 
-fn mark_live_vregs(func: &IrFunc, max_v: usize) -> Vec<bool> {
+fn is_pure_with(inst: &Inst, summaries: &FuncSummaries) -> bool {
+    is_pure_inst(inst) || matches!(inst, Inst::Call { func, .. } if call_is_pure(*func, summaries))
+}
+
+fn mark_live_vregs(func: &IrFunc, max_v: usize, summaries: &FuncSummaries) -> Vec<bool> {
     let mut def_insts = vec![Vec::new(); max_v];
     let mut live = vec![false; max_v];
     let mut work = Vec::new();
     let mut uses = Vec::new();
     for (idx, inst) in func.insts.iter().enumerate() {
-        if is_pure_inst(inst) && inst_def(inst).is_some() {
+        if is_pure_with(inst, summaries) && inst_def(inst).is_some() {
             if let Some(d) = inst_def(inst) { def_insts[d.0 as usize].push(idx); }
             continue;
         }
@@ -102,11 +107,15 @@ fn mark_live_vregs(func: &IrFunc, max_v: usize) -> Vec<bool> {
 }
 
 pub fn eliminate_dead_insts(func: &mut IrFunc) {
+    eliminate_dead_insts_with(func, &FuncSummaries::new());
+}
+
+pub fn eliminate_dead_insts_with(func: &mut IrFunc, summaries: &FuncSummaries) {
     if func.insts.iter().any(|i| matches!(i, Inst::Branch { .. } | Inst::Jump(_))) {
         strip_unreachable_blocks(func);
     }
     strip_unused_labels(func);
     let max_v = max_vreg_bound(func);
-    let live = mark_live_vregs(func, max_v);
-    func.insts.retain(|inst| !is_pure_inst(inst) || inst_def(inst).is_none_or(|d| live[d.0 as usize]));
+    let live = mark_live_vregs(func, max_v, summaries);
+    func.insts.retain(|inst| !is_pure_with(inst, summaries) || inst_def(inst).is_none_or(|d| live[d.0 as usize]));
 }

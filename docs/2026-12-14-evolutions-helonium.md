@@ -949,3 +949,48 @@ Converged all Cycle 12 verified IR optimizer improvements (`StackAddr + BinOp` E
 - Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT` guard-page, `__clear_cache`, and `JOB_OBJECT` runtime verification.
 - Explore sound post-dominator / merge-preserving memory-state intersection across multi-predecessor join blocks in `src/ir/opt/gvn_state.rs` or inter-procedural read-only pointer argument attribute inference in `src/ir/opt/`.
 
+## 25. Cycle 13 — `helonium-core` `explore` & `converge` (2026-12-14)
+
+### Parallel Breakthrough Probes Conducted & Converged
+
+1. **Dedicated Worker IPC Pipe (`fd 2` / `stderr` Decoupled from `stdout` `fd 1`) & Sandbox Isolation (`src/rt/`)**:
+   - Updated `src/rt/plugin_os_ipc.rs` (`95` LOC, `0` `unsafe` blocks): `spawn_isolated_worker` detaches `stdout` (`Stdio::null()`), sets `HELO_SANDBOX_IPC_FD=2`, and dedicates `stderr` (`Stdio::piped()`) as the bounded IPC reply stream across both Unix and Windows (`0` `unsafe` blocks, `0` Pirsig violations). `write_worker_reply` writes framed replies to `stderr` when `HELO_SANDBOX_IPC_FD=2` and preserves `stdout` fallback for raw-stdin worker test harnesses.
+   - Updated `src/rt/fs_cli.rs` (`169` LOC): suppresses `RtOp::CliEprintln` when `plugin_sandbox::is_sandbox_active()` is true so sandboxed plugins cannot write into the `fd 2` IPC reply channel.
+   - Updated `src/rt/plugin_os_worker.rs` (`191` LOC): `run_worker_io` and `call_plugin_isolated` read bounded replies from `child.stderr` directly.
+   - Updated `tests/v29_worker_ipc_tests.rs` (`186` LOC): verified `isolated_worker_stdout_flood_is_capped_and_does_not_deadlock` returns `"ok"` cleanly across platforms, and added `isolated_worker_fd1_cannot_forge_ipc_reply` proving neither `println` (`fd 1`) nor `cli::eprintln` (`fd 2`) can forge or corrupt the IPC reply.
+
+2. **Sound Multi-Predecessor Join-Block Memory-State Intersection (`src/ir/opt/`)**:
+   - Updated `src/ir/opt/gvn_state.rs` (`179` LOC): added `GvnState::intersect_preds_mem(&mut self, preds: &[&GvnState], defs: &[u32])` intersecting `mem` (`(base, off) -> val`) and `Load64`/`LoadElem` `cse` entries across all visited predecessor exit states when `is_single_def` holds.
+   - Updated `src/ir/opt/gvn_iv.rs` (`176` LOC): replaced dominator-tree DFS with RPO (`&dom.rpo`) traversal tracking per-block `exit_states` and `join_entry_state(...)` (and split `update_expr_state` out of `update_state` to satisfy `<= 40` LOC/fn). Multi-predecessor joins inherit `idom` non-memory state via `inherit_join(&defs)` and intersect `mem` + memory `cse` iff all predecessors have been visited in RPO; unvisited predecessors (e.g., loop backedges) conservatively drop `mem`.
+   - Added `tests/v38_ir_join_mem_tests.rs` (`172` LOC): unit tests for untouched diamond store-to-load forwarding, identical-`VReg` branch stores, negative clobber test, negative loop-backedge test, E2E JIT test, and `--release` benchmark.
+
+3. **Inter-Procedural Function Attribute Inference (`Pure` / `NoWriteMem`) (`src/ir/opt/`)**:
+   - Implemented `src/ir/opt/func_attrs.rs` (`116` LOC): `summarize_module(ir: &IrModule)` computes `FuncSummary { is_pure, writes_mem }` via a monotone call-graph fixpoint using `StackAliasInfo` (`is_non_escaped_addr`) to distinguish local stack accesses from observable memory reads/writes.
+   - Threaded `&FuncSummaries` through `optimize_module` in `src/ir/opt/mod.rs` (`87` LOC) into `gvn_iv.rs` (`176` LOC), `licm.rs` (`181` LOC), `licm_mem.rs` (`142` LOC), `licm_sink.rs` (`139` LOC), `dse.rs` (`126` LOC, refactored `is_opaque_mem_inst` to keep all functions `<= 40` LOC), `dse_cfg.rs` (`167` LOC), and `dead.rs` (`121` LOC) while preserving single-function `pub fn` wrappers.
+   - Added `tests/v38_ir_ipa_attrs_tests.rs` (`189` LOC): unit tests for forwarding across read-only calls, negative mutating-call preservation, LICM hoisting of pure calls + dead pure call elimination, E2E JIT test, and `--release` benchmark.
+
+### Post-Edit Converge Verification
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `348` passed (`101` result blocks, `88` suites), `0` failed, `0` ignored |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v32_ir_licm_strength_tests --test v33_ir_gvn_iv_tests --test v34_ir_loop_load_iv_tests --test v35_ir_post_bce_licm_tests --test v36_ir_sroa_dse_tests --test v37_ir_copy_elision_tests --test v37_ir_global_dse_sink_tests --test v38_ir_join_mem_tests --test v38_ir_ipa_attrs_tests --test v29_plugin_hostile_sandbox_tests --test v29_worker_ipc_tests --test v33_sandbox_provenance_tests --test v34_sandbox_wx_landlock_tests -- --nocapture` | `63` passed, `0` failed (`BENCH_V32 opt_50x_us=39610 total_insts=1600->1216 loop_insts=1152->768 muls=192->0`; `BENCH_V34 opt_50x_us=34482 total_insts=608->544 loop_insts=352->288 funcs_with_loop_loads=0`; `BENCH_V35 opt_50x_us=35433 total_insts=832->576 loop_insts=608->352 funcs_with_loop_loads=0`; `BENCH_V36 opt_50x_us=35872 total_insts=768->544 mem_ops=320->0 stack_bytes=768->0`; `BENCH_V37_COPY opt_50x_us=34492 total_insts=640->192 mem_ops=352->0 stack_bytes=1024->0`; `BENCH_V37_DSE opt_50x_us=34691 total_insts=736->544 stores=128->0`; `BENCH_V38_JOIN opt_50x_us=33831 total_insts=544->480 (-11.8%) mem_ops=192->128 (-33.3%)`; `BENCH_V38_IPA opt_50x_us=21392 total_insts=523->491 (-6.1%) loop_insts=224->192 (-14.3%)`) |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
+| `cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json src/ir/opt/` | `25 / 25` passing (`0` violations) |
+| `codernic-pirsig-audit --json tests/` | `88 / 88` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/` | `572 / 589` passing (`17` pre-existing OS/FFI/Metal failing files, `145` violations; `0` violations in all modified/added files) |
+
+### Dead-Ends Recorded (Cycle 13)
+
+- `File::from_raw_fd(3)` in `write_worker_reply` triggered `close(3)` on drop (blocked by the Linux seccomp allowlist), and raw `pipe`/`dup2`/`pre_exec` introduced `7` `unsafe` Pirsig AST violations in `src/rt/plugin_os_ipc.rs` (`571/588` -> `18` failing files) and remained Unix-only. Replaced with cross-platform `stderr` (`fd 2`) IPC + `stdout(Stdio::null())` + `is_sandbox_active()` suppression of `RtOp::CliEprintln` in `src/rt/fs_cli.rs`, achieving `0` `unsafe` blocks, `0` Pirsig regressions (`17` failing files), and full Windows + Unix parity.
+- `aarch64-unknown-linux-gnu` and `aarch64-apple-darwin` target crates are not installed on this x86_64 Linux host, requiring native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime execution.
+
+### Next-Cycle Recommendations & Targets
+
+- Explore inter-procedural `readonly_args` / `nocapture` pointer parameter attributes in `src/ir/opt/func_attrs.rs` so calls passing read-only pointers do not escape `StackAddr`s in `stack_alias.rs` or clobber unrelated memory.
+- Explore loop unswitching / loop-invariant branch splitting or induction-variable range narrowing (`bce.rs` / `licm.rs`) to eliminate redundant loop-internal checks on multi-element kernels.
+- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime verification.
+

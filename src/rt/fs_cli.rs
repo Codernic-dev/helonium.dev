@@ -58,7 +58,9 @@ fn dispatch_cli(op: u64, args_ptr: usize, rets_ptr: usize) -> Option<u64> {
             Some(0)
         }
         x if x == RtOp::CliEprintln as u64 => {
-            eprintln!("{}", slice_to_str(a(0), a(1)));
+            if !crate::rt::plugin_sandbox::is_sandbox_active() {
+                eprintln!("{}", slice_to_str(a(0), a(1)));
+            }
             Some(0)
         }
         _ => dispatch_cli_stdin_cwd(op, rets_ptr),
