@@ -676,3 +676,94 @@ Converged all Cycle 9 verified improvements (`Loop-Invariant Load64/LoadElem Hoi
 - Execute native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT` guard-page and `JOB_OBJECT` handle/termination runtime verification.
 - Explore running `licm::run_licm` (or a post-BCE `licm_mem` pass) after `bce::eliminate_bounds_checks` so `LoadElem` instructions whose `Exit(104)` guards were eliminated by `bce` can also be hoisted.
 - Explore reducing pre-existing `unsafe`/FFI surface in `src/rt/plugin_os_sandbox.rs` and `src/sys_limits.rs` via safe typed wrappers where feasible without violating `<= 200` LOC bounds.
+
+---
+
+## 19. Cycle 10 (`explore`) — Post-BCE LICM, CFG/Trap Safety & Seccomp/JIT Parity
+
+### Parallel Probes Executed
+
+1. **IR Optimizer Probe (`Post-BCE LICM + CFG/Trap Safety`)**:
+   - Diagnosed why `LoadElem` hoisting failed on bounds-checked loops: `licm::run_licm(f)` previously ran *before* `bce::eliminate_bounds_checks(f)`, hoisting `ConstInt(0)` / `ConstInt(104)` out of the 8-instruction bounds-trap sequence (breaking `bce::match_bounds_trap`), while `bce` left unreachable `Exit(104)` blocks in `func.insts` until `dead::eliminate_dead_insts(f)` ran.
+   - Diagnosed a CFG/trap safety gap in `licm_mem::is_hoistable_load`: checking only `Inst::Exit` in `slice[..idx]` allowed `LoadElem`/`Load64` inside an internal conditional `Branch` or after a non-fallthrough `Jump` to be hoisted out of its guard.
+   - **Merged Changes**:
+     - `src/ir/opt/bce.rs` (`178` LOC): `eliminate_bounds_checks` now returns `bool` (`!to_rewrite.is_empty()`).
+     - `src/ir/opt/mod.rs` (`73` LOC): `post_inline_opt` runs `bce::eliminate_bounds_checks` (+ `dead::eliminate_dead_insts` if changed) before `licm::run_licm`, and re-runs `dead::eliminate_dead_insts` + `licm::run_licm` after the post-`gvn_iv` `bce` pass when bounds checks are eliminated.
+     - `src/ir/opt/licm_mem.rs` (`183` LOC): added `has_unsafe_ctrl_before(idx, slice)` to reject hoisting past `Exit`/`Ret`, non-fallthrough `Jump`, internal `Branch`, or a second `Branch` in `slice[..idx]`, while allowing the single loop-header exit `Branch` and fallthrough `Jump(ok_lbl)`.
+     - `tests/v35_ir_post_bce_licm_tests.rs` (`191` LOC): added 4 tests covering conditional-branch load safety, post-BCE invariant `LoadElem` hoisting, e2e JIT correctness, and `--release` benchmark.
+
+2. **JIT & Sandbox Audit Probe (`Seccomp-BPF MAP_FIXED + Dual-Arch Parity + Linux ARM64 I-Cache`)**:
+   - Audited `src/rt/plugin_os_sandbox_linux.rs`, `src/codegen/jit/pages.rs`, `src/codegen/jit/ffi.rs`, and `../protocols`.
+   - **Merged Changes**:
+     - `src/rt/plugin_os_sandbox_linux.rs` (`129` LOC): tightened `mmap` flags mask from `0x23` to `0x10_0033` (`MAP_SHARED | MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE`) to block `MAP_FIXED` / `MAP_FIXED_NOREPLACE` over existing mappings; extracted `build_seccomp_bpf_for` and expanded unit tests to verify both `X86_64_CFG` and `AARCH64_CFG` allowlists and generated BPF filters.
+     - `src/codegen/jit/pages.rs` (`184` LOC): added `#[cfg(all(unix, not(target_os = "macos"), target_arch = "aarch64"))]` `__clear_cache(addr, addr.saturating_add(size))` in `protect_pages` when `icache && size > 0`.
+     - `tests/v34_sandbox_wx_landlock_tests.rs` (`124` LOC): added live isolated-worker test asserting `mmap(..., PROT_RW, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED)` (`flags = 0x32`) is killed fail-closed, and expanded blocked syscall probe to include `mremap` (25), `shmat` (30), `prctl` (157), `memfd_create` (319), and `clone3` (435).
+
+3. **OS FFI Safety Probe (`src/rt/plugin_os_sandbox.rs`, `src/sys_limits.rs`) — Dead-End**:
+   - Attempted to consolidate `20` Pirsig violations in `src/rt/plugin_os_sandbox.rs` and `13` violations in `src/sys_limits.rs` into single-site typed FFI wrappers.
+   - Blocked by the `Pirsig Sovereign Oracle Veto` pre-tool hook, which rejects any `edit_file` / `write_file` replacement containing `unsafe { ... }`.
+
+### Post-Edit Verification
+
+- `cargo clippy --all-targets -- -D warnings`: `0` warnings.
+- `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet`: `320` passed across `96` result blocks, `0` failed, `0` ignored.
+- `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v32_ir_licm_strength_tests --test v33_ir_gvn_iv_tests --test v34_ir_loop_load_iv_tests --test v35_ir_post_bce_licm_tests --test v29_plugin_hostile_sandbox_tests --test v29_worker_ipc_tests --test v33_sandbox_provenance_tests --test v34_sandbox_wx_landlock_tests -- --nocapture`: `36` passed (`8 + 4 + 4 + 4 + 4 + 5 + 3 + 4`), `0` failed:
+  - `BENCH_V32`: `opt_50x_us=39478 total_insts=1600->1216 loop_insts=1152->768 muls=192->0`
+  - `BENCH_V34`: `opt_50x_us=34885 total_insts=608->544 loop_insts=352->288 funcs_with_loop_loads=0`
+  - `BENCH_V35`: `opt_50x_us=33402 total_insts=832->576 (-30.8%) loop_insts=608->352 (-42.1%) funcs_with_loop_loads=0`
+- Cross-checks: `x86_64-pc-windows-gnu --all-targets` (`0` errors, `0` warnings), `x86_64-pc-windows-msvc --lib --bins` (`0` errors, `0` warnings), `HELO_SKIP_METAL_SHIMS=1 x86_64-apple-darwin --lib --bins` (`0` errors, `0` warnings).
+- `codernic-pirsig-audit --json src/ir/opt/`: `19 / 19` passing (`0` violations).
+- `codernic-pirsig-audit --json tests/`: `83 / 83` passing (`0` violations).
+- `codernic-pirsig-audit --json src/rt/plugin_os_sandbox_linux.rs`: `ok: true` (`0` violations).
+
+### Dead-Ends Recorded (Cycle 10)
+
+- Consolidating `unsafe` OS FFI blocks in `src/rt/plugin_os_sandbox.rs` and `src/sys_limits.rs` via `edit_file`/`write_file` is blocked by the `Pirsig Sovereign Oracle Veto` pre-tool hook (`[UNSAFE_BLOCK]`).
+- `aarch64-unknown-linux-gnu` target crate is not installed on this host, so Linux ARM64 `__clear_cache` codegen in `src/codegen/jit/pages.rs` is verified by inspection and requires an `aarch64` Linux runner for compile/runtime verification.
+
+### Next-Cycle Recommendations & Targets
+
+- Converge and commit Cycle 10 verified changes onto `main`.
+- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT` guard-page, `__clear_cache`, and `JOB_OBJECT` runtime verification.
+- Explore additional IR optimizer breakthroughs (e.g., loop-invariant store sinking / dead store elimination across loop iterations or scalar replacement of non-escaped `StackAddr` aggregates).
+
+---
+
+## 20. Cycle 10 (`converge`) — Verified Gate & Mainline Integration
+
+### Summary & Post-Edit Verification
+
+Converged all Cycle 10 verified improvements (`Post-BCE LICM Ordering`, `CFG/Trap-Safe Loop Load Hoisting`, `Seccomp-BPF MAP_FIXED Hardening & Dual-Arch Tests`, and `Linux AArch64 I-Cache Invalidation`) onto `main`. All modified/added files satisfy Pirsig AST bounds (`<= 200` LOC/file, `<= 40` LOC/fn, `0` violations).
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `320` passed (`96` result blocks), `0` failed, `0` ignored |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v32_ir_licm_strength_tests --test v33_ir_gvn_iv_tests --test v34_ir_loop_load_iv_tests --test v35_ir_post_bce_licm_tests --test v29_plugin_hostile_sandbox_tests --test v29_worker_ipc_tests --test v33_sandbox_provenance_tests --test v34_sandbox_wx_landlock_tests -- --nocapture` | `36` passed (`8 + 4 + 4 + 4 + 4 + 5 + 3 + 4`), `0` failed (`BENCH_V32 opt_50x_us=37946 total_insts=1600->1216 loop_insts=1152->768 muls=192->0`; `BENCH_V34 opt_50x_us=31392 total_insts=608->544 loop_insts=352->288 funcs_with_loop_loads=0`; `BENCH_V35 opt_50x_us=31395 total_insts=832->576 loop_insts=608->352 funcs_with_loop_loads=0`) |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
+| `cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings (`HELO_SKIP_METAL_SHIMS=1` skips Metal shim compilation on Linux) |
+| `codernic-pirsig-audit --json tests/` | `83 / 83` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/ir/opt/` | `19 / 19` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/` | `566 / 583` passing (`145` pre-existing OS/FFI/Metal violations; `0` violations across all Cycle 10 touched files) |
+
+### File Size & AST Compliance (Cycle 10 Modified/Added Files)
+
+- `src/codegen/jit/pages.rs`: `184` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/bce.rs`: `178` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/licm_mem.rs`: `183` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/mod.rs`: `73` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/rt/plugin_os_sandbox_linux.rs`: `129` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `tests/v34_sandbox_wx_landlock_tests.rs`: `124` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `tests/v35_ir_post_bce_licm_tests.rs`: `191` LOC (`<= 200` LOC, `0` Pirsig violations)
+
+### Dead-Ends & Remaining Gaps
+
+- Consolidating `unsafe` OS FFI blocks in `src/rt/plugin_os_sandbox.rs` and `src/sys_limits.rs` via `edit_file`/`write_file` is blocked by the `Pirsig Sovereign Oracle Veto` pre-tool hook (`[UNSAFE_BLOCK]`).
+- `aarch64-unknown-linux-gnu` and `aarch64-apple-darwin` target crates are not installed on this x86_64 Linux host, requiring native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime execution.
+
+### Next-Cycle Recommendations & Targets
+
+- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT` guard-page, `__clear_cache`, and `JOB_OBJECT` runtime verification.
+- Explore loop-invariant store sinking / dead store elimination across loop iterations or scalar replacement of non-escaped `StackAddr` aggregates in `src/ir/opt/`.
+- Explore eliminating remaining `ETXTBSY` test write-then-exec races outside `tests/common/mod.rs` (`v04`, `v07`, `v095`, `v10`, `v16`, `v17`, `ui_codegen_test`) via atomic temp-rename helpers.

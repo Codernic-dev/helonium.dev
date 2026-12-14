@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::cfg::{inst_def, mutates_memory, push_uses};
-use crate::ir::{Inst, IrSimdOp, VReg};
+use crate::ir::{Inst, IrSimdOp, LabelId, VReg};
 
 pub struct FuncMemInfo {
     pub stack_slots: HashMap<VReg, u32>,
@@ -113,6 +113,38 @@ fn load_elem_aliases_store_elem(ptr: VReg, idx: VReg, s_ptr: VReg, s_idx: VReg, 
     true
 }
 
+fn has_unsafe_ctrl_before(idx: usize, slice: &[Inst]) -> bool {
+    let labels: HashSet<LabelId> = slice
+        .iter()
+        .filter_map(|i| if let Inst::Label(l) = *i { Some(l) } else { None })
+        .collect();
+    let mut seen_exit_branch = false;
+    for (p, ins) in slice[..idx].iter().enumerate() {
+        match *ins {
+            Inst::Exit { .. } | Inst::Ret { .. } => return true,
+            Inst::Jump(t) => {
+                if !matches!(slice.get(p + 1), Some(Inst::Label(l)) if *l == t) {
+                    return true;
+                }
+            }
+            Inst::Branch { then_lbl, else_lbl, .. } => {
+                let in_then = labels.contains(&then_lbl);
+                let in_else = labels.contains(&else_lbl);
+                if seen_exit_branch || in_then == in_else {
+                    return true;
+                }
+                let in_lbl = if in_then { then_lbl } else { else_lbl };
+                if !matches!(slice.get(p + 1), Some(Inst::Label(l)) if *l == in_lbl) {
+                    return true;
+                }
+                seen_exit_branch = true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 pub fn is_hoistable_load(
     inst: &Inst,
     idx: usize,
@@ -120,7 +152,7 @@ pub fn is_hoistable_load(
     mem: &FuncMemInfo,
     lmem: &LoopMemSummary,
 ) -> bool {
-    if slice[..idx].iter().any(|i| matches!(i, Inst::Exit { .. })) {
+    if has_unsafe_ctrl_before(idx, slice) {
         return false;
     }
     match *inst {

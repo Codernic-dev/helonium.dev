@@ -30,12 +30,20 @@ unsafe fn protect_pages(addr: usize, size: usize, prot: i32, icache: bool) -> Re
     extern "C" {
         fn sys_icache_invalidate(start: usize, len: usize);
     }
+    #[cfg(all(unix, not(target_os = "macos"), target_arch = "aarch64"))]
+    extern "C" {
+        fn __clear_cache(beg: usize, end: usize);
+    }
     if mprotect(addr, size, prot) != 0 {
         return Err("mprotect failed while configuring native Helonium module".to_string());
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     if icache {
         sys_icache_invalidate(addr, size);
+    }
+    #[cfg(all(unix, not(target_os = "macos"), target_arch = "aarch64"))]
+    if icache && size > 0 {
+        __clear_cache(addr, addr.saturating_add(size));
     }
     let _ = icache;
     Ok(())

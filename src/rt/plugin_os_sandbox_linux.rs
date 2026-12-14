@@ -30,29 +30,42 @@ pub(super) fn is_landlock_unsupported(errno: Option<i32>) -> bool {
     matches!(errno, Some(ENOSYS | EOPNOTSUPP))
 }
 
-#[cfg(target_arch = "x86_64")]
-const ARCH_CFG: (u32, u32, bool, &[u32]) = (
+type ArchSeccompCfg = (u32, u32, bool, &'static [u32]);
+
+#[cfg(any(target_arch = "x86_64", test))]
+const X86_64_CFG: ArchSeccompCfg = (
     0xc000_003e,
     9,
     true,
     &[0, 1, 5, 11, 12, 15, 20, 28, 60, 131, 202, 228, 231, 318],
 );
 
-#[cfg(target_arch = "aarch64")]
-const ARCH_CFG: (u32, u32, bool, &[u32]) = (
+#[cfg(any(target_arch = "aarch64", test))]
+const AARCH64_CFG: ArchSeccompCfg = (
     0xc000_00b7,
     222,
     false,
     &[63, 64, 66, 80, 93, 94, 98, 113, 132, 139, 214, 215, 233, 278],
 );
 
+#[cfg(target_arch = "x86_64")]
+const ARCH_CFG: ArchSeccompCfg = X86_64_CFG;
+
+#[cfg(target_arch = "aarch64")]
+const ARCH_CFG: ArchSeccompCfg = AARCH64_CFG;
+
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-const ARCH_CFG: (u32, u32, bool, &[u32]) = (0, u32::MAX, false, &[]);
+const ARCH_CFG: ArchSeccompCfg = (0, u32::MAX, false, &[]);
 
 pub(super) fn build_seccomp_bpf() -> Vec<SockFilter> {
+    let (arch, mmap_nr, block_x32, allow) = ARCH_CFG;
+    build_seccomp_bpf_for(arch, mmap_nr, block_x32, allow)
+}
+
+pub(super) fn build_seccomp_bpf_for(arch: u32, mmap_nr: u32, block_x32: bool, allow: &[u32]) -> Vec<SockFilter> {
     const KILL: u32 = 0x8000_0000;
     const ALLOW: u32 = 0x7fff_0000;
-    let (arch, mmap_nr, block_x32, allow) = ARCH_CFG;
+    const MAP_FLAGS_MASK: u32 = 0x10_0033;
     let mut bpf = Vec::with_capacity(allow.len() * 2 + 20);
     if arch != 0 {
         bpf.extend_from_slice(&[
@@ -73,7 +86,7 @@ pub(super) fn build_seccomp_bpf() -> Vec<SockFilter> {
             SockFilter { code: 0x54, jt: 0, jf: 0, k: 0x4 },
             SockFilter { code: 0x15, jt: 0, jf: 4, k: 0 },
             SockFilter { code: 0x20, jt: 0, jf: 0, k: 40 },
-            SockFilter { code: 0x54, jt: 0, jf: 0, k: 0x23 },
+            SockFilter { code: 0x54, jt: 0, jf: 0, k: MAP_FLAGS_MASK },
             SockFilter { code: 0x15, jt: 0, jf: 1, k: 0x22 },
             SockFilter { code: 0x06, jt: 0, jf: 0, k: ALLOW },
             SockFilter { code: 0x06, jt: 0, jf: 0, k: KILL },
@@ -90,21 +103,25 @@ pub(super) fn build_seccomp_bpf() -> Vec<SockFilter> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_seccomp_bpf, is_landlock_unsupported, ARCH_CFG};
+    use super::{build_seccomp_bpf, build_seccomp_bpf_for, is_landlock_unsupported, AARCH64_CFG, X86_64_CFG};
 
     #[test]
     fn seccomp_allowlist_excludes_wx_and_dangerous_syscalls() {
-        let allow = ARCH_CFG.3;
-        #[cfg(target_arch = "x86_64")]
-        let forbidden = [9u32, 10, 329, 425, 426, 323, 310, 311, 298, 321, 59, 322];
-        #[cfg(target_arch = "aarch64")]
-        let forbidden = [222u32, 226, 288, 425, 426, 282, 270, 271, 241, 280, 221, 281];
-        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-        let forbidden: [u32; 0] = [];
-        for nr in forbidden {
-            assert!(!allow.contains(&nr), "syscall {nr} must not be unconditionally allowed");
+        let x86_forbidden = [9u32, 10, 25, 30, 59, 157, 298, 310, 311, 319, 321, 322, 323, 329, 425, 426, 435];
+        for nr in x86_forbidden {
+            assert!(!X86_64_CFG.3.contains(&nr), "x86_64 syscall {nr} must not be allowed");
         }
-        assert!(build_seccomp_bpf().len() > 20);
+        let arm_forbidden = [167u32, 196, 216, 221, 222, 226, 241, 270, 271, 279, 280, 281, 282, 288, 425, 426, 435];
+        for nr in arm_forbidden {
+            assert!(!AARCH64_CFG.3.contains(&nr), "aarch64 syscall {nr} must not be allowed");
+        }
+        let x86_bpf = build_seccomp_bpf_for(X86_64_CFG.0, X86_64_CFG.1, X86_64_CFG.2, X86_64_CFG.3);
+        let arm_bpf = build_seccomp_bpf_for(AARCH64_CFG.0, AARCH64_CFG.1, AARCH64_CFG.2, AARCH64_CFG.3);
+        assert!(x86_bpf.iter().any(|f| f.k == 0xc000_003e));
+        assert!(x86_bpf.iter().any(|f| f.k == 0x4000_0000));
+        assert!(arm_bpf.iter().any(|f| f.k == 0xc000_00b7));
+        assert!(arm_bpf.iter().any(|f| f.k == 0x10_0033));
+        assert!(!build_seccomp_bpf().is_empty());
         assert!(is_landlock_unsupported(Some(38)));
         assert!(is_landlock_unsupported(Some(95)));
         assert!(!is_landlock_unsupported(Some(1)));

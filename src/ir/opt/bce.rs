@@ -137,7 +137,7 @@ fn body_preserves_index(
     true
 }
 
-pub fn eliminate_bounds_checks(func: &mut IrFunc) {
+pub fn eliminate_bounds_checks(func: &mut IrFunc) -> bool {
     let origins = compute_len_origins(&func.insts);
     let blocks = build_blocks(&func.insts);
     let mut to_rewrite = Vec::<(usize, LabelId)>::new();
@@ -172,5 +172,7 @@ pub fn eliminate_bounds_checks(func: &mut IrFunc) {
             }
         }
     }
+    let changed = !to_rewrite.is_empty();
     for (pos, ok_lbl) in to_rewrite { func.insts[pos] = Inst::Jump(ok_lbl); }
+    changed
 }

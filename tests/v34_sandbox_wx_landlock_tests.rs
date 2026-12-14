@@ -37,13 +37,14 @@ mod linux_wx_sandbox {
         blob
     }
 
-    fn x86_64_mmap_code(prot: u8) -> Vec<u8> {
-        let mut c = Vec::with_capacity(40);
+    fn x86_64_mmap_code(prot: u8, flags: u32) -> Vec<u8> {
+        let fb = flags.to_le_bytes();
+        let mut c = Vec::with_capacity(44);
         c.extend_from_slice(&[0xb8, 9, 0, 0, 0]);
         c.extend_from_slice(&[0x31, 0xff]);
         c.extend_from_slice(&[0xbe, 0x00, 0x10, 0x00, 0x00]);
         c.extend_from_slice(&[0xba, prot, 0, 0, 0]);
-        c.extend_from_slice(&[0x41, 0xba, 0x22, 0, 0, 0]);
+        c.extend_from_slice(&[0x41, 0xba, fb[0], fb[1], fb[2], fb[3]]);
         c.extend_from_slice(&[0x41, 0xb8, 0xff, 0xff, 0xff, 0xff]);
         c.extend_from_slice(&[0x45, 0x31, 0xc9]);
         c.extend_from_slice(&[0x0f, 0x05]);
@@ -58,20 +59,25 @@ mod linux_wx_sandbox {
 
     #[test]
     fn isolated_worker_enforces_wx_on_mmap_and_allows_rw_mmap() {
-        let rw_blob = wrap_jit_blob(&x86_64_mmap_code(0x03));
+        let rw_blob = wrap_jit_blob(&x86_64_mmap_code(0x03, 0x22));
         let (rw_status, rw_out) = spawn_worker_with_blob(&rw_blob);
         assert!(rw_status.success(), "RW anonymous mmap must succeed");
         assert!(rw_out.len() >= 5 && rw_out[0] == 1, "expected ok reply for RW mmap");
 
-        let rwx_blob = wrap_jit_blob(&x86_64_mmap_code(0x07));
+        let rwx_blob = wrap_jit_blob(&x86_64_mmap_code(0x07, 0x22));
         let (rwx_status, rwx_out) = spawn_worker_with_blob(&rwx_blob);
         assert!(!rwx_status.success(), "PROT_EXEC mmap must be killed by sandbox");
         assert!(rwx_out.is_empty(), "killed worker must not emit reply");
+
+        let fixed_blob = wrap_jit_blob(&x86_64_mmap_code(0x03, 0x32));
+        let (fixed_status, fixed_out) = spawn_worker_with_blob(&fixed_blob);
+        assert!(!fixed_status.success(), "MAP_FIXED mmap must be killed by sandbox");
+        assert!(fixed_out.is_empty(), "killed MAP_FIXED worker must not emit reply");
     }
 
     #[test]
     fn isolated_worker_kills_mprotect_and_dangerous_syscalls() {
-        let blocked_nrs = [10u32, 329, 425, 426, 323, 310, 311, 298, 321, 257];
+        let blocked_nrs = [10u32, 25, 30, 157, 329, 425, 426, 319, 323, 310, 311, 298, 321, 257, 435];
         for nr in blocked_nrs {
             let blob = wrap_jit_blob(&x86_64_syscall_nr_code(nr));
             let (status, out) = spawn_worker_with_blob(&blob);

@@ -34,11 +34,17 @@ fn post_inline_opt(f: &mut IrFunc) {
     if f.vreg_count > 32768 { return; }
     mem2reg::promote_stack_slots(f);
     devirt::run_devirt(f);
+    if bce::eliminate_bounds_checks(f) {
+        dead::eliminate_dead_insts(f);
+    }
     licm::run_licm(f);
     gvn_iv::run_gvn_iv(f);
     tco::run_tail_call_opt(f);
     gvn_iv::run_gvn_iv(f);
-    bce::eliminate_bounds_checks(f);
+    if bce::eliminate_bounds_checks(f) {
+        dead::eliminate_dead_insts(f);
+        licm::run_licm(f);
+    }
     unroll::run_unroll_and_peephole(f);
     iv_elim::eliminate_redundant_ivs(f);
     dead::eliminate_dead_insts(f);
