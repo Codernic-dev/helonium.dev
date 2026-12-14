@@ -31,7 +31,7 @@ Or build the redistributable bundle directly:
 
 ## Install Prebuilt Multi-OS Binaries (Linux, macOS & Windows x86_64)
 
-Published multi-OS release archives + mandatory unified `SHA256SUMS.txt` are hosted on [GitHub Releases](https://github.com/Codernic-dev/helonium.dev/releases) (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc` — latest tagged release `v2.0.0`, while `main` prepares `v2.1.0` awaiting Cargo manifest bump; Windows ARM64 builds from source):
+Published multi-OS release archives + mandatory unified `SHA256SUMS.txt` are hosted on [GitHub Releases](https://github.com/Codernic-dev/helonium.dev/releases) (`v2.1.0` covers `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc`; Windows ARM64 builds from source):
 
 ```bash
 # Linux (x86_64 / ARM64) & macOS (Apple Silicon / Intel):

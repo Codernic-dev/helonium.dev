@@ -26,6 +26,7 @@ pub mod ops_caps;
 pub mod plugin_abi;
 pub mod plugin_capsule;
 pub mod plugin_capsule_v3;
+pub(crate) mod plugin_os_ipc;
 pub mod plugin_os_sandbox;
 pub mod plugin_os_worker;
 pub mod plugin_rt;

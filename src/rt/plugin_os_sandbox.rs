@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::{Read, Write};
-
 use crate::codegen::jit::MappedJitModule;
 use crate::rt::bytes_store::{alloc_bytes_buf, read_bytes_buf};
+use crate::rt::plugin_os_ipc::{read_bounded_worker_request, write_worker_reply};
 use crate::rt::plugin_sandbox::SandboxGuard;
 
 pub use crate::rt::plugin_os_worker::call_plugin_isolated;
@@ -13,9 +12,6 @@ fn apply_rlimits(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     #[repr(C)]
     struct RLimit { rlim_cur: u64, rlim_max: u64 }
     extern "C" { fn setrlimit(resource: i32, rlp: *const RLimit) -> i32; }
-    #[cfg(target_os = "macos")]
-    const RLIMIT_CPU: i32 = 7;
-    #[cfg(not(target_os = "macos"))]
     const RLIMIT_CPU: i32 = 0;
     #[cfg(target_os = "macos")]
     const RLIMIT_NOFILE: i32 = 8;
@@ -41,7 +37,16 @@ fn apply_rlimits(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
             return Err("SandboxError: setrlimit(RLIMIT_AS) failed".into());
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        const RLIMIT_DATA: i32 = 2;
+        let mem = (384u64 * 1024 * 1024).saturating_add((max_bytes.max(0) as u64).clamp(16 * 1024 * 1024, 512 * 1024 * 1024));
+        let data_lim = RLimit { rlim_cur: mem, rlim_max: mem };
+        if unsafe { setrlimit(RLIMIT_DATA, &data_lim) } != 0 {
+            return Err("SandboxError: setrlimit(RLIMIT_DATA) failed".into());
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let _ = max_bytes;
     Ok(())
 }
@@ -105,60 +110,62 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct WinJobBasic {
+    per_proc_user_time: i64, per_job_user_time: i64, limit_flags: u32,
+    min_ws: usize, max_ws: usize, active_proc_limit: u32,
+    affinity: usize, prio: u32, sched: u32,
+}
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct WinJobExtended {
+    basic: WinJobBasic, io_counters: [u64; 6],
+    proc_mem: usize, job_mem: usize, peak_proc_mem: usize, peak_job_mem: usize,
+}
+
+#[cfg(target_os = "windows")]
+fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
+    extern "system" {
+        fn CreateJobObjectW(attrs: usize, name: usize) -> isize;
+        fn SetInformationJobObject(job: isize, class: u32, info: usize, len: u32) -> i32;
+        fn AssignProcessToJobObject(job: isize, proc_h: isize) -> i32;
+        fn GetCurrentProcess() -> isize;
+    }
+    let cpu_secs = ((max_ticks.max(1) / 500_000).clamp(2, 30)) as i64;
+    let mem = (384usize * 1024 * 1024).saturating_add((max_bytes.max(0) as usize).clamp(16 * 1024 * 1024, 512 * 1024 * 1024));
+    let info = WinJobExtended {
+        basic: WinJobBasic {
+            per_proc_user_time: cpu_secs.saturating_mul(10_000_000), per_job_user_time: 0,
+            limit_flags: 0x0000_0002 | 0x0000_0008 | 0x0000_0100 | 0x0000_2000,
+            min_ws: 0, max_ws: 0, active_proc_limit: 1, affinity: 0, prio: 0, sched: 0,
+        },
+        io_counters: [0; 6], proc_mem: mem, job_mem: 0, peak_proc_mem: 0, peak_job_mem: 0,
+    };
+    let job = unsafe { CreateJobObjectW(0, 0) };
+    if job == 0 { return Err("SandboxError: CreateJobObjectW failed".into()); }
+    let sz = std::mem::size_of::<WinJobExtended>() as u32;
+    if unsafe { SetInformationJobObject(job, 9, std::ptr::addr_of!(info) as usize, sz) } == 0 {
+        return Err("SandboxError: SetInformationJobObject failed".into());
+    }
+    if unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) } == 0 {
+        return Err("SandboxError: AssignProcessToJobObject failed".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 fn apply_kernel_sandbox(_max_ticks: i64, _max_bytes: i64) -> Result<(), String> { Ok(()) }
 
-fn write_worker_reply(ok: u8, payload: &[u8]) -> i32 {
-    let mut out = Vec::with_capacity(5 + payload.len());
-    out.push(ok);
-    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    out.extend_from_slice(payload);
-    let mut stdout = std::io::stdout().lock();
-    let _ = stdout.write_all(&out);
-    let _ = stdout.flush();
-    0
-}
-
-type WorkerRequest = (u32, i64, i64, String, Vec<u8>, Vec<u8>);
-
-fn read_bounded_worker_request() -> Result<WorkerRequest, &'static [u8]> {
-    const MAX_METHOD_BYTES: usize = 4096;
-    const MAX_PART_BYTES: usize = 32 * 1024 * 1024;
-    const MAX_TOTAL_BODY: usize = 64 * 1024 * 1024;
-    let mut stdin = std::io::stdin().lock();
-    let mut hdr = [0u8; 32];
-    if stdin.read_exact(&mut hdr).is_err() { return Err(b"SandboxError: invalid worker request"); }
-    let cap_mask = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
-    let max_ticks = i64::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7], hdr[8], hdr[9], hdr[10], hdr[11]]);
-    let max_bytes = i64::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15], hdr[16], hdr[17], hdr[18], hdr[19]]);
-    let m_len = u32::from_le_bytes([hdr[20], hdr[21], hdr[22], hdr[23]]) as usize;
-    let in_len = u32::from_le_bytes([hdr[24], hdr[25], hdr[26], hdr[27]]) as usize;
-    let b_len = u32::from_le_bytes([hdr[28], hdr[29], hdr[30], hdr[31]]) as usize;
-    if m_len > MAX_METHOD_BYTES || in_len > MAX_PART_BYTES || b_len > MAX_PART_BYTES {
-        return Err(b"SandboxError: request exceeds limit");
-    }
-    let total_body = match m_len.checked_add(in_len).and_then(|v| v.checked_add(b_len)) {
-        Some(n) if n <= MAX_TOTAL_BODY => n,
-        _ => return Err(b"SandboxError: request exceeds limit"),
-    };
-    let mut body = vec![0u8; total_body];
-    if stdin.read_exact(&mut body).is_err() { return Err(b"SandboxError: request size mismatch"); }
-    let mut tail = Vec::new();
-    if !matches!(stdin.take(1).read_to_end(&mut tail), Ok(0)) {
-        return Err(b"SandboxError: request size mismatch");
-    }
-    let method = String::from_utf8_lossy(&body[..m_len]).into_owned();
-    let input = body[m_len..m_len + in_len].to_vec();
-    let blob = body[m_len + in_len..].to_vec();
-    Ok((cap_mask, max_ticks, max_bytes, method, input, blob))
-}
-
 pub fn run_sandbox_worker_main() -> i32 {
-    let (cap_mask, max_ticks, max_bytes, method, input, blob) = match read_bounded_worker_request() {
+    let (cap_mask, max_ticks, max_bytes, m_len, in_len, body) = match read_bounded_worker_request() {
         Ok(req) => req,
         Err(msg) => return write_worker_reply(0, msg),
     };
-    let mapped = match MappedJitModule::map_verified_blob(&blob) {
+    let method = String::from_utf8_lossy(&body[..m_len]).into_owned();
+    let input = body[m_len..m_len + in_len].to_vec();
+    let mapped = match MappedJitModule::map_verified_blob(&body[m_len + in_len..]) {
         Ok(m) => m,
         Err(e) => return write_worker_reply(0, e.as_bytes()),
     };
