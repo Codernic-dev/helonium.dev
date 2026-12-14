@@ -21,7 +21,7 @@ fn is_hoistable_pure(inst: &Inst) -> bool {
     }
 }
 
-fn find_inner_loops(insts: &[Inst]) -> Vec<(usize, usize)> {
+pub(super) fn find_inner_loops(insts: &[Inst]) -> Vec<(usize, usize)> {
     let mut lbl_pos = HashMap::new();
     for (i, inst) in insts.iter().enumerate() {
         if let Inst::Label(l) = *inst {
@@ -170,4 +170,5 @@ pub fn run_licm(func: &mut IrFunc) {
         }
         if !skipped_overlap { break; }
     }
+    super::licm_sink::sink_loop_stores(func);
 }

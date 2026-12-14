@@ -4,6 +4,7 @@ use super::cfg::{build_blocks, inst_def, mutates_memory, push_uses, rewrite_uses
 use super::dom::build_dom_tree;
 use super::gvn_reassoc::{fold_bin, fold_cast, fold_identity, reassoc_binop};
 use super::gvn_state::{gvn_key, GvnKey, GvnState};
+use super::stack_alias::{build_stack_alias_info, count_global_defs, StackAliasInfo};
 use crate::ir::{Inst, IrBinOp, IrFunc, IrUnOp};
 
 fn count_defs(func: &IrFunc) -> Vec<u32> {
@@ -45,7 +46,8 @@ fn simplify_inst(inst: &mut Inst, st: &mut GvnState, defs: &mut Vec<u32>, out: &
             *inst = Inst::Jump(if c != 0 { then_lbl } else { else_lbl });
         },
         Inst::Load64 { dst, addr, offset } => {
-            if let Some(&src) = st.mem.get(&(addr, offset)) { *inst = Inst::Mov { dst, src }; }
+            let key = st.resolve_addr(addr, offset);
+            if let Some(&src) = st.mem.get(&key) { *inst = Inst::Mov { dst, src }; }
         }
         _ => {}
     }
@@ -54,11 +56,16 @@ fn simplify_inst(inst: &mut Inst, st: &mut GvnState, defs: &mut Vec<u32>, out: &
     }
 }
 
-fn update_state(inst: &Inst, st: &mut GvnState) {
+fn update_state(inst: &Inst, st: &mut GvnState, alias: &StackAliasInfo) {
     let d_opt = inst_def(inst);
     if mutates_memory(inst) {
-        st.kill_memory();
-        if let Inst::Store64 { src, addr, offset } = *inst { st.mem.insert((addr, offset), src); }
+        if let Inst::Store64 { src, addr, offset } = *inst {
+            let (base, off) = st.resolve_addr(addr, offset);
+            st.kill_aliasing_mem(base, off, alias);
+            st.mem.insert((base, off), src);
+        } else {
+            st.kill_opaque_mem(alias);
+        }
     }
     if let Some(d) = d_opt { st.kill_vreg(d); }
     match *inst {
@@ -71,7 +78,8 @@ fn update_state(inst: &Inst, st: &mut GvnState) {
             if let Some(&c) = st.consts.get(&src) { st.consts.insert(dst, c); }
         }
         Inst::Load64 { dst, addr, offset } => {
-            st.mem.insert((addr, offset), dst);
+            let key = st.resolve_addr(addr, offset);
+            st.mem.insert(key, dst);
             st.cse.entry(GvnKey::Load64(addr, offset)).or_insert(dst);
         }
         Inst::BinOp { op: IrBinOp::Add, dst, lhs, rhs } => {
@@ -94,11 +102,14 @@ fn update_state(inst: &Inst, st: &mut GvnState) {
     }
 }
 
-fn process_block(slice: &[Inst], st: &mut GvnState, defs: &mut Vec<u32>, out: &mut Vec<Inst>) {
+fn process_block(
+    slice: &[Inst], st: &mut GvnState, defs: &mut Vec<u32>,
+    alias: &StackAliasInfo, out: &mut Vec<Inst>,
+) {
     for orig in slice {
         let mut inst = orig.clone();
         simplify_inst(&mut inst, st, defs, out);
-        update_state(&inst, st);
+        update_state(&inst, st, alias);
         if !matches!(inst, Inst::Mov { dst, src } if dst == src) {
             out.push(inst);
         }
@@ -110,10 +121,14 @@ pub fn run_gvn_iv(func: &mut IrFunc) {
     if blocks.is_empty() { return; }
     let dom = build_dom_tree(&blocks);
     let mut defs = count_defs(func);
+    let global_defs = count_global_defs(&func.insts);
+    let alias = build_stack_alias_info(&func.insts, &global_defs);
     let mut out_blocks = vec![Vec::new(); blocks.len()];
     let mut stack = vec![(0usize, GvnState::new())];
     while let Some((b, mut st)) = stack.pop() {
-        process_block(&func.insts[blocks[b].start..blocks[b].end], &mut st, &mut defs, &mut out_blocks[b]);
+        process_block(
+            &func.insts[blocks[b].start..blocks[b].end], &mut st, &mut defs, &alias, &mut out_blocks[b],
+        );
         for &c in &dom.children[b] {
             let child_st = if blocks[c].preds.len() == 1 && blocks[c].preds[0] == b {
                 st.clone()

@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::cfg::{inst_def, BasicBlock};
+use super::licm_mem::FuncMemInfo;
+use super::stack_alias::{canon_stack_addr, ptrs_may_alias};
+use crate::ir::{Inst, VReg};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum LocKey {
+    Stack(u32, i64),
+    Ptr(VReg, i32),
+}
+
+struct BitSet {
+    words: Vec<u64>,
+}
+
+impl BitSet {
+    fn new(n_bits: usize, fill: bool) -> Self {
+        let mut words = vec![if fill { u64::MAX } else { 0 }; n_bits.div_ceil(64)];
+        if fill && !n_bits.is_multiple_of(64) {
+            if let Some(last) = words.last_mut() {
+                *last = (1u64 << (n_bits % 64)) - 1;
+            }
+        }
+        Self { words }
+    }
+
+    fn contains(&self, bit: usize) -> bool {
+        (self.words[bit / 64] & (1u64 << (bit % 64))) != 0
+    }
+
+    fn insert(&mut self, bit: usize) { self.words[bit / 64] |= 1u64 << (bit % 64); }
+    fn remove(&mut self, bit: usize) { self.words[bit / 64] &= !(1u64 << (bit % 64)); }
+
+    fn intersect_from(&mut self, other: &Self) {
+        for (a, &b) in self.words.iter_mut().zip(&other.words) { *a &= b; }
+    }
+}
+
+fn loc_key(addr: VReg, offset: i32, mem: &FuncMemInfo) -> LocKey {
+    if let Some((root, eff)) = canon_stack_addr(addr, offset as i64, &mem.alias) {
+        LocKey::Stack(root, eff)
+    } else {
+        LocKey::Ptr(addr, offset)
+    }
+}
+
+fn loc_may_alias(loc: LocKey, addr: VReg, off: i32, mem: &FuncMemInfo) -> bool {
+    match loc {
+        LocKey::Stack(b1, e1) => {
+            if let Some((b2, e2)) = canon_stack_addr(addr, off as i64, &mem.alias) {
+                b1 == b2 && (e1 - e2).abs() < 8
+            } else {
+                false
+            }
+        }
+        LocKey::Ptr(a1, o1) => ptrs_may_alias(a1, o1 as i64, addr, off as i64, &mem.alias),
+    }
+}
+
+fn collect_locs(insts: &[Inst], mem: &FuncMemInfo) -> (Vec<LocKey>, HashMap<LocKey, usize>, BitSet) {
+    let (mut locs, mut map) = (Vec::new(), HashMap::new());
+    for ins in insts {
+        if let Inst::Store64 { addr, offset, .. } = *ins {
+            let k = loc_key(addr, offset, mem);
+            if let std::collections::hash_map::Entry::Vacant(e) = map.entry(k) {
+                e.insert(locs.len());
+                locs.push(k);
+            }
+        }
+    }
+    let mut stack_mask = BitSet::new(locs.len(), false);
+    for (id, &loc) in locs.iter().enumerate() {
+        if matches!(loc, LocKey::Stack(..)) { stack_mask.insert(id); }
+    }
+    (locs, map, stack_mask)
+}
+
+fn kill_ptr_vreg(state: &mut BitSet, locs: &[LocKey], v: VReg) {
+    for (id, &loc) in locs.iter().enumerate() {
+        if matches!(loc, LocKey::Ptr(a, _) if a == v) { state.remove(id); }
+    }
+}
+
+fn step_backward(
+    inst: &Inst,
+    state: &mut BitSet,
+    locs: &[LocKey],
+    loc_map: &HashMap<LocKey, usize>,
+    stack_mask: &BitSet,
+    mem: &FuncMemInfo,
+) -> bool {
+    match *inst {
+        Inst::Store64 { addr, offset, .. } => {
+            let id = loc_map[&loc_key(addr, offset, mem)];
+            if state.contains(id) { return true; }
+            state.insert(id);
+        }
+        Inst::Load64 { dst, addr, offset } => {
+            for (id, &loc) in locs.iter().enumerate() {
+                if matches!(loc, LocKey::Ptr(a, _) if a == dst) || loc_may_alias(loc, addr, offset, mem) {
+                    state.remove(id);
+                }
+            }
+        }
+        Inst::Ret { .. } | Inst::Exit { .. } => state.words.copy_from_slice(&stack_mask.words),
+        Inst::Call { .. } | Inst::CallIndirect { .. } | Inst::RtCall { .. }
+        | Inst::Spawn { .. } | Inst::SimdOp { .. } | Inst::LoadElem { .. }
+        | Inst::StoreElem { .. } | Inst::PrintInt { .. }
+        | Inst::PrintBool { .. } | Inst::PrintStr { .. } => {
+            state.intersect_from(stack_mask);
+            if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, locs, d); }
+        }
+        _ => if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, locs, d); },
+    }
+    false
+}
+
+fn compute_block_out(blk: &BasicBlock, in_states: &[BitSet], n_bits: usize) -> BitSet {
+    if blk.succs.is_empty() { return BitSet::new(n_bits, false); }
+    let mut out = BitSet::new(n_bits, true);
+    for &s in &blk.succs { out.intersect_from(&in_states[s]); }
+    out
+}
+
+pub(super) fn dse_cfg_backward(insts: &[Inst], blocks: &[BasicBlock], mem: &FuncMemInfo, dead: &mut [bool]) {
+    let (locs, loc_map, stack_mask) = collect_locs(insts, mem);
+    if locs.is_empty() { return; }
+    let n_bits = locs.len();
+    let mut in_states: Vec<BitSet> = (0..blocks.len()).map(|_| BitSet::new(n_bits, true)).collect();
+    for _ in 0..64 {
+        let mut changed = false;
+        for (bi, blk) in blocks.iter().enumerate().rev() {
+            let mut state = compute_block_out(blk, &in_states, n_bits);
+            for (i, ins) in insts.iter().enumerate().take(blk.end).skip(blk.start).rev() {
+                if !dead[i] { step_backward(ins, &mut state, &locs, &loc_map, &stack_mask, mem); }
+            }
+            if state.words != in_states[bi].words { in_states[bi] = state; changed = true; }
+        }
+        if !changed { break; }
+    }
+    for blk in blocks {
+        let mut state = compute_block_out(blk, &in_states, n_bits);
+        for (i, ins) in insts.iter().enumerate().take(blk.end).skip(blk.start).rev() {
+            if !dead[i] && step_backward(ins, &mut state, &locs, &loc_map, &stack_mask, mem) {
+                dead[i] = true;
+            }
+        }
+    }
+}

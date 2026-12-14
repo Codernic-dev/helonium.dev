@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::stack_alias::{is_non_escaped_addr, ptrs_may_alias, StackAliasInfo};
 use crate::ir::{Inst, IrBinOp, VReg};
 use std::collections::HashMap;
 
@@ -18,7 +19,7 @@ pub struct GvnState {
     pub consts: HashMap<VReg, i64>,
     pub copies: HashMap<VReg, VReg>,
     pub cse: HashMap<GvnKey, VReg>,
-    pub mem: HashMap<(VReg, i32), VReg>,
+    pub mem: HashMap<(VReg, i64), VReg>,
     pub add_off: HashMap<VReg, (VReg, i64)>,
     pub mul_fac: HashMap<VReg, (VReg, i64)>,
 }
@@ -121,8 +122,37 @@ impl GvnState {
         self.mul_fac.retain(|&k, &mut (b, _)| k != v && b != v);
     }
 
-    pub fn kill_memory(&mut self) {
-        self.mem.clear();
-        self.cse.retain(|k, _| !matches!(k, GvnKey::Load64(_, _) | GvnKey::LoadElem(_, _, _)));
+    pub fn resolve_addr(&self, addr: VReg, offset: i32) -> (VReg, i64) {
+        let mut base = addr;
+        let mut off = offset as i64;
+        for _ in 0..8 {
+            if let Some(&(b, c)) = self.add_off.get(&base) {
+                base = b;
+                off = off.wrapping_add(c);
+            } else {
+                break;
+            }
+        }
+        (self.resolve(base), off)
+    }
+
+    pub fn kill_aliasing_mem(&mut self, base: VReg, off: i64, alias: &StackAliasInfo) {
+        self.mem.retain(|&(kb, ko), _| !ptrs_may_alias(kb, ko, base, off, alias));
+        self.cse.retain(|k, _| match k {
+            GvnKey::Load64(a, o) => !ptrs_may_alias(*a, *o as i64, base, off, alias),
+            GvnKey::LoadElem(p, _, _) => {
+                is_non_escaped_addr(base, alias).is_some() || is_non_escaped_addr(*p, alias).is_some()
+            }
+            _ => true,
+        });
+    }
+
+    pub fn kill_opaque_mem(&mut self, alias: &StackAliasInfo) {
+        self.mem.retain(|&(kb, _), _| is_non_escaped_addr(kb, alias).is_some());
+        self.cse.retain(|k, _| match k {
+            GvnKey::Load64(a, _) => is_non_escaped_addr(*a, alias).is_some(),
+            GvnKey::LoadElem(_, _, _) => false,
+            _ => true,
+        });
     }
 }

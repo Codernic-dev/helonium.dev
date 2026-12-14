@@ -2,22 +2,24 @@
 
 use super::cfg::{build_blocks, inst_def, BasicBlock};
 use super::licm_mem::{build_func_mem_info, FuncMemInfo};
+use super::stack_alias::{canon_stack_addr, is_non_escaped_addr, ptrs_may_alias};
 use crate::ir::{Inst, IrFunc, VReg};
 use std::collections::HashMap;
 
 fn is_non_escaped(v: VReg, mem: &FuncMemInfo) -> bool {
-    mem.stack_slots.get(&v).is_some_and(|off| !mem.escaped_slots.contains(off))
+    is_non_escaped_addr(v, &mem.alias).is_some()
 }
 
 fn may_alias(a1: VReg, o1: i32, a2: VReg, o2: i32, mem: &FuncMemInfo) -> bool {
-    if a1 == a2 { return (o1 - o2).abs() < 8; }
-    match (mem.stack_slots.get(&a1), mem.stack_slots.get(&a2)) {
-        (Some(&b1), Some(&b2)) if b1 == b2 => (o1 - o2).abs() < 8,
-        (Some(_), Some(_)) => true,
-        (Some(_), None) => !is_non_escaped(a1, mem),
-        (None, Some(_)) => !is_non_escaped(a2, mem),
-        (None, None) => true,
-    }
+    ptrs_may_alias(a1, o1 as i64, a2, o2 as i64, &mem.alias)
+}
+
+fn same_loc(a1: VReg, o1: i32, a2: VReg, o2: i32, mem: &FuncMemInfo) -> bool {
+    if a1 == a2 && o1 == o2 { return true; }
+    matches!(
+        (canon_stack_addr(a1, o1 as i64, &mem.alias), canon_stack_addr(a2, o2 as i64, &mem.alias)),
+        (Some(k1), Some(k2)) if k1 == k2
+    )
 }
 
 fn dse_block_backward(insts: &[Inst], blk: &BasicBlock, mem: &FuncMemInfo, dead: &mut [bool]) {
@@ -26,7 +28,7 @@ fn dse_block_backward(insts: &[Inst], blk: &BasicBlock, mem: &FuncMemInfo, dead:
         if dead[i] { continue; }
         match insts[i] {
             Inst::Store64 { addr, offset, .. } => {
-                if overwritten.iter().any(|&(a, o)| a == addr && o == offset) {
+                if overwritten.iter().any(|&(a, o)| same_loc(a, o, addr, offset, mem)) {
                     dead[i] = true;
                 } else {
                     overwritten.push((addr, offset));
@@ -58,7 +60,8 @@ fn dse_block_forward(insts: &[Inst], blk: &BasicBlock, mem: &FuncMemInfo, dead: 
         if dead[i] { continue; }
         match *inst {
             Inst::Store64 { src, addr, offset } => {
-                if known.get(&(addr, offset)) == Some(&src) {
+                let redundant = known.iter().any(|(&(ka, ko), &kv)| kv == src && same_loc(ka, ko, addr, offset, mem));
+                if redundant {
                     dead[i] = true;
                 } else {
                     known.retain(|&(ka, ko), _| !may_alias(ka, ko, addr, offset, mem));
@@ -98,6 +101,7 @@ pub fn eliminate_dead_stores(func: &mut IrFunc) {
         dse_block_forward(&func.insts, blk, &mem, &mut dead);
         dse_block_backward(&func.insts, blk, &mem, &mut dead);
     }
+    super::dse_cfg::dse_cfg_backward(&func.insts, &blocks, &mem, &mut dead);
     if dead.iter().any(|&d| d) {
         let mut idx = 0usize;
         func.insts.retain(|_| {

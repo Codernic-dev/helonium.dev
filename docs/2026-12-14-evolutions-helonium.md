@@ -854,3 +854,98 @@ Converged all Cycle 11 verified improvements (`Scalar Replacement of Aggregates 
 - Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT` guard-page, `__clear_cache`, and `JOB_OBJECT` runtime verification.
 - Explore cross-block / loop-level dead store elimination or loop-invariant store sinking in `src/ir/opt/`.
 - Explore cross-block / inter-procedural escape analysis or aggregate copy elision (`StackAddr` slice/field forwarding) in `src/ir/opt/`.
+
+---
+
+## 23. Cycle 12 (`explore`) — Global CFG DSE, Loop Store Sinking, `StackAddr + BinOp` Escape Refinement & Dominator Store-to-Load Forwarding
+
+### Parallel Breakthrough Probes Conducted
+
+1. **IR Global DSE & Loop-Invariant Store Sinking Probe (`src/ir/opt/`)**:
+   - Implemented `src/ir/opt/dse_cfg.rs` (`152` LOC): backward MUST-overwritten dataflow fixed-point over `BasicBlock`s using a compact `BitSet` (`Vec<u64>`) over canonical `LocKey::Stack(root, eff)` (for non-escaped `StackAddr`s) and `LocKey::Ptr(vreg, off)`, eliminating stores overwritten on all paths or never read before `Ret`/`Exit`.
+   - Implemented `src/ir/opt/licm_sink.rs` (`132` LOC): `sink_loop_stores` identifies inner loops with a unique dedicated exit (`find_unique_dedicated_exit`) and sinks header-unconditional loop-invariant `Store64`s (with no aliasing loads/stores/calls in the loop) out to the loop exit.
+   - Added `tests/v37_ir_global_dse_sink_tests.rs` (`190` LOC): unit tests for cross-block stack/pointer DSE, loop-invariant store sinking + negative alias test, E2E JIT test, and `--release` benchmark.
+
+2. **IR Aggregate Copy Elision, Escape Refinement & Dominator Store-to-Load Forwarding Probe (`src/ir/opt/`)**:
+   - Implemented `src/ir/opt/stack_alias.rs` (`164` LOC): tracks `(root_base, cur_offset)` across `StackAddr`, `Mov`, and `BinOp::Add/Sub` with single-def `ConstInt`s, resolving struct/tuple field pointer arithmetic without marking the `StackAddr` escaped.
+   - Updated `src/ir/opt/sroa.rs` (`141` LOC), `src/ir/opt/licm_mem.rs` (`129` LOC), and `src/ir/opt/dse.rs` (`113` LOC) to use `StackAliasInfo` (`canon_stack_addr` / `ptrs_may_alias`), scalarizing `StackAddr + BinOp::Add/Sub` fields and eliding dead address arithmetic.
+   - Updated `src/ir/opt/gvn_state.rs` (`158` LOC) and `src/ir/opt/gvn_iv.rs` (`143` LOC) with `resolve_addr`, `kill_aliasing_mem`, and `kill_opaque_mem` so non-escaped `StackAddr` stores survive `Call`/`RtCall` and forward across dominated single-predecessor blocks.
+   - Added `tests/v37_ir_copy_elision_tests.rs` (`189` LOC): unit tests for `StackAddr + BinOp::Add` SROA, dominator store-to-load forwarding, LICM field-load hoisting, DSE alias elimination, E2E JIT nested struct-in-loop test, and `--release` benchmark.
+
+3. **JIT Provenance, Seccomp/Sandbox Isolation & Multi-OS Parity Audit Probe**:
+   - Audited `src/codegen/jit/{ffi,pages,mod,stitching}.rs`, `src/rt/plugin_capsule*.rs`, `src/rt/plugin_os_sandbox*.rs`, and `src/rt/plugin_os_worker.rs` against `../protocols`.
+   - Identified an IPC channel sharing gap: `spawn_isolated_worker` uses `stdout` (`fd 1`) as the binary reply IPC pipe, and `run_sandbox_worker_main` does not detach `fd 1` or call `set_suppress_jit_stdout(true)` when `cap_mask != 0`. Prototyping `dup2(2, 1)` + `set_suppress_jit_stdout(true)` broke `tests/v29_worker_ipc_tests.rs::isolated_worker_stdout_flood_is_capped_and_does_not_deadlock`, which explicitly tests that `println` floods `fd 1` and triggers a `decode_worker_reply` trap. Recorded for next-cycle resolution (dedicated IPC fd/pipe or test contract update).
+
+### Post-Edit Verification
+
+- `cargo clippy --all-targets -- -D warnings`: `0` warnings.
+- `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet`: all suites passed (`0` failed, `0` ignored).
+- `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v32_ir_licm_strength_tests --test v34_ir_loop_load_iv_tests --test v35_ir_post_bce_licm_tests --test v36_ir_sroa_dse_tests --test v37_ir_copy_elision_tests --test v37_ir_global_dse_sink_tests -- --nocapture`:
+  - `BENCH_V32`: `opt_50x_us=38675 total_insts=1600->1216 loop_insts=1152->768 muls=192->0` (`4` passed)
+  - `BENCH_V34`: `opt_50x_us=33241 total_insts=608->544 loop_insts=352->288 funcs_with_loop_loads=0` (`5` passed)
+  - `BENCH_V35`: `opt_50x_us=34091 total_insts=832->576 loop_insts=608->352 funcs_with_loop_loads=0` (`4` passed)
+  - `BENCH_V36`: `opt_50x_us=32831 total_insts=768->544 mem_ops=320->0 stack_bytes=768->0` (`5` passed)
+  - `BENCH_V37_COPY`: `opt_50x_us=33038 total_insts=640->192 (-70.0%) mem_ops=352->0 (-100%) stack_bytes=1024->0 (-100%)` (`6` passed)
+  - `BENCH_V37_DSE`: `opt_50x_us=34347 total_insts=736->544 (-26.1%) stores=128->0 (-100%)` (`5` passed)
+- Cross-checks: `x86_64-pc-windows-gnu --all-targets` (`0` errors, `0` warnings), `x86_64-pc-windows-msvc --lib --bins` (`0` errors, `0` warnings), `HELO_SKIP_METAL_SHIMS=1 x86_64-apple-darwin --lib --bins` (`0` errors, `0` warnings).
+- `codernic-pirsig-audit --json src/ir/opt/`: `24 / 24` passing (`0` violations).
+- `codernic-pirsig-audit --json tests/`: `86 / 86` passing (`0` violations).
+
+### Dead-Ends Recorded (Cycle 12)
+
+- Redirecting `fd 1` / suppressing `helo_rt_stdout_write` inside `run_sandbox_worker_main` without changing the IPC pipe fd breaks `tests/v29_worker_ipc_tests.rs::isolated_worker_stdout_flood_is_capped_and_does_not_deadlock`; requires a dedicated IPC pipe fd (`fd 3`) or updating the `v29` test contract.
+- Join blocks with `preds.len() > 1` in `GvnState::inherit_join` still drop `mem` to remain sound across backedges and multi-branch merges.
+
+### Next-Cycle Recommendations & Targets
+
+- Converge and commit Cycle 12 verified changes (`stack_alias.rs`, `dse_cfg.rs`, `licm_sink.rs`, `sroa.rs`, `licm_mem.rs`, `licm.rs`, `dse.rs`, `gvn_state.rs`, `gvn_iv.rs`, `mod.rs`, `tests/v37_*`) onto `main`.
+- Decouple worker IPC reply channel from `stdout` (`fd 1`) using a dedicated pipe fd so `cap_mask != 0` isolated plugins cannot write into the binary IPC stream.
+- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT` guard-page, `__clear_cache`, and `JOB_OBJECT` runtime verification.
+
+---
+
+## 24. Cycle 12 (`converge`) — Verified Gate & Mainline Integration
+
+### Summary & Post-Edit Verification
+
+Converged all Cycle 12 verified IR optimizer improvements (`StackAddr + BinOp` Escape Refinement & Aggregate Copy Elision via `stack_alias.rs`, Dominator Store-to-Load Forwarding in `gvn_state.rs`/`gvn_iv.rs`, Global CFG Backward DSE in `dse_cfg.rs`, and Loop-Invariant Store Sinking in `licm_sink.rs`) onto `main`. All new and modified IR and test files satisfy Pirsig AST bounds (`<= 200` LOC/file, `<= 40` LOC/fn, `0` violations).
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `337` passed (`99` result blocks), `0` failed, `0` ignored |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v32_ir_licm_strength_tests --test v33_ir_gvn_iv_tests --test v34_ir_loop_load_iv_tests --test v35_ir_post_bce_licm_tests --test v36_ir_sroa_dse_tests --test v37_ir_copy_elision_tests --test v37_ir_global_dse_sink_tests --test v29_plugin_hostile_sandbox_tests --test v29_worker_ipc_tests --test v33_sandbox_provenance_tests --test v34_sandbox_wx_landlock_tests -- --nocapture` | `52` passed (`8 + 4 + 4 + 4 + 4 + 5 + 3 + 4 + 5 + 6 + 5`), `0` failed (`BENCH_V32 opt_50x_us=37890 total_insts=1600->1216 loop_insts=1152->768 muls=192->0`; `BENCH_V34 opt_50x_us=32949 total_insts=608->544 loop_insts=352->288 funcs_with_loop_loads=0`; `BENCH_V35 opt_50x_us=35245 total_insts=832->576 loop_insts=608->352 funcs_with_loop_loads=0`; `BENCH_V36 opt_50x_us=33578 total_insts=768->544 mem_ops=320->0 stack_bytes=768->0`; `BENCH_V37_COPY opt_50x_us=32204 total_insts=640->192 mem_ops=352->0 stack_bytes=1024->0`; `BENCH_V37_DSE opt_50x_us=33963 total_insts=736->544 stores=128->0`) |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
+| `cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings (`HELO_SKIP_METAL_SHIMS=1` skips Metal shim compilation on Linux) |
+| `codernic-pirsig-audit --json src/ir/opt/` | `24 / 24` passing (`0` violations) |
+| `codernic-pirsig-audit --json tests/` | `86 / 86` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/` | `571 / 588` passing (`145` pre-existing OS/FFI/Metal violations; `0` violations in `src/ir/opt/` and `tests/`) |
+
+### File Size & AST Compliance (Cycle 12 Modified/Added Files)
+
+- `src/ir/opt/dse.rs`: `113` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/dse_cfg.rs`: `152` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/gvn_iv.rs`: `143` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/gvn_state.rs`: `158` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/licm.rs`: `174` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/licm_mem.rs`: `129` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/licm_sink.rs`: `132` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/mod.rs`: `83` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/sroa.rs`: `141` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/stack_alias.rs`: `164` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `tests/v37_ir_copy_elision_tests.rs`: `189` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `tests/v37_ir_global_dse_sink_tests.rs`: `190` LOC (`<= 200` LOC, `0` Pirsig violations)
+
+### Dead-Ends & Remaining Gaps
+
+- Redirecting `fd 1` / suppressing `helo_rt_stdout_write` inside `run_sandbox_worker_main` without changing the IPC pipe fd breaks `tests/v29_worker_ipc_tests.rs::isolated_worker_stdout_flood_is_capped_and_does_not_deadlock`; decoupling requires a dedicated IPC pipe fd (`fd 3`) in `src/rt/plugin_os_worker.rs` and `src/rt/plugin_os_sandbox.rs`.
+- Join blocks with `preds.len() > 1` in `GvnState::inherit_join` still drop `mem` to remain sound across backedges and multi-branch merges.
+- `aarch64-unknown-linux-gnu` and `aarch64-apple-darwin` target crates are not installed on this x86_64 Linux host, requiring native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime execution.
+
+### Next-Cycle Recommendations & Targets
+
+- Decouple worker IPC reply channel from `stdout` (`fd 1`) using a dedicated pipe fd (`fd 3`) in `src/rt/plugin_os_worker.rs` and `src/rt/plugin_os_sandbox.rs` so `cap_mask != 0` isolated plugins cannot write into the binary IPC stream.
+- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT` guard-page, `__clear_cache`, and `JOB_OBJECT` runtime verification.
+- Explore sound post-dominator / merge-preserving memory-state intersection across multi-predecessor join blocks in `src/ir/opt/gvn_state.rs` or inter-procedural read-only pointer argument attribute inference in `src/ir/opt/`.
+
