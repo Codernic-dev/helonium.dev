@@ -16,13 +16,29 @@ pub(super) struct SockFprog {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct LandlockRulesetAttr {
     pub(super) handled_access_fs: u64,
+    pub(super) handled_access_net: u64,
 }
 
 pub(super) const SYS_LANDLOCK_CREATE_RULESET: std::ffi::c_long = 444;
 pub(super) const SYS_LANDLOCK_RESTRICT_SELF: std::ffi::c_long = 446;
+pub(super) const LANDLOCK_CREATE_RULESET_VERSION: usize = 1;
 pub(super) const LANDLOCK_ACCESS_FS_ALL_V1: u64 = 0x1fff;
+pub(super) const LANDLOCK_ACCESS_FS_REFER: u64 = 1 << 13;
+pub(super) const LANDLOCK_ACCESS_FS_TRUNCATE: u64 = 1 << 14;
+pub(super) const LANDLOCK_ACCESS_FS_IOCTL_DEV: u64 = 1 << 15;
+pub(super) const LANDLOCK_ACCESS_NET_ALL_V4: u64 = 0x3;
+
+pub(super) fn landlock_ruleset_attr_for_abi(abi: std::ffi::c_long) -> (LandlockRulesetAttr, usize) {
+    let mut fs = LANDLOCK_ACCESS_FS_ALL_V1;
+    if abi >= 2 { fs |= LANDLOCK_ACCESS_FS_REFER; }
+    if abi >= 3 { fs |= LANDLOCK_ACCESS_FS_TRUNCATE; }
+    if abi >= 5 { fs |= LANDLOCK_ACCESS_FS_IOCTL_DEV; }
+    let (net, size) = if abi >= 4 { (LANDLOCK_ACCESS_NET_ALL_V4, 16usize) } else { (0u64, 8usize) };
+    (LandlockRulesetAttr { handled_access_fs: fs, handled_access_net: net }, size)
+}
 
 pub(super) fn is_landlock_unsupported(errno: Option<i32>) -> bool {
     const ENOSYS: i32 = 38;
@@ -83,7 +99,7 @@ pub(super) fn build_seccomp_bpf_for(arch: u32, mmap_nr: u32, block_x32: bool, al
         bpf.extend_from_slice(&[
             SockFilter { code: 0x15, jt: 0, jf: 8, k: mmap_nr },
             SockFilter { code: 0x20, jt: 0, jf: 0, k: 32 },
-            SockFilter { code: 0x54, jt: 0, jf: 0, k: 0x4 },
+            SockFilter { code: 0x54, jt: 0, jf: 0, k: !0x3u32 },
             SockFilter { code: 0x15, jt: 0, jf: 4, k: 0 },
             SockFilter { code: 0x20, jt: 0, jf: 0, k: 40 },
             SockFilter { code: 0x54, jt: 0, jf: 0, k: MAP_FLAGS_MASK },
@@ -103,7 +119,24 @@ pub(super) fn build_seccomp_bpf_for(arch: u32, mmap_nr: u32, block_x32: bool, al
 
 #[cfg(test)]
 mod tests {
-    use super::{build_seccomp_bpf, build_seccomp_bpf_for, is_landlock_unsupported, AARCH64_CFG, X86_64_CFG};
+    use super::{
+        build_seccomp_bpf, build_seccomp_bpf_for, is_landlock_unsupported,
+        landlock_ruleset_attr_for_abi, AARCH64_CFG, X86_64_CFG,
+    };
+
+    #[test]
+    fn landlock_ruleset_attr_scales_across_abi_v1_to_v5() {
+        let (a1, s1) = landlock_ruleset_attr_for_abi(1);
+        assert_eq!((a1.handled_access_fs, a1.handled_access_net, s1), (0x1fff, 0, 8));
+        let (a2, s2) = landlock_ruleset_attr_for_abi(2);
+        assert_eq!((a2.handled_access_fs, a2.handled_access_net, s2), (0x3fff, 0, 8));
+        let (a3, s3) = landlock_ruleset_attr_for_abi(3);
+        assert_eq!((a3.handled_access_fs, a3.handled_access_net, s3), (0x7fff, 0, 8));
+        let (a4, s4) = landlock_ruleset_attr_for_abi(4);
+        assert_eq!((a4.handled_access_fs, a4.handled_access_net, s4), (0x7fff, 0x3, 16));
+        let (a5, s5) = landlock_ruleset_attr_for_abi(5);
+        assert_eq!((a5.handled_access_fs, a5.handled_access_net, s5), (0xffff, 0x3, 16));
+    }
 
     #[test]
     fn seccomp_allowlist_excludes_wx_and_dangerous_syscalls() {
@@ -121,6 +154,7 @@ mod tests {
         assert!(x86_bpf.iter().any(|f| f.k == 0x4000_0000));
         assert!(arm_bpf.iter().any(|f| f.k == 0xc000_00b7));
         assert!(arm_bpf.iter().any(|f| f.k == 0x10_0033));
+        assert!(x86_bpf.iter().any(|f| f.k == !0x3u32));
         assert!(!build_seccomp_bpf().is_empty());
         assert!(is_landlock_unsupported(Some(38)));
         assert!(is_landlock_unsupported(Some(95)));

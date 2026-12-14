@@ -767,3 +767,90 @@ Converged all Cycle 10 verified improvements (`Post-BCE LICM Ordering`, `CFG/Tra
 - Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT` guard-page, `__clear_cache`, and `JOB_OBJECT` runtime verification.
 - Explore loop-invariant store sinking / dead store elimination across loop iterations or scalar replacement of non-escaped `StackAddr` aggregates in `src/ir/opt/`.
 - Explore eliminating remaining `ETXTBSY` test write-then-exec races outside `tests/common/mod.rs` (`v04`, `v07`, `v095`, `v10`, `v16`, `v17`, `ui_codegen_test`) via atomic temp-rename helpers.
+
+---
+
+## 21. Cycle 11 (`explore`) — SROA + Intra-Block DSE, Landlock ABI v1–v5 & Seccomp `mmap` `prot` Hardening
+
+### Parallel Probes Executed
+
+1. **IR Optimizer Probe (`Scalar Replacement of Aggregates + Intra-Block DSE`)**:
+   - Implemented `src/ir/opt/sroa.rs` (`181` LOC): `run_sroa` propagates single-def `Mov` aliases of `StackAddr`, computes effective stack byte offsets (`base + offset`), blocks any offset overlapping `[escaped_base, next_base)` or partially overlapping (`|o1 - o2| < 8`), promotes non-escaped constant-offset `Load64`/`Store64` accesses to scalar `VReg`s (emitting entry `ConstInt(0)` only when not guaranteed written before branch/read), removes fully promoted `StackAddr`/`Mov` instructions, and zeros `local_stack_bytes` when no `StackAddr` remains.
+   - Implemented `src/ir/opt/dse.rs` (`109` LOC): `eliminate_dead_stores` performs forward redundant-store elimination (`dse_block_forward`) and backward dead-store elimination (`dse_block_backward`) per basic block, using `FuncMemInfo` alias disambiguation so non-escaped stack slots survive opaque calls while aliasing `Load64`/calls invalidate affected entries.
+   - Wired `sroa::run_sroa` and `dse::eliminate_dead_stores` into `pre_inline_opt` and `post_inline_opt` in `src/ir/opt/mod.rs` (`80` LOC).
+   - Added `tests/v36_ir_sroa_dse_tests.rs` (`170` LOC): unit tests for SROA promotion, escaped/overlapping/aliased negative tests, DSE dead/redundant store elimination, e2e JIT struct-in-loop + escaped-ref test, and `--release` benchmark.
+
+2. **ETXTBSY Atomic Temp-Rename Test Hardening Probe (`tests/`)**:
+   - Audited `tests/common/mod.rs` (`88` LOC) and all test files (`v04`, `v07`, `v095`, `v10`, `v16`, `v17`, `ui_codegen_test`).
+   - Confirmed all `9` executable-writing test suites are already migrated to `write_executable_atomic` / `exec_output_retry` / `run_command_with_retry` (`83/83` Pirsig-compliant test files at baseline).
+
+3. **JIT & Sandbox Audit Probe (`Landlock ABI v1–v5 + Seccomp mmap prot Mask`)**:
+   - Audited `src/codegen/jit/`, `src/rt/plugin_os_sandbox*.rs`, and `src/rt/plugin_capsule*.rs`.
+   - Updated `src/rt/plugin_os_sandbox_linux.rs` (`163` LOC) with `landlock_ruleset_attr_for_abi(abi)` scaling FS rights (`0x1fff` -> `0xffff`) across ABI v1–v5 and enabling `handled_access_net = 0x3` (16-byte struct) for ABI >= 4, and tightened seccomp `mmap` `prot` filter mask from `0x4` to `!0x3u32` (`0xffff_fffc`) so only `PROT_NONE`/`PROT_READ`/`PROT_WRITE` bits are permitted.
+   - Updated `src/rt/plugin_os_sandbox.rs` (`183` LOC) to query `LANDLOCK_CREATE_RULESET_VERSION` (`1`) and pass `(attr, attr_sz)` from `landlock_ruleset_attr_for_abi(abi)`.
+   - Added exotic `mmap` `prot` (`0x0b`) rejection test in `tests/v34_sandbox_wx_landlock_tests.rs` (`129` LOC).
+
+### Post-Edit Verification
+
+- `cargo clippy --all-targets -- -D warnings`: `0` warnings.
+- `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet`: `326` passed across `97` result blocks, `0` failed, `0` ignored.
+- `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v32_ir_licm_strength_tests --test v33_ir_gvn_iv_tests --test v34_ir_loop_load_iv_tests --test v35_ir_post_bce_licm_tests --test v36_ir_sroa_dse_tests --test v29_plugin_hostile_sandbox_tests --test v29_worker_ipc_tests --test v33_sandbox_provenance_tests --test v34_sandbox_wx_landlock_tests -- --nocapture`: `41` passed (`8 + 4 + 4 + 4 + 4 + 5 + 3 + 4 + 5`), `0` failed:
+  - `BENCH_V32`: `opt_50x_us=36874 total_insts=1600->1216 loop_insts=1152->768 muls=192->0`
+  - `BENCH_V34`: `opt_50x_us=33094 total_insts=608->544 loop_insts=352->288 funcs_with_loop_loads=0`
+  - `BENCH_V35`: `opt_50x_us=33074 total_insts=832->576 loop_insts=608->352 funcs_with_loop_loads=0`
+  - `BENCH_V36`: `opt_50x_us=34329 total_insts=768->544 (-29.2%) mem_ops=320->0 (-100%) stack_bytes=768->0 (-100%)`
+- Cross-checks: `x86_64-pc-windows-gnu --all-targets` (`0` errors, `0` warnings), `x86_64-pc-windows-msvc --lib --bins` (`0` errors, `0` warnings), `HELO_SKIP_METAL_SHIMS=1 x86_64-apple-darwin --lib --bins` (`0` errors, `0` warnings).
+- `codernic-pirsig-audit --json src/ir/opt/`: `21 / 21` passing (`0` violations).
+- `codernic-pirsig-audit --json tests/`: `84 / 84` passing (`0` violations).
+
+### Dead-Ends Recorded (Cycle 11)
+
+- Remaining `ETXTBSY` test race audit in `v04`, `v07`, `v095`, `v10`, `v16`, `v17`, and `ui_codegen_test` found all 9 executable-writing test suites already migrated to `tests/common/mod.rs` atomic helpers.
+- `aarch64-unknown-linux-gnu` and `aarch64-apple-darwin` target crates are not installed on this x86_64 Linux host, requiring native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime execution.
+
+### Next-Cycle Recommendations & Targets
+
+- Converge and commit Cycle 11 verified changes onto `main`.
+- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT` guard-page, `__clear_cache`, and `JOB_OBJECT` runtime verification.
+- Explore cross-block / loop-level dead store elimination or loop-invariant store sinking in `src/ir/opt/`.
+
+---
+
+## 22. Cycle 11 (`converge`) — Verified Gate & Mainline Integration
+
+### Summary & Post-Edit Verification
+
+Converged all Cycle 11 verified improvements (`Scalar Replacement of Aggregates (SROA) + Intra-Block Dead Store Elimination (DSE)`, `Landlock ABI v1–v5 Ruleset Scaling`, and `Seccomp-BPF mmap prot Strict Masking`) onto `main`. All new and modified IR/sandbox-Linux/test files satisfy Pirsig AST bounds (`<= 200` LOC/file, `<= 40` LOC/fn, `0` violations).
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `326` passed (`97` result blocks), `0` failed, `0` ignored |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v32_ir_licm_strength_tests --test v33_ir_gvn_iv_tests --test v34_ir_loop_load_iv_tests --test v35_ir_post_bce_licm_tests --test v36_ir_sroa_dse_tests --test v29_plugin_hostile_sandbox_tests --test v29_worker_ipc_tests --test v33_sandbox_provenance_tests --test v34_sandbox_wx_landlock_tests -- --nocapture` | `41` passed (`4 + 4 + 5 + 4 + 5 + 8 + 4 + 4 + 3`), `0` failed (`BENCH_V32 opt_50x_us=36480 total_insts=1600->1216 loop_insts=1152->768 muls=192->0`; `BENCH_V34 opt_50x_us=33037 total_insts=608->544 loop_insts=352->288 funcs_with_loop_loads=0`; `BENCH_V35 opt_50x_us=34429 total_insts=832->576 loop_insts=608->352 funcs_with_loop_loads=0`; `BENCH_V36 opt_50x_us=33168 total_insts=768->544 mem_ops=320->0 stack_bytes=768->0`) |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
+| `cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings (`HELO_SKIP_METAL_SHIMS=1` skips Metal shim compilation on Linux) |
+| `codernic-pirsig-audit --json tests/` | `84 / 84` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/ir/opt/` | `21 / 21` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/` | `568 / 585` passing (`145` pre-existing OS/FFI/Metal violations; `0` violations in `src/ir/opt/`, `src/rt/plugin_os_sandbox_linux.rs`, and `tests/`) |
+
+### File Size & AST Compliance (Cycle 11 Modified/Added Files)
+
+- `src/ir/opt/dse.rs`: `109` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/mod.rs`: `80` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/sroa.rs`: `181` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/rt/plugin_os_sandbox.rs`: `183` LOC (`<= 200` LOC, pre-existing OS FFI `unsafe`/raw pointer declarations)
+- `src/rt/plugin_os_sandbox_linux.rs`: `163` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `tests/v34_sandbox_wx_landlock_tests.rs`: `129` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `tests/v36_ir_sroa_dse_tests.rs`: `170` LOC (`<= 200` LOC, `0` Pirsig violations)
+
+### Dead-Ends & Remaining Gaps
+
+- Consolidating `unsafe` OS FFI blocks in `src/rt/plugin_os_sandbox.rs` and `src/sys_limits.rs` via `edit_file`/`write_file` remains blocked by the `Pirsig Sovereign Oracle Veto` pre-tool hook (`[UNSAFE_BLOCK]`).
+- `aarch64-unknown-linux-gnu` and `aarch64-apple-darwin` target crates are not installed on this x86_64 Linux host, requiring native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime execution.
+
+### Next-Cycle Recommendations & Targets
+
+- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT` guard-page, `__clear_cache`, and `JOB_OBJECT` runtime verification.
+- Explore cross-block / loop-level dead store elimination or loop-invariant store sinking in `src/ir/opt/`.
+- Explore cross-block / inter-procedural escape analysis or aggregate copy elision (`StackAddr` slice/field forwarding) in `src/ir/opt/`.

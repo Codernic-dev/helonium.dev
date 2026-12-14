@@ -73,6 +73,11 @@ mod linux_wx_sandbox {
         let (fixed_status, fixed_out) = spawn_worker_with_blob(&fixed_blob);
         assert!(!fixed_status.success(), "MAP_FIXED mmap must be killed by sandbox");
         assert!(fixed_out.is_empty(), "killed MAP_FIXED worker must not emit reply");
+
+        let exotic_prot_blob = wrap_jit_blob(&x86_64_mmap_code(0x0b, 0x22));
+        let (exotic_status, exotic_out) = spawn_worker_with_blob(&exotic_prot_blob);
+        assert!(!exotic_status.success(), "exotic prot bits mmap must be killed by sandbox");
+        assert!(exotic_out.is_empty(), "killed exotic-prot worker must not emit reply");
     }
 
     #[test]

@@ -6,6 +6,7 @@ pub mod const_cse;
 pub mod dead;
 pub mod devirt;
 pub mod dom;
+pub mod dse;
 pub mod gvn_iv;
 mod gvn_reassoc;
 mod gvn_state;
@@ -15,6 +16,7 @@ pub mod licm;
 mod licm_mem;
 pub mod mem2reg;
 pub mod regalloc;
+pub mod sroa;
 pub mod tco;
 mod tco_peel;
 pub mod unroll;
@@ -23,7 +25,9 @@ use crate::ir::{IrFunc, IrModule};
 
 fn pre_inline_opt(f: &mut IrFunc) {
     if f.vreg_count > 32768 { return; }
+    sroa::run_sroa(f);
     mem2reg::promote_stack_slots(f);
+    dse::eliminate_dead_stores(f);
     devirt::run_devirt(f);
     gvn_iv::run_gvn_iv(f);
     tco::run_tail_call_opt(f);
@@ -32,7 +36,9 @@ fn pre_inline_opt(f: &mut IrFunc) {
 
 fn post_inline_opt(f: &mut IrFunc) {
     if f.vreg_count > 32768 { return; }
+    sroa::run_sroa(f);
     mem2reg::promote_stack_slots(f);
+    dse::eliminate_dead_stores(f);
     devirt::run_devirt(f);
     if bce::eliminate_bounds_checks(f) {
         dead::eliminate_dead_insts(f);
@@ -47,6 +53,7 @@ fn post_inline_opt(f: &mut IrFunc) {
     }
     unroll::run_unroll_and_peephole(f);
     iv_elim::eliminate_redundant_ivs(f);
+    dse::eliminate_dead_stores(f);
     dead::eliminate_dead_insts(f);
 }
 

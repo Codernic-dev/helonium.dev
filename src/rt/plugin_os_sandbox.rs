@@ -90,15 +90,20 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     unsafe {
         if prctl(4, 0, 0, 0, 0) != 0 { return Err("prctl(PR_SET_DUMPABLE) failed".into()); }
         if prctl(38, 1, 0, 0, 0) != 0 { return Err("prctl(NO_NEW_PRIVS) failed".into()); }
-        let attr = linux::LandlockRulesetAttr { handled_access_fs: linux::LANDLOCK_ACCESS_FS_ALL_V1 };
-        let fd = syscall(linux::SYS_LANDLOCK_CREATE_RULESET, std::ptr::addr_of!(attr) as usize, 8usize, 0usize);
-        if fd >= 0 {
-            let rc = syscall(linux::SYS_LANDLOCK_RESTRICT_SELF, fd, 0usize);
-            let err = std::io::Error::last_os_error();
-            let _ = close(fd as i32);
-            if rc != 0 { return Err(format!("SandboxError: landlock_restrict_self failed: {err}")); }
+        let abi = syscall(linux::SYS_LANDLOCK_CREATE_RULESET, 0usize, 0usize, linux::LANDLOCK_CREATE_RULESET_VERSION);
+        if abi >= 1 {
+            let (attr, attr_sz) = linux::landlock_ruleset_attr_for_abi(abi);
+            let fd = syscall(linux::SYS_LANDLOCK_CREATE_RULESET, std::ptr::addr_of!(attr) as usize, attr_sz, 0usize);
+            if fd >= 0 {
+                let rc = syscall(linux::SYS_LANDLOCK_RESTRICT_SELF, fd, 0usize);
+                let err = std::io::Error::last_os_error();
+                let _ = close(fd as i32);
+                if rc != 0 { return Err(format!("SandboxError: landlock_restrict_self failed: {err}")); }
+            } else if !linux::is_landlock_unsupported(std::io::Error::last_os_error().raw_os_error()) {
+                return Err(format!("SandboxError: landlock_create_ruleset failed: {}", std::io::Error::last_os_error()));
+            }
         } else if !linux::is_landlock_unsupported(std::io::Error::last_os_error().raw_os_error()) {
-            return Err(format!("SandboxError: landlock_create_ruleset failed: {}", std::io::Error::last_os_error()));
+            return Err(format!("SandboxError: landlock_create_ruleset(version) failed: {}", std::io::Error::last_os_error()));
         }
         let _ = prctl(65, 1, 0, 0, 0);
         if prctl(22, 2, std::ptr::addr_of!(prog) as usize, 0, 0) != 0 { return Err("seccomp failed".into()); }
