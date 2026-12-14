@@ -23,7 +23,7 @@ fn apply_rlimits(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     if unsafe { setrlimit(0, &cpu) != 0 || setrlimit(RLIMIT_NOFILE, &nofile) != 0 || setrlimit(4, &zero) != 0 } {
         return Err(format!("SandboxError: setrlimit failed: {}", std::io::Error::last_os_error()));
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if unsafe { setrlimit(1, &zero) } != 0 {
         return Err(format!("SandboxError: setrlimit(RLIMIT_FSIZE) failed: {}", std::io::Error::last_os_error()));
     }
@@ -40,15 +40,17 @@ fn apply_rlimits(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn child_phys_footprint_bytes(pid: u32) -> Option<u64> {
+pub(crate) fn child_phys_footprint_bytes(pid: u32) -> Result<Option<u64>, i32> {
     extern "C" { fn proc_pid_rusage(pid: i32, flavor: i32, buffer: usize) -> i32; }
     let mut info = [0u64; 37];
     let rc = unsafe { proc_pid_rusage(pid as i32, 2, std::ptr::addr_of_mut!(info) as usize) };
-    (rc == 0).then_some(info[9])
+    if rc == 0 { Ok(Some(info[9])) } else {
+        Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(-1))
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn child_phys_footprint_bytes(_pid: u32) -> Option<u64> { None }
+pub(crate) fn child_phys_footprint_bytes(_pid: u32) -> Result<Option<u64>, i32> { Ok(None) }
 
 #[cfg(target_os = "macos")]
 fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {

@@ -39,20 +39,36 @@ fn encode_worker_req(cap_mask: u32, max_ticks: i64, max_bytes: i64, method: &str
     req
 }
 
+fn evaluate_footprint_sample(sample: Result<Option<u64>, i32>, mem_cap: u64, probe_failures: &mut u32) -> Result<(), String> {
+    match sample {
+        Ok(Some(fp)) if fp > mem_cap => Err("SandboxKilled: worker physical memory limit exceeded".into()),
+        Ok(_) => { *probe_failures = 0; Ok(()) }
+        Err(errno) => {
+            *probe_failures += 1;
+            if *probe_failures >= 3 {
+                Err(format!("SandboxError: macOS footprint probe failed (errno {errno})"))
+            } else { Ok(()) }
+        }
+    }
+}
+
 fn wait_with_deadline(child: &mut Child, max_ticks: i64, max_bytes: i64) -> Result<ExitStatus, String> {
     let wall_secs = ((max_ticks.max(1) / 500_000).clamp(2, 30) + 2) as u64;
     let mem_cap = (384u64 * 1024 * 1024).saturating_add((max_bytes.max(0) as u64).clamp(16 * 1024 * 1024, 512 * 1024 * 1024));
     let deadline = Instant::now() + Duration::from_secs(wall_secs);
+    let mut probe_failures = 0u32;
     while Instant::now() < deadline {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) => {
-                if let Some(fp) = crate::rt::plugin_os_sandbox::child_phys_footprint_bytes(child.id()) {
-                    if fp > mem_cap {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err("SandboxKilled: worker physical memory limit exceeded".into());
-                    }
+                let sample = crate::rt::plugin_os_sandbox::child_phys_footprint_bytes(child.id());
+                if sample.is_err() {
+                    if let Ok(Some(status)) = child.try_wait() { return Ok(status); }
+                }
+                if let Err(msg) = evaluate_footprint_sample(sample, mem_cap, &mut probe_failures) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(msg);
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -84,6 +100,18 @@ fn decode_worker_reply(status: ExitStatus, stdout: &[u8]) -> u64 {
     }
 }
 
+fn spawn_isolated_worker(exe: PathBuf) -> std::io::Result<Child> {
+    let mut cmd = Command::new(exe);
+    cmd.env_clear().env("HELO_SANDBOX_WORKER", "1");
+    #[cfg(windows)]
+    for key in ["SystemRoot", "WINDIR"] {
+        if let Some(val) = std::env::var_os(key) {
+            cmd.env(key, val);
+        }
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+}
+
 pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks: i64, max_bytes: i64) -> u64 {
     let Some((blob, cap_mask)) = get_plugin_blob(handle) else { return 0; };
     let Some(exe) = resolve_worker_exe() else {
@@ -91,8 +119,7 @@ pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks
         return 0;
     };
     let req = encode_worker_req(cap_mask, max_ticks, max_bytes, method, &read_bytes_buf(payload_h), &blob);
-    let Ok(mut child) = Command::new(exe).env("HELO_SANDBOX_WORKER", "1")
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+    let Ok(mut child) = spawn_isolated_worker(exe) else {
         plugin_sandbox::set_last_trap("SandboxError: failed to spawn isolated worker".into());
         return 0;
     };
@@ -111,4 +138,23 @@ pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks
     };
     let stdout = out_reader.and_then(|h| h.join().ok()).unwrap_or_default();
     decode_worker_reply(status, &stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::evaluate_footprint_sample;
+    #[test]
+    fn macos_footprint_watchdog_fails_closed_on_persistent_probe_errors() {
+        let mut fails = 0u32;
+        assert!(evaluate_footprint_sample(Err(1), 1024, &mut fails).is_ok());
+        assert_eq!(fails, 1);
+        assert!(evaluate_footprint_sample(Ok(Some(512)), 1024, &mut fails).is_ok());
+        assert_eq!(fails, 0);
+        assert!(evaluate_footprint_sample(Err(22), 1024, &mut fails).is_ok());
+        assert!(evaluate_footprint_sample(Err(22), 1024, &mut fails).is_ok());
+        let err = evaluate_footprint_sample(Err(22), 1024, &mut fails).expect_err("must fail closed");
+        assert!(err.contains("footprint probe failed (errno 22)"), "got: {err}");
+        let oom = evaluate_footprint_sample(Ok(Some(2048)), 1024, &mut fails).expect_err("must enforce cap");
+        assert!(oom.contains("physical memory limit exceeded"), "got: {oom}");
+    }
 }
