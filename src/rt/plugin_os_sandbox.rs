@@ -11,43 +11,38 @@ pub use crate::rt::plugin_os_worker::call_plugin_isolated;
 fn apply_rlimits(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     #[repr(C)]
     struct RLimit { rlim_cur: u64, rlim_max: u64 }
-    extern "C" { fn setrlimit(resource: i32, rlp: *const RLimit) -> i32; }
-    const RLIMIT_CPU: i32 = 0;
+    extern "C" {
+        fn getrlimit(resource: i32, rlp: usize) -> i32;
+        fn setrlimit(resource: i32, rlp: *const RLimit) -> i32;
+    }
     #[cfg(target_os = "macos")]
     const RLIMIT_NOFILE: i32 = 8;
     #[cfg(not(target_os = "macos"))]
     const RLIMIT_NOFILE: i32 = 7;
-    const RLIMIT_CORE: i32 = 4;
     let cpu_secs = ((max_ticks.max(1) / 500_000).clamp(2, 30)) as u64;
     let cpu = RLimit { rlim_cur: cpu_secs, rlim_max: cpu_secs };
     let nofile = RLimit { rlim_cur: 8, rlim_max: 8 };
     let core = RLimit { rlim_cur: 0, rlim_max: 0 };
-    let ok_base = unsafe {
-        setrlimit(RLIMIT_CPU, &cpu) == 0
-            && setrlimit(RLIMIT_NOFILE, &nofile) == 0
-            && setrlimit(RLIMIT_CORE, &core) == 0
-    };
-    if !ok_base { return Err("SandboxError: setrlimit failed".into()); }
+    if unsafe { setrlimit(0, &cpu) != 0 || setrlimit(RLIMIT_NOFILE, &nofile) != 0 || setrlimit(4, &core) != 0 } {
+        return Err(format!("SandboxError: setrlimit failed: {}", std::io::Error::last_os_error()));
+    }
+    let mem = (384u64 * 1024 * 1024).saturating_add((max_bytes.max(0) as u64).clamp(16 * 1024 * 1024, 512 * 1024 * 1024));
     #[cfg(target_os = "linux")]
-    {
-        const RLIMIT_AS: i32 = 9;
-        let mem = (384u64 * 1024 * 1024).saturating_add((max_bytes.max(0) as u64).clamp(16 * 1024 * 1024, 512 * 1024 * 1024));
-        let as_lim = RLimit { rlim_cur: mem, rlim_max: mem };
-        if unsafe { setrlimit(RLIMIT_AS, &as_lim) } != 0 {
-            return Err("SandboxError: setrlimit(RLIMIT_AS) failed".into());
-        }
+    if unsafe { setrlimit(9, &RLimit { rlim_cur: mem, rlim_max: mem }) } != 0 {
+        return Err(format!("SandboxError: setrlimit(RLIMIT_AS) failed: {}", std::io::Error::last_os_error()));
     }
     #[cfg(target_os = "macos")]
     {
-        const RLIMIT_DATA: i32 = 2;
-        let mem = (384u64 * 1024 * 1024).saturating_add((max_bytes.max(0) as u64).clamp(16 * 1024 * 1024, 512 * 1024 * 1024));
-        let data_lim = RLimit { rlim_cur: mem, rlim_max: mem };
-        if unsafe { setrlimit(RLIMIT_DATA, &data_lim) } != 0 {
-            return Err("SandboxError: setrlimit(RLIMIT_DATA) failed".into());
+        let mut cur = RLimit { rlim_cur: mem, rlim_max: mem };
+        if unsafe { getrlimit(2, std::ptr::addr_of_mut!(cur) as usize) } != 0 {
+            return Err(format!("SandboxError: getrlimit(RLIMIT_DATA) failed: {}", std::io::Error::last_os_error()));
+        }
+        let lim = RLimit { rlim_cur: cur.rlim_cur.min(mem), rlim_max: cur.rlim_max.min(mem) };
+        if unsafe { setrlimit(2, &lim) } != 0 {
+            return Err(format!("SandboxError: setrlimit(RLIMIT_DATA) failed: {}", std::io::Error::last_os_error()));
         }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let _ = max_bytes;
+    let _ = (&getrlimit, mem);
     Ok(())
 }
 
@@ -58,6 +53,7 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         fn sandbox_free_error(errorbuf: *mut u8);
     }
     const PROF: &[u8] = b"(version 1)\n(deny default)\n(allow process-info*)\n(allow sysctl-read)\n\0";
+    apply_rlimits(max_ticks, max_bytes)?;
     let mut err: *mut u8 = std::ptr::null_mut();
     if unsafe { sandbox_init(PROF.as_ptr(), 0, &mut err) } != 0 {
         let msg = if err.is_null() { "sandbox_init failed".into() } else {
@@ -67,7 +63,6 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         };
         return Err(msg);
     }
-    apply_rlimits(max_ticks, max_bytes)?;
     Ok(())
 }
 
