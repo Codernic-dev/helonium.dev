@@ -39,13 +39,23 @@ fn encode_worker_req(cap_mask: u32, max_ticks: i64, max_bytes: i64, method: &str
     req
 }
 
-fn wait_with_deadline(child: &mut Child, max_ticks: i64) -> Result<ExitStatus, String> {
+fn wait_with_deadline(child: &mut Child, max_ticks: i64, max_bytes: i64) -> Result<ExitStatus, String> {
     let wall_secs = ((max_ticks.max(1) / 500_000).clamp(2, 30) + 2) as u64;
+    let mem_cap = (384u64 * 1024 * 1024).saturating_add((max_bytes.max(0) as u64).clamp(16 * 1024 * 1024, 512 * 1024 * 1024));
     let deadline = Instant::now() + Duration::from_secs(wall_secs);
     while Instant::now() < deadline {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
-            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) => {
+                if let Some(fp) = crate::rt::plugin_os_sandbox::child_phys_footprint_bytes(child.id()) {
+                    if fp > mem_cap {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err("SandboxKilled: worker physical memory limit exceeded".into());
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
             Err(e) => return Err(format!("SandboxError: worker wait failed: {e}")),
         }
     }
@@ -91,7 +101,7 @@ pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks
         std::thread::spawn(move || { let mut buf = Vec::new(); let _ = out.take(cap).read_to_end(&mut buf); buf })
     });
     if let Some(mut stdin) = child.stdin.take() { let _ = stdin.write_all(&req); }
-    let status = match wait_with_deadline(&mut child, max_ticks) {
+    let status = match wait_with_deadline(&mut child, max_ticks, max_bytes) {
         Ok(s) => s,
         Err(msg) => {
             if let Some(h) = out_reader { let _ = h.join(); }
