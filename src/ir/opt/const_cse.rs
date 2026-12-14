@@ -94,12 +94,36 @@ fn cse_key(inst: &Inst) -> Option<(VReg, CseKey)> {
     }
 }
 
+fn fold_identity(op: IrBinOp, dst: VReg, lhs: VReg, rhs: VReg, st: &BlockState) -> Option<Inst> {
+    if lhs == rhs {
+        return match op {
+            IrBinOp::Sub | IrBinOp::Ne | IrBinOp::Lt | IrBinOp::Gt => Some(Inst::ConstInt { dst, val: 0 }),
+            IrBinOp::Eq | IrBinOp::Le | IrBinOp::Ge => Some(Inst::ConstInt { dst, val: 1 }),
+            _ => None,
+        };
+    }
+    let lc = st.consts.get(&lhs).copied();
+    let rc = st.consts.get(&rhs).copied();
+    match (op, lc, rc) {
+        (IrBinOp::Add | IrBinOp::Sub, _, Some(0)) => Some(Inst::Mov { dst, src: lhs }),
+        (IrBinOp::Add, Some(0), _) => Some(Inst::Mov { dst, src: rhs }),
+        (IrBinOp::Mul | IrBinOp::Div, _, Some(1)) => Some(Inst::Mov { dst, src: lhs }),
+        (IrBinOp::Mul, Some(1), _) => Some(Inst::Mov { dst, src: rhs }),
+        (IrBinOp::Mul, _, Some(0)) | (IrBinOp::Mul, Some(0), _) | (IrBinOp::Rem, _, Some(1)) => {
+            Some(Inst::ConstInt { dst, val: 0 })
+        }
+        _ => None,
+    }
+}
+
 fn simplify_inst(inst: &mut Inst, st: &mut BlockState) {
     rewrite_uses(inst, |v| st.resolve(v));
     match inst.clone() {
         Inst::BinOp { op, dst, lhs, rhs } => {
             if let (Some(&a), Some(&b)) = (st.consts.get(&lhs), st.consts.get(&rhs)) {
                 if let Some(val) = fold_bin(op, a, b) { *inst = Inst::ConstInt { dst, val }; }
+            } else if let Some(rep) = fold_identity(op, dst, lhs, rhs, st) {
+                *inst = rep;
             }
         }
         Inst::UnOp { op, dst, src } => if let Some(&a) = st.consts.get(&src) {

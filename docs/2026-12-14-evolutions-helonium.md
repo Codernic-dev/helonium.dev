@@ -295,3 +295,108 @@ Converged all Cycle 5 verified improvements onto `main` after full verification 
 
 - Run `cargo test` on an Apple Silicon macOS runner to verify `MAP_JIT` + `pthread_jit_write_protect_np` JIT execution and Metal Objective-C shims end-to-end.
 - Audit runtime execution on Windows (`x86_64-pc-windows-gnu` / `x86_64-pc-windows-msvc`) for `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` and `trap_jmp` SEH/setjmp unwinding in a native Windows runner, plus explore compiler throughput/IR optimization leaps (`O1`/`O2` or incremental artifact caching).
+
+---
+
+## 11. Cycle 6 (`explore`) — IR Throughput & JIT Cache Leap, JIT Provenance Hardening, and Seccomp/IPC Isolation
+
+### Summary & Empirical Deltas
+
+Executed three parallel `share` probes (`IR Throughput & Cache Probe`, `JIT Provenance Hardening Probe`, `Seccomp & Worker IPC Probe`) and merged all verified improvements onto the working tree:
+
+| Metric | Cycle 5 Converge | Cycle 6 Explore | Cycle 6 Delta |
+| --- | --- | --- | --- |
+| `cargo test` passed (`HELO_PACKAGES_DIR="$PWD/packages"`) | 279 (`86` suites) | **287** (`88` suites + `3` lib/bin/doc) | **+8 tests** (`+2` new suites: `v29_worker_ipc_tests`, `v31_ir_throughput_cache_tests`) |
+| `cargo clippy --all-targets -- -D warnings` | 0 warnings | 0 warnings | Maintained |
+| `cargo test --release` (`v29_plugin_hostile_sandbox_tests` + `v29_worker_ipc_tests` + `v31_ir_throughput_cache_tests`) | 8 passed | **14 passed** | **+6 release tests** (`0` failed) |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` (`RUSTFLAGS="-D warnings"`) | 0 errors, 0 warnings | 0 errors, 0 warnings | Maintained |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | 0 errors, 0 warnings | 0 errors, 0 warnings | Maintained |
+| `codernic-pirsig-audit --json tests/` | 73 / 73 (0 violations) | **75 / 75 (0 violations)** | **100% compliant** (+2 new test files) |
+| `codernic-pirsig-audit --json src/` | 555 / 572 | **555 / 572** | `0` new violations |
+| `optimize_module` (10x 64-func module, release) | 331,598 us (33,792 insts) | **17,824 us (80 insts)** | **~18.6x faster** (`-99.8%` dead IR) |
+| `inline_small_calls` (20x 64-func module, release) | 9,776 us | **3,050 us** | **~3.2x faster** |
+| Algebraic identities (`alg` IR fn) | 35 -> 35 insts (32 BinOps) | **35 -> 11 insts (9 BinOps)** | **-68.6% insts / -71.9% BinOps** |
+| `.hl` plugin loads (20x repeated load, release) | 566 us | **151 us** | **~3.7x faster** (BLAKE3 cache hit) |
+
+### Verified Improvements
+
+1. **IR Throughput, Algebraic Simplification & JIT Plugin Cache (`IR Throughput & Cache Probe`)**
+   - `src/ir/opt/inline.rs` (`121` LOC): Snapshots `Vec<Option<IrFunc>>` cloning only eligible small callees (`0 < insts.len() <= 28 && !is_main && !spawns.contains(&id)`), exits early if none are eligible, and skips rewriting callers without eligible `Inst::Call` sites via `has_eligible_call` + `std::mem::take`.
+   - `src/ir/opt/const_cse.rs` (`186` LOC): Added `fold_identity` handling 16 exact two's-complement algebraic identities (`x + 0`, `0 + x`, `x - 0`, `x - x`, `x * 1`, `1 * x`, `x * 0`, `0 * x`, `x / 1`, `x % 1`, `x == x`, `x != x`, `x <= x`, `x >= x`, `x < x`, `x > x`) while preserving `x / 0` and `x % 0` trap semantics.
+   - `src/ir/opt/dead.rs` (`85` LOC): Reuses `counts` buffer across `eliminate_dead_insts` iterations and skips `strip_unreachable_blocks` when no `Branch`/`Jump` exists.
+   - `src/ir/opt/mod.rs` (`60` LOC): Parallelized per-function `pre_inline_opt` and `post_inline_opt` passes via `std::thread::scope` (`par_each_func`) for modules with `>= 8` functions.
+   - `src/lib_jit.rs` (`131` LOC): Added thread-safe BLAKE3-keyed `(src_hash, max_caps) -> (eff_caps, Vec<u8>)` cache (`JIT_PLUGIN_CACHE`, max 512 entries) in `jit_compile_hl_plugin`, plus unit test `jit_plugin_cache_hits_and_isolates_caps`.
+   - `tests/v31_ir_throughput_cache_tests.rs` (`183` LOC): Added release benchmark probe and E2E JIT algebraic identity correctness tests.
+
+2. **JIT Provenance & Capsule Trust Hardening (`JIT Provenance Hardening Probe`)**
+   - `src/codegen/jit/ffi.rs` (`169` LOC): Extracted `validate_code_offset` and validated `tramp_off` at `blob[32..40]` (`tramp_off == 0 || (tramp_off >= JIT_HEADER_BYTES && tramp_off < blob.len())`, plus `aarch64` 4-byte alignment).
+   - `src/lib_jit.rs` (`131` LOC), `src/verify/unit_runner.rs` (`41` LOC), `src/codegen/jit/mod.rs` (`146` LOC): Routed `run_source_jit_with_opts` and `run_unit_ir_in_memory` through `emit_verified_hosted_blob_from_ir` + `execute_verified_hosted_module` and removed the redundant `pub(crate) fn execute_hosted_module` alias.
+   - `src/rt/plugin_capsule.rs` (`184` LOC) & `src/rt/plugin_capsule_v3.rs` (`196` LOC): Rejected `arch_id == 0` in `verify_v1`/`verify_v2`, failed closed on `VarError::NotUnicode` in `resolve_env_trusted_pubkey`, validated v3 `signed_flag <= 1`, zero header/directory reserved bytes, `checked_mul` for directory sizing, and zero unsigned `pubkey`/`sig[32..64]` padding.
+   - `tests/v29_plugin_hostile_sandbox_tests.rs` (`196` LOC): Expanded `tramp_off` and v3 capsule provenance assertions.
+
+3. **Seccomp `mmap` Flag Hardening & Pipe-Deadlock-Free Worker IPC (`Seccomp & Worker IPC Probe`)**
+   - `src/rt/plugin_os_worker.rs` (`197` LOC): Extracted `run_worker_io` spawning `in_writer` and `out_reader` concurrently before `wait_with_deadline`, eliminating parent-thread `stdin.write_all` pipe deadlocks on `>64 KiB` requests.
+   - `src/rt/plugin_os_ipc.rs` (`75` LOC): Added `MAX_WORKER_REPLY_BYTES = 64 MiB` and `write_reply_frame_bounded` (eliminating unchecked `payload.len() as u32` truncation and double allocation), clamped `max_ticks`/`max_bytes` `.max(0)`, and added `write_reply_frame_rejects_oversized_payload_without_truncation`.
+   - `src/rt/plugin_os_sandbox.rs` (`200` LOC): Extracted `build_seccomp_bpf` enforcing `(flags & 0x23) == 0x22` (`MAP_PRIVATE | MAP_ANONYMOUS`) alongside `(prot & 0x4) == 0` (`!PROT_EXEC`) on Linux `mmap`.
+   - `tests/v29_worker_ipc_tests.rs` (`160` LOC): Added 4 integration tests covering 256 KiB bidirectional IPC, `stdout` flood capping, truncated/overflow `stdin` headers, and Linux seccomp `shm_open`/`MAP_SHARED` blocking.
+
+### Dead-Ends Recorded (Cycle 6)
+
+- Helonium's AST oracle `O103` rejects literal syntactic `x == x` / `x != x` in `.hl` source ("Oracle AI Anti-Cheat"), so E2E `.hl` tests exercise copy-propagated `let y = x; x == y` while `const_cse` unit-level IR tests cover direct `Inst::BinOp` identities.
+- `codernic-pirsig-audit --json` only scans directory targets (`total_files: 0` when passed individual `.rs` file paths, and exits `2` on multiple paths).
+- `src/rt/plugin_os_sandbox.rs` is at `200/200` LOC and `src/rt/plugin_os_worker.rs` is at `197/200` LOC; adding tests inside them triggers Pirsig OCP Ratchet (`>200` LOC).
+
+### Next-Cycle Recommendations & Targets
+
+- Converge and commit Cycle 6 verified improvements (`src/ir/opt/*`, `src/lib_jit.rs`, `src/codegen/jit/*`, `src/rt/plugin_capsule*.rs`, `src/rt/plugin_os_*.rs`, `tests/v29_worker_ipc_tests.rs`, `tests/v31_ir_throughput_cache_tests.rs`) onto `main`.
+- Execute `cargo test` on an Apple Silicon macOS runner to verify `MAP_JIT` + `pthread_jit_write_protect_np` JIT execution and Metal Objective-C shims end-to-end.
+- Verify Windows runtime execution (`JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` and `trap_jmp` unwinding) on a native Windows runner, and explore whole-project incremental IR/artifact caching on disk.
+
+---
+
+## 12. Cycle 6 (`converge`) — Verified Gate & Mainline Integration
+
+### Summary & Post-Edit Verification
+
+Converged all Cycle 6 verified improvements (`IR Throughput & Cache`, `JIT Provenance Hardening`, and `Seccomp & Worker IPC Isolation`) onto `main` after verifying zero compiler/clippy warnings, full debug and release test execution, Pirsig AST compliance, and Windows/macOS cross-target checks:
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test` | `287` passed (`88` result blocks), `0` failed, `0` ignored |
+| `cargo test --release --test v29_plugin_hostile_sandbox_tests --test v29_worker_ipc_tests --test v31_ir_throughput_cache_tests -- --nocapture` | `14` passed (`8` + `4` + `2`), `0` failed (`opt_10x_us=16668`, `inline_20x_us=2855`, `plugin_20x_warm_us=111`, `alg_insts=35->11`) |
+| `RUSTFLAGS="-D warnings" HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings (Metal shims skipped via env) |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json tests/` | `75 / 75` passing (`0` violations, 100% compliant) |
+| `codernic-pirsig-audit --json src/` | `555 / 572` passing (`17` failing, `146` pre-existing OS/FFI/Metal violations) |
+
+### File Size & AST Compliance (Cycle 6 Modified/Added Files)
+
+- `src/codegen/jit/ffi.rs`: `169` LOC (`<= 200` LOC)
+- `src/codegen/jit/mod.rs`: `146` LOC (`<= 200` LOC)
+- `src/ir/opt/const_cse.rs`: `186` LOC (`<= 200` LOC)
+- `src/ir/opt/dead.rs`: `85` LOC (`<= 200` LOC)
+- `src/ir/opt/inline.rs`: `121` LOC (`<= 200` LOC)
+- `src/ir/opt/mod.rs`: `60` LOC (`<= 200` LOC)
+- `src/lib_jit.rs`: `131` LOC (`<= 200` LOC)
+- `src/rt/plugin_capsule.rs`: `184` LOC (`<= 200` LOC)
+- `src/rt/plugin_capsule_v3.rs`: `196` LOC (`<= 200` LOC)
+- `src/rt/plugin_os_ipc.rs`: `75` LOC (`<= 200` LOC)
+- `src/rt/plugin_os_sandbox.rs`: `200` LOC (`<= 200` LOC)
+- `src/rt/plugin_os_worker.rs`: `197` LOC (`<= 200` LOC)
+- `src/verify/unit_runner.rs`: `41` LOC (`<= 200` LOC)
+- `tests/v29_plugin_hostile_sandbox_tests.rs`: `198` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `tests/v29_worker_ipc_tests.rs`: `160` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `tests/v31_ir_throughput_cache_tests.rs`: `183` LOC (`<= 200` LOC, `0` Pirsig violations)
+
+### Dead-Ends & Remaining Gaps
+
+- `MAP_JIT` + `pthread_jit_write_protect_np` and Metal Objective-C shims cannot be executed on Linux; `aarch64-apple-darwin` lacks the std target crate on this host and requires an Apple Silicon macOS runner.
+- Helonium's AST oracle `O103` rejects literal syntactic `x == x` / `x != x` in `.hl` source, so E2E `.hl` tests exercise copy-propagated `let y = x; x == y` while `const_cse` unit tests verify direct `Inst::BinOp` identities.
+- `src/rt/plugin_os_sandbox.rs` (`200/200` LOC) and `src/rt/plugin_os_worker.rs` (`197/200` LOC) sit at the Pirsig 200-LOC ceiling; new tests belong in `tests/` (e.g., `tests/v29_worker_ipc_tests.rs`).
+
+### Next-Cycle Recommendations & Targets
+
+- Execute `cargo test` on an Apple Silicon macOS runner to verify `MAP_JIT` + `pthread_jit_write_protect_np` JIT execution and Metal Objective-C shims end-to-end.
+- Audit native Windows runtime execution (`JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` and `trap_jmp` unwinding) on a Windows runner.
+- Explore whole-project incremental IR/artifact caching on disk (extending the in-memory BLAKE3 `JIT_PLUGIN_CACHE` to cross-process build artifacts) and loop-invariant / strength-reduction passes in `src/ir/opt/`.

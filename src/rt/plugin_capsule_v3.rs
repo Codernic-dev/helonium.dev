@@ -97,21 +97,13 @@ pub fn encode_hplug_v3(cap: &UniversalCapsule, sign_seed: Option<&[u8; 32]>) -> 
 }
 
 fn read_arr32(b: &[u8], off: usize) -> [u8; 32] {
-    let mut a = [0u8; 32];
-    if let Some(s) = b.get(off..off + 32) { a.copy_from_slice(s); }
-    a
+    b.get(off..off + 32).and_then(|s| s.try_into().ok()).unwrap_or([0; 32])
 }
-
 fn read_u32_le(b: &[u8], off: usize) -> u32 {
-    let mut a = [0u8; 4];
-    if let Some(s) = b.get(off..off + 4) { a.copy_from_slice(s); }
-    u32::from_le_bytes(a)
+    u32::from_le_bytes(b.get(off..off + 4).and_then(|s| s.try_into().ok()).unwrap_or([0; 4]))
 }
-
 fn read_u64_le(b: &[u8], off: usize) -> u64 {
-    let mut a = [0u8; 8];
-    if let Some(s) = b.get(off..off + 8) { a.copy_from_slice(s); }
-    u64::from_le_bytes(a)
+    u64::from_le_bytes(b.get(off..off + 8).and_then(|s| s.try_into().ok()).unwrap_or([0; 8]))
 }
 
 pub fn decode_and_verify_hplug_v3(
@@ -122,9 +114,10 @@ pub fn decode_and_verify_hplug_v3(
     if bytes.len() < HEADER_LEN_V3 || bytes.get(0..8) != Some(HPLUG_MAGIC_V3.as_slice()) {
         return Err("invalid v3 capsule header".to_string());
     }
-    let cap_mask = read_u32_le(bytes, 8);
-    let abi_hash = read_arr32(bytes, 12);
-    let count = read_u32_le(bytes, 44) as usize;
+    if bytes[48] > 1 || bytes[49..52] != [0, 0, 0] {
+        return Err("v3 capsule invalid header flags or reserved bytes".to_string());
+    }
+    let (cap_mask, abi_hash, count) = (read_u32_le(bytes, 8), read_arr32(bytes, 12), read_u32_le(bytes, 44) as usize);
     let signed_flag = bytes[48];
     let pubkey = read_arr32(bytes, 52);
     let mut sig = [0u8; 64];
@@ -132,7 +125,8 @@ pub fn decode_and_verify_hplug_v3(
     if expected_pk.is_some_and(|exp| signed_flag == 0 || exp != &pubkey) {
         return Err("v3 capsule signer pubkey is not trusted".to_string());
     }
-    let dir_end = HEADER_LEN_V3.checked_add(count.saturating_mul(DIR_ENTRY_LEN_V3)).ok_or("v3 dir overflow")?;
+    let dir_bytes = count.checked_mul(DIR_ENTRY_LEN_V3).ok_or("v3 dir overflow")?;
+    let dir_end = HEADER_LEN_V3.checked_add(dir_bytes).ok_or("v3 dir overflow")?;
     if bytes.len() < dir_end { return Err("v3 capsule directory truncated".to_string()); }
     let slices = parse_v3_slices(bytes, count, dir_end)?;
     let cap = UniversalCapsule { cap_mask, abi_hash, slices, pubkey: (signed_flag != 0).then_some(pubkey) };
@@ -145,6 +139,9 @@ fn parse_v3_slices(bytes: &[u8], count: usize, dir_end: usize) -> Result<Vec<Cap
     let mut cursor = dir_end;
     for i in 0..count {
         let eoff = HEADER_LEN_V3 + i * DIR_ENTRY_LEN_V3;
+        if bytes[eoff + 2] != 0 || bytes[eoff + 3] != 0 {
+            return Err("v3 capsule non-zero reserved directory bytes".to_string());
+        }
         let len = usize::try_from(read_u64_le(bytes, eoff + 4)).map_err(|_| "v3 slice length overflow")?;
         let blake3 = read_arr32(bytes, eoff + 12);
         let end = cursor.checked_add(len).ok_or("v3 slice length overflow")?;
@@ -167,8 +164,8 @@ fn verify_v3_auth(
         if !super::crypto::ed25519::verify(pubkey, &msg, sig) {
             return Err("v3 capsule Ed25519 signature verification failed".to_string());
         }
-    } else if crate::blake3::hash_bytes(&msg) != sig[0..32] {
-        return Err("v3 capsule BLAKE3 digest verification failed".to_string());
+    } else if pubkey != &[0u8; 32] || sig[32..64] != [0u8; 32] || crate::blake3::hash_bytes(&msg) != sig[0..32] {
+        return Err("v3 capsule BLAKE3 digest or padding verification failed".to_string());
     }
     if expected_abi.is_some_and(|exp| exp != &cap.abi_hash) {
         return Err("v3 capsule ABI hash mismatch".to_string());

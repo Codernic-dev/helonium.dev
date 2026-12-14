@@ -72,21 +72,41 @@ fn inline_site(
     let _ = inst_def;
 }
 
-pub fn inline_small_calls(ir: &mut IrModule) {
-    let spawns = collect_spawn_targets(ir);
-    let snapshot: Vec<IrFunc> = ir.funcs.iter().map(|f| IrFunc {
+fn clone_func(f: &IrFunc) -> IrFunc {
+    IrFunc {
         id: f.id, name: f.name.clone(), is_main: f.is_main, param_count: f.param_count,
         param_kinds: f.param_kinds.clone(), vreg_count: f.vreg_count, label_count: f.label_count,
         local_stack_bytes: f.local_stack_bytes, src_file: f.src_file.clone(), src_line: f.src_line,
         insts: f.insts.clone(),
+    }
+}
+
+fn has_eligible_call(caller: &IrFunc, snapshot: &[Option<IrFunc>], spawns: &HashSet<FuncId>) -> bool {
+    caller.insts.iter().any(|inst| {
+        if let Inst::Call { func, args, .. } = inst {
+            if let Some(Some(callee)) = snapshot.get(func.0 as usize) {
+                return callee_eligible(caller, callee, args.len(), spawns);
+            }
+        }
+        false
+    })
+}
+
+pub fn inline_small_calls(ir: &mut IrModule) {
+    let spawns = collect_spawn_targets(ir);
+    let snapshot: Vec<Option<IrFunc>> = ir.funcs.iter().map(|f| {
+        let eligible = !f.insts.is_empty() && f.insts.len() <= 28 && !f.is_main && !spawns.contains(&f.id);
+        if eligible { Some(clone_func(f)) } else { None }
     }).collect();
+    if snapshot.iter().all(Option::is_none) { return; }
     for caller in &mut ir.funcs {
-        if caller.insts.len() > 2048 { continue; }
+        if caller.insts.len() > 2048 || !has_eligible_call(caller, &snapshot, &spawns) { continue; }
         let mut added = 0usize;
         let mut out = Vec::with_capacity(caller.insts.len());
-        for inst in caller.insts.clone() {
+        let orig = std::mem::take(&mut caller.insts);
+        for inst in orig {
             if let Inst::Call { dst, func, args } = &inst {
-                if let Some(callee) = snapshot.get(func.0 as usize) {
+                if let Some(Some(callee)) = snapshot.get(func.0 as usize) {
                     if added < 256 && callee_eligible(caller, callee, args.len(), &spawns) {
                         inline_site(caller, callee, *dst, args, &mut out);
                         added += callee.insts.len();

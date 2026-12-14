@@ -73,29 +73,35 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
-    #[repr(C)] struct SockFilter { code: u16, jt: u8, jf: u8, k: u32 }
-    #[repr(C)] struct SockFprog { len: u16, filter: *const SockFilter }
-    extern "C" { fn prctl(option: i32, a2: usize, a3: usize, a4: usize, a5: usize) -> i32; }
-    apply_rlimits(max_ticks, max_bytes)?;
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct SockFilter { code: u16, jt: u8, jf: u8, k: u32 }
+
+#[cfg(target_os = "linux")]
+fn build_seccomp_bpf() -> Vec<SockFilter> {
     #[cfg(target_arch = "x86_64")]
     const ARCH: (u32, u32, &[u32]) = (0xc000_003e, 9, &[0, 1, 5, 11, 12, 15, 20, 28, 60, 131, 202, 228, 231, 318]);
     #[cfg(target_arch = "aarch64")]
     const ARCH: (u32, u32, &[u32]) = (0xc000_00b7, 222, &[63, 64, 66, 80, 93, 94, 98, 113, 132, 139, 214, 215, 233, 278]);
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     const ARCH: (u32, u32, &[u32]) = (0, u32::MAX, &[]);
-    let mut bpf = Vec::with_capacity(ARCH.2.len() * 2 + 12);
+    let mut bpf = Vec::with_capacity(ARCH.2.len() * 2 + 16);
     if ARCH.0 != 0 {
-        bpf.push(SockFilter { code: 0x20, jt: 0, jf: 0, k: 4 });
-        bpf.push(SockFilter { code: 0x15, jt: 1, jf: 0, k: ARCH.0 });
-        bpf.push(SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x8000_0000 });
-        bpf.push(SockFilter { code: 0x20, jt: 0, jf: 0, k: 0 });
-        bpf.push(SockFilter { code: 0x15, jt: 0, jf: 5, k: ARCH.1 });
-        bpf.push(SockFilter { code: 0x20, jt: 0, jf: 0, k: 32 });
-        bpf.push(SockFilter { code: 0x54, jt: 0, jf: 0, k: 0x4 });
-        bpf.push(SockFilter { code: 0x15, jt: 0, jf: 1, k: 0 });
-        bpf.push(SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x7fff_0000 });
-        bpf.push(SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x8000_0000 });
+        bpf.extend_from_slice(&[
+            SockFilter { code: 0x20, jt: 0, jf: 0, k: 4 },
+            SockFilter { code: 0x15, jt: 1, jf: 0, k: ARCH.0 },
+            SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x8000_0000 },
+            SockFilter { code: 0x20, jt: 0, jf: 0, k: 0 },
+            SockFilter { code: 0x15, jt: 0, jf: 8, k: ARCH.1 },
+            SockFilter { code: 0x20, jt: 0, jf: 0, k: 32 },
+            SockFilter { code: 0x54, jt: 0, jf: 0, k: 0x4 },
+            SockFilter { code: 0x15, jt: 0, jf: 4, k: 0 },
+            SockFilter { code: 0x20, jt: 0, jf: 0, k: 40 },
+            SockFilter { code: 0x54, jt: 0, jf: 0, k: 0x23 },
+            SockFilter { code: 0x15, jt: 0, jf: 1, k: 0x22 },
+            SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x7fff_0000 },
+            SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x8000_0000 },
+        ]);
     }
     bpf.push(SockFilter { code: 0x20, jt: 0, jf: 0, k: 0 });
     for &nr in ARCH.2 {
@@ -103,7 +109,17 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         bpf.push(SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x7fff_0000 });
     }
     bpf.push(SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x8000_0000 });
-    let prog = SockFprog { len: bpf.len() as u16, filter: bpf.as_ptr() };
+    bpf
+}
+
+#[cfg(target_os = "linux")]
+fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
+    #[repr(C)] struct SockFprog { len: u16, filter: *const SockFilter }
+    extern "C" { fn prctl(option: i32, a2: usize, a3: usize, a4: usize, a5: usize) -> i32; }
+    apply_rlimits(max_ticks, max_bytes)?;
+    let bpf = build_seccomp_bpf();
+    let len = u16::try_from(bpf.len()).map_err(|_| "seccomp filter overflow".to_string())?;
+    let prog = SockFprog { len, filter: bpf.as_ptr() };
     unsafe {
         if prctl(4, 0, 0, 0, 0) != 0 { return Err("prctl(PR_SET_DUMPABLE) failed".into()); }
         if prctl(38, 1, 0, 0, 0) != 0 { return Err("prctl(NO_NEW_PRIVS) failed".into()); }

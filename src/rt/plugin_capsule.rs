@@ -91,7 +91,7 @@ fn verify_v1(bytes: &[u8], expected_abi: Option<&[u8; 32]>) -> Result<PluginCaps
     if bytes.len() < HEADER_LEN { return Err("capsule data too short for header".into()); }
     if bytes[9..12] != [0, 0, 0] { return Err("capsule non-zero reserved header bytes".into()); }
     let arch_id = bytes[8];
-    if arch_id != host_arch_id() {
+    if arch_id == 0 || arch_id != host_arch_id() {
         return Err(format!("capsule arch mismatch: got {}, host {}", arch_id, host_arch_id()));
     }
     let cap_mask = read_u32_le(bytes, 12);
@@ -114,7 +114,7 @@ fn verify_v2(
     if bytes.len() < HEADER_LEN_V2 { return Err("v2 capsule data too short".into()); }
     if bytes[9..12] != [0, 0, 0] { return Err("capsule non-zero reserved header bytes".into()); }
     let arch_id = bytes[8];
-    if arch_id != host_arch_id() {
+    if arch_id == 0 || arch_id != host_arch_id() {
         return Err(format!("capsule arch mismatch: got {}, host {}", arch_id, host_arch_id()));
     }
     let cap_mask = read_u32_le(bytes, 12);
@@ -149,7 +149,10 @@ pub fn parse_trusted_pubkey_str(raw: &str) -> Result<Option<[u8; 32]>, String> {
 pub(crate) fn resolve_env_trusted_pubkey() -> Result<Option<[u8; 32]>, String> {
     match std::env::var("HELO_PLUGIN_TRUSTED_PUBKEY") {
         Ok(raw) => parse_trusted_pubkey_str(&raw),
-        Err(_) => Ok(None),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err("invalid HELO_PLUGIN_TRUSTED_PUBKEY: non-UTF-8 value".to_string())
+        }
     }
 }
 

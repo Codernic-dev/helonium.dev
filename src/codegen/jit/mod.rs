@@ -126,11 +126,6 @@ pub(crate) fn execute_verified_blob(blob: &[u8]) -> Result<i32, String> {
     ffi::execute_verified_blob(blob)
 }
 
-/// Crate-internal execution of compiler/capsule-verified native JIT bytes.
-pub(crate) fn execute_hosted_module(blob: &[u8]) -> Result<i32, String> {
-    execute_verified_blob(blob)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

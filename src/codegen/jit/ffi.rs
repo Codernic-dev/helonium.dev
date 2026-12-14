@@ -56,6 +56,24 @@ pub const JIT_GUARD_PAGE: usize = 0x4000;
 pub const JIT_HEADER_BYTES: usize = 40;
 pub const MAX_JIT_BLOB_BYTES: usize = 256 * 1024 * 1024;
 
+fn validate_code_offset(blob: &[u8], hdr_off: usize, label: &str, allow_zero: bool) -> Result<usize, String> {
+    let mut off_bytes = [0u8; 8];
+    off_bytes.copy_from_slice(&blob[hdr_off..hdr_off + 8]);
+    let off = usize::try_from(u64::from_le_bytes(off_bytes))
+        .map_err(|_| format!("corrupt hosted native module: {label} offset overflow"))?;
+    if allow_zero && off == 0 {
+        return Ok(0);
+    }
+    if off < JIT_HEADER_BYTES || off >= blob.len() {
+        return Err(format!("corrupt hosted native module: {label} offset out of bounds"));
+    }
+    #[cfg(target_arch = "aarch64")]
+    if !off.is_multiple_of(4) {
+        return Err(format!("corrupt hosted native module: unaligned aarch64 {label} offset"));
+    }
+    Ok(off)
+}
+
 fn validate_blob_header(blob: &[u8]) -> Result<(usize, usize), String> {
     if blob.len() < JIT_HEADER_BYTES {
         return Err("corrupt hosted native module (< 40 bytes)".into());
@@ -63,17 +81,8 @@ fn validate_blob_header(blob: &[u8]) -> Result<(usize, usize), String> {
     if blob.len() > MAX_JIT_BLOB_BYTES {
         return Err("corrupt hosted native module: blob exceeds 256 MiB limit".into());
     }
-    let mut off_bytes = [0u8; 8];
-    off_bytes.copy_from_slice(&blob[24..32]);
-    let entry_off = usize::try_from(u64::from_le_bytes(off_bytes))
-        .map_err(|_| "corrupt hosted native module: entry offset overflow".to_string())?;
-    if entry_off < JIT_HEADER_BYTES || entry_off >= blob.len() {
-        return Err("corrupt hosted native module: entry offset out of bounds".into());
-    }
-    #[cfg(target_arch = "aarch64")]
-    if !entry_off.is_multiple_of(4) {
-        return Err("corrupt hosted native module: unaligned aarch64 entry offset".into());
-    }
+    let entry_off = validate_code_offset(blob, 24, "entry", false)?;
+    let _tramp_off = validate_code_offset(blob, 32, "trampoline", true)?;
     let alloc_size = blob
         .len()
         .checked_add(0x3fff)

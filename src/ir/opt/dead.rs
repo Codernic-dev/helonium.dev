@@ -56,11 +56,13 @@ fn strip_unused_labels(func: &mut IrFunc) {
 }
 
 pub fn eliminate_dead_insts(func: &mut IrFunc) {
-    strip_unreachable_blocks(func);
+    if func.insts.iter().any(|i| matches!(i, Inst::Branch { .. } | Inst::Jump(_))) {
+        strip_unreachable_blocks(func);
+    }
     strip_unused_labels(func);
     let mut uses = Vec::new();
+    let mut counts = vec![0u32; func.vreg_count as usize + 1];
     loop {
-        let mut counts = vec![0u32; func.vreg_count as usize + 1];
         for inst in &func.insts {
             uses.clear();
             push_uses(inst, &mut uses);
@@ -78,5 +80,6 @@ pub fn eliminate_dead_insts(func: &mut IrFunc) {
             true
         });
         if func.insts.len() == before { break; }
+        counts.fill(0);
     }
 }

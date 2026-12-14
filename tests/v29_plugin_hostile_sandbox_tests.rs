@@ -62,19 +62,12 @@ fn isolated_worker_seccomp_rlimit_as_kills_oom_and_hang_plugins() {
 fn isolated_worker_rejects_oversized_stdin_header_without_oom() {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
-    let mut child = Command::new(env!("CARGO_BIN_EXE_helo"))
-        .env("HELO_SANDBOX_WORKER", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("spawn sandbox worker");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_helo")).env("HELO_SANDBOX_WORKER", "1")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("spawn sandbox worker");
     let mut hdr = Vec::with_capacity(32);
-    hdr.extend_from_slice(&0u32.to_le_bytes());
-    hdr.extend_from_slice(&1000i64.to_le_bytes());
-    hdr.extend_from_slice(&65536i64.to_le_bytes());
-    hdr.extend_from_slice(&4u32.to_le_bytes());
-    hdr.extend_from_slice(&0u32.to_le_bytes());
-    hdr.extend_from_slice(&(512u32 * 1024 * 1024).to_le_bytes());
+    for v in [0u32.to_le_bytes().as_slice(), &1000i64.to_le_bytes(), &65536i64.to_le_bytes(), &4u32.to_le_bytes(), &0u32.to_le_bytes(), &(512u32 * 1024 * 1024).to_le_bytes()] {
+        hdr.extend_from_slice(v);
+    }
     child.stdin.take().unwrap().write_all(&hdr).unwrap();
     let mut out = Vec::new();
     child.stdout.take().unwrap().read_to_end(&mut out).unwrap();
@@ -131,17 +124,29 @@ fn mapped_jit_module_rejects_header_entry_and_oob_offsets() {
     for bad_off in [0u64, 16, 24, 31, 32, 36, 39, 64, 1024] {
         let mut blob = vec![0u8; 64];
         blob[24..32].copy_from_slice(&bad_off.to_le_bytes());
-        assert!(
-            unsafe { MappedJitModule::map_blob(&blob) }.is_err(),
-            "expected map_blob to reject entry_off={bad_off}"
-        );
+        assert!(unsafe { MappedJitModule::map_blob(&blob) }.is_err(), "entry_off={bad_off}");
+    }
+    for bad_tramp in [1u64, 16, 24, 32, 39, 64, 1024] {
+        let mut blob = vec![0u8; 64];
+        blob[24..32].copy_from_slice(&40u64.to_le_bytes());
+        blob[32..40].copy_from_slice(&bad_tramp.to_le_bytes());
+        assert!(unsafe { MappedJitModule::map_blob(&blob) }.is_err(), "tramp_off={bad_tramp}");
     }
     #[cfg(target_arch = "aarch64")]
     for unaligned in [41u64, 42, 43] {
-        let mut blob = vec![0u8; 64];
-        blob[24..32].copy_from_slice(&unaligned.to_le_bytes());
-        assert!(unsafe { MappedJitModule::map_blob(&blob) }.is_err());
+        let mut b1 = vec![0u8; 64];
+        b1[24..32].copy_from_slice(&unaligned.to_le_bytes());
+        assert!(unsafe { MappedJitModule::map_blob(&b1) }.is_err());
+        let mut b2 = vec![0u8; 64];
+        b2[24..32].copy_from_slice(&40u64.to_le_bytes());
+        b2[32..40].copy_from_slice(&unaligned.to_le_bytes());
+        assert!(unsafe { MappedJitModule::map_blob(&b2) }.is_err());
     }
+    let mut ok_blob = vec![0u8; 64];
+    ok_blob[24..32].copy_from_slice(&40u64.to_le_bytes());
+    assert!(unsafe { MappedJitModule::map_blob(&ok_blob) }.is_ok());
+    ok_blob[32..40].copy_from_slice(&48u64.to_le_bytes());
+    assert!(unsafe { MappedJitModule::map_blob(&ok_blob) }.is_ok());
 }
 
 #[cfg(target_os = "linux")]
@@ -152,21 +157,11 @@ fn isolated_worker_seccomp_blocks_forbidden_syscalls() {
     let fs_dir = dir.join("fs_pkg");
     fs::create_dir_all(fs_dir.join("src")).unwrap();
     fs::write(fs_dir.join("codernic-manifest.json"), r#"{"schema":"https://codernic.dev/schemas/manifest-v2.json","name":"fsp","version":"0.1.0","package_type":"application","capabilities":["fs"]}"#).unwrap();
-    fs::write(
-        fs_dir.join("src/main.hl"),
-        "#[capabilities(fs)]\nfn main() -> i64 {\n    let _ = fs::exists(\"/etc/passwd\");\n    0\n}\n",
-    )
-    .unwrap();
-    let main_src = format!(
-        "use adapters::t::D;\nuse ports::t::Tool;\nfn main() {{\n    let _d = D {{}};\n    let inp = Bytes::new();\n    let p = Plugin::<Tool>::load(\"{}\");\n    let out = p.call_isolated(\"probe\", &inp, 100000, 65536);\n    assert_eq(out.len(), 0);\n    assert_eq(p.last_trap().contains(\"Killed\") || p.last_trap().len() > 0, true);\n}}\n",
-        dir.join("seccomp_probe.hplug").to_string_lossy().replace('\\', "/")
-    );
+    fs::write(fs_dir.join("src/main.hl"), "#[capabilities(fs)]\nfn main() -> i64 {\n    let _ = fs::exists(\"/etc/passwd\");\n    0\n}\n").unwrap();
+    let p = dir.join("seccomp_probe.hplug").to_string_lossy().replace('\\', "/");
+    let main_src = format!("use adapters::t::D;\nuse ports::t::Tool;\nfn main() {{\n    let _d = D {{}};\n    let inp = Bytes::new();\n    let p = Plugin::<Tool>::load(\"{p}\");\n    let out = p.call_isolated(\"probe\", &inp, 100000, 65536);\n    assert_eq(out.len(), 0);\n    assert_eq(p.last_trap().contains(\"Killed\") || p.last_trap().len() > 0, true);\n}}\n");
     fs::write(dir.join("src/main.hl"), main_src).unwrap();
-    fs::write(
-        dir.join("seccomp_probe.hplug"),
-        build_plugin_capsule_signed(&fs_dir, Some(&dir), Some("Tool"), None).unwrap().0,
-    )
-    .unwrap();
+    fs::write(dir.join("seccomp_probe.hplug"), build_plugin_capsule_signed(&fs_dir, Some(&dir), Some("Tool"), None).unwrap().0).unwrap();
     let res = run_project_jit(&dir, vec![]).expect("isolated seccomp probe run");
     assert_eq!(res.1, 0);
     let _ = fs::remove_dir_all(&dir as &Path);
@@ -175,13 +170,29 @@ fn isolated_worker_seccomp_blocks_forbidden_syscalls() {
 #[test]
 fn capsule_rejects_malformed_trusted_pubkey_and_nonzero_reserved_bytes() {
     use helonium::rt::plugin_capsule::{decode_and_verify_hplug_trusted, encode_hplug, host_arch_id, parse_trusted_pubkey_str, PluginCapsule};
+    use helonium::rt::plugin_capsule_v3::{decode_and_verify_hplug_v3, encode_hplug_v3, CapsuleSlice, UniversalCapsule, ARCH_WASM32};
     assert_eq!(parse_trusted_pubkey_str("").unwrap(), None);
     assert_eq!(parse_trusted_pubkey_str("   ").unwrap(), None);
     assert!(parse_trusted_pubkey_str("deadbeef").is_err());
     assert!(parse_trusted_pubkey_str(&"zz".repeat(32)).is_err());
     assert_eq!(parse_trusted_pubkey_str(&"aa".repeat(32)).unwrap(), Some([0xaa; 32]));
-    let mut cap_bytes = encode_hplug(&PluginCapsule { arch_id: host_arch_id(), cap_mask: 0, abi_hash: [0u8; 32], blob: vec![1, 2, 3, 4] });
+    let (mut cap_bytes, mut v3_cap) = (
+        encode_hplug(&PluginCapsule { arch_id: host_arch_id(), cap_mask: 0, abi_hash: [0u8; 32], blob: vec![1, 2, 3, 4] }),
+        UniversalCapsule {
+            cap_mask: 0, abi_hash: [7u8; 32], pubkey: None,
+            slices: vec![CapsuleSlice { kind: ARCH_WASM32, os_mask: 0, blake3: helonium::blake3::hash_bytes(b"\x00asm\x01\x00\x00\x00"), bytes: b"\x00asm\x01\x00\x00\x00".to_vec() }],
+        },
+    );
+    let _ = &mut v3_cap;
     assert!(decode_and_verify_hplug_trusted(&cap_bytes, None, None).is_ok());
     cap_bytes[9] = 1;
     assert!(decode_and_verify_hplug_trusted(&cap_bytes, None, None).is_err());
+    let v3_bytes = encode_hplug_v3(&v3_cap, None);
+    assert!(decode_and_verify_hplug_v3(&v3_bytes, Some(&[7u8; 32]), None).is_ok());
+    assert!(decode_and_verify_hplug_v3(&v3_bytes, Some(&[8u8; 32]), None).is_err());
+    for (idx, val) in [(48, 2), (49, 1), (52, 1), (116, 1), (150, 1)] {
+        let mut bad = v3_bytes.clone();
+        bad[idx] = val;
+        assert!(decode_and_verify_hplug_v3(&bad, None, None).is_err(), "v3 bad byte at {idx}");
+    }
 }

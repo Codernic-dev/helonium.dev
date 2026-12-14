@@ -130,6 +130,22 @@ fn spawn_isolated_worker(exe: PathBuf) -> std::io::Result<Child> {
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
 }
 
+fn run_worker_io(
+    child: &mut Child, req: Vec<u8>, max_ticks: i64, max_bytes: i64,
+) -> Result<(ExitStatus, Vec<u8>), String> {
+    let cap = 5u64.saturating_add((max_bytes.max(65_536) as u64).min(64 * 1024 * 1024));
+    let out_reader = child.stdout.take().map(|out| {
+        std::thread::spawn(move || { let mut buf = Vec::new(); let _ = out.take(cap).read_to_end(&mut buf); buf })
+    });
+    let in_writer = child.stdin.take().map(|mut stdin| {
+        std::thread::spawn(move || { let _ = stdin.write_all(&req); })
+    });
+    let status = wait_with_deadline(child, max_ticks, max_bytes);
+    if let Some(h) = in_writer { let _ = h.join(); }
+    let stdout = out_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+    status.map(|s| (s, stdout))
+}
+
 pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks: i64, max_bytes: i64) -> u64 {
     let Some((blob, cap_mask)) = get_plugin_blob(handle) else { return 0; };
     let Some(exe) = resolve_worker_exe() else {
@@ -138,30 +154,16 @@ pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks
     };
     let req = match encode_worker_req(cap_mask, max_ticks, max_bytes, method, &read_bytes_buf(payload_h), &blob) {
         Ok(r) => r,
-        Err(msg) => {
-            plugin_sandbox::set_last_trap(msg);
-            return 0;
-        }
+        Err(msg) => { plugin_sandbox::set_last_trap(msg); return 0; }
     };
     let Ok(mut child) = spawn_isolated_worker(exe) else {
         plugin_sandbox::set_last_trap("SandboxError: failed to spawn isolated worker".into());
         return 0;
     };
-    let cap = 5u64.saturating_add((max_bytes.max(65_536) as u64).min(64 * 1024 * 1024));
-    let out_reader = child.stdout.take().map(|out| {
-        std::thread::spawn(move || { let mut buf = Vec::new(); let _ = out.take(cap).read_to_end(&mut buf); buf })
-    });
-    if let Some(mut stdin) = child.stdin.take() { let _ = stdin.write_all(&req); }
-    let status = match wait_with_deadline(&mut child, max_ticks, max_bytes) {
-        Ok(s) => s,
-        Err(msg) => {
-            if let Some(h) = out_reader { let _ = h.join(); }
-            plugin_sandbox::set_last_trap(msg);
-            return 0;
-        }
-    };
-    let stdout = out_reader.and_then(|h| h.join().ok()).unwrap_or_default();
-    decode_worker_reply(status, &stdout)
+    match run_worker_io(&mut child, req, max_ticks, max_bytes) {
+        Ok((status, stdout)) => decode_worker_reply(status, &stdout),
+        Err(msg) => { plugin_sandbox::set_last_trap(msg); 0 }
+    }
 }
 
 #[cfg(test)]
