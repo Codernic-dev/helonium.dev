@@ -35,7 +35,7 @@ fn jit_ok(src: &str) -> i32 {
 fn read_http_resp(s: &mut TcpStream) -> String {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 512];
-    loop {
+    for _ in 0..1024 {
         let n = s.read(&mut tmp).expect("read http resp");
         assert!(n > 0, "eof before full http resp");
         buf.extend_from_slice(&tmp[..n]);
@@ -48,6 +48,7 @@ fn read_http_resp(s: &mut TcpStream) -> String {
             if buf.len() >= end + 4 + cl { return st.into_owned(); }
         }
     }
+    panic!("exceeded max HTTP response read iterations");
 }
 
 #[test]

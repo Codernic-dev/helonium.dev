@@ -127,13 +127,20 @@ fn trap_jmp_unwinds_guest_exit_and_returns_sentinel() {
 fn mapped_jit_module_rejects_header_entry_and_oob_offsets() {
     use helonium::codegen::jit::MappedJitModule;
     assert!(unsafe { MappedJitModule::map_blob(&[0u8; 39]) }.is_err());
-    for bad_off in [0u64, 16, 24, 31, 40, 1024] {
-        let mut blob = vec![0u8; 40];
+    assert!(unsafe { MappedJitModule::map_blob(&[0u8; 40]) }.is_err());
+    for bad_off in [0u64, 16, 24, 31, 32, 36, 39, 64, 1024] {
+        let mut blob = vec![0u8; 64];
         blob[24..32].copy_from_slice(&bad_off.to_le_bytes());
         assert!(
             unsafe { MappedJitModule::map_blob(&blob) }.is_err(),
             "expected map_blob to reject entry_off={bad_off}"
         );
+    }
+    #[cfg(target_arch = "aarch64")]
+    for unaligned in [41u64, 42, 43] {
+        let mut blob = vec![0u8; 64];
+        blob[24..32].copy_from_slice(&unaligned.to_le_bytes());
+        assert!(unsafe { MappedJitModule::map_blob(&blob) }.is_err());
     }
 }
 
@@ -163,4 +170,18 @@ fn isolated_worker_seccomp_blocks_forbidden_syscalls() {
     let res = run_project_jit(&dir, vec![]).expect("isolated seccomp probe run");
     assert_eq!(res.1, 0);
     let _ = fs::remove_dir_all(&dir as &Path);
+}
+
+#[test]
+fn capsule_rejects_malformed_trusted_pubkey_and_nonzero_reserved_bytes() {
+    use helonium::rt::plugin_capsule::{decode_and_verify_hplug_trusted, encode_hplug, host_arch_id, parse_trusted_pubkey_str, PluginCapsule};
+    assert_eq!(parse_trusted_pubkey_str("").unwrap(), None);
+    assert_eq!(parse_trusted_pubkey_str("   ").unwrap(), None);
+    assert!(parse_trusted_pubkey_str("deadbeef").is_err());
+    assert!(parse_trusted_pubkey_str(&"zz".repeat(32)).is_err());
+    assert_eq!(parse_trusted_pubkey_str(&"aa".repeat(32)).unwrap(), Some([0xaa; 32]));
+    let mut cap_bytes = encode_hplug(&PluginCapsule { arch_id: host_arch_id(), cap_mask: 0, abi_hash: [0u8; 32], blob: vec![1, 2, 3, 4] });
+    assert!(decode_and_verify_hplug_trusted(&cap_bytes, None, None).is_ok());
+    cap_bytes[9] = 1;
+    assert!(decode_and_verify_hplug_trusted(&cap_bytes, None, None).is_err());
 }

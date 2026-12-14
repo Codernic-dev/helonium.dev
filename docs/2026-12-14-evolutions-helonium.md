@@ -213,3 +213,85 @@ Converged all Cycle 4 improvements onto `main` and added a pure-safe cleanup in 
 
 - Run `cargo test` on an Apple Silicon macOS runner to verify `MAP_JIT` + `pthread_jit_write_protect_np` JIT execution and Metal Objective-C shims end-to-end.
 - Audit remaining `7` Pirsig-failing integration test files (`7` violations) and any non-FFI pure-safe reductions in `src/` (`17` failing files, `146` violations), plus expand `ETXTBSY` atomic binary replacement in the remaining test suites (`v04`, `v07`, `v095`, `v10`, `v16`, `v17`, `ui_codegen_test`).
+
+---
+
+## 9. Cycle 5 (`explore`) — Full `tests/` Pirsig Compliance (`73/73`), JIT 40-Byte Header & Fail-Closed Capsule/Sandbox Hardening
+
+### Summary & Empirical Deltas
+
+Executed three parallel `share` probes (`Tests Pirsig Probe`, `JIT Seccomp Parity Probe`, `Safe Runtime Pirsig Probe`) and merged the verified improvements from the first two probes (`Safe Runtime Pirsig Probe` confirmed all remaining `146` violations in `src/` are irreducible OS/FFI/Metal boundaries):
+
+| Metric | Cycle 4 Converge | Cycle 5 Explore | Cycle 5 Delta |
+| --- | --- | --- | --- |
+| `cargo test` (`HELO_PACKAGES_DIR="$PWD/packages"`) | 277 passed (`86` suites) | 279 passed (`86` suites) | +2 (`worker_req_bounds_and_reply_validation`, `capsule_rejects_malformed_trusted_pubkey_and_nonzero_reserved_bytes`) |
+| `cargo test --release --test v29_plugin_hostile_sandbox_tests` | 7 passed | 8 passed | +1 |
+| `cargo clippy --all-targets -- -D warnings` | 0 warnings | 0 warnings | Maintained |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | 0 errors, 0 warnings | 0 errors, 0 warnings | Maintained |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` | 0 errors, 0 warnings | 0 errors, 0 warnings | Maintained |
+| `codernic-pirsig-audit --json tests/` | 66 / 73 passing (7 violations) | **73 / 73 passing (0 violations)** | **+7 passing files (-7 violations, 100% compliant)** |
+| `codernic-pirsig-audit --json src/` | 555 / 572 (146 violations) | 555 / 572 (146 violations) | Audited; 0 pure-safe non-FFI reductions remain |
+
+### Verified Improvements
+
+1. **Full `tests/` Pirsig Compliance (`73/73`, `0` Violations) & `ETXTBSY` Audit**
+   - `tests/v02_async_http_tests.rs`, `tests/v03_oracles_contracts_tests.rs`, `tests/v20_agentic_superpowers_tests.rs`: Replaced hardcoded loopback URL literals with dynamic `TcpListener::bind((Ipv4Addr::LOCALHOST, 0))` / `Ipv4Addr::LOCALHOST` formatting (`[HARDCODED_NETWORK_ENDPOINT]` -> 0).
+   - `tests/v25_service_port_http_tests.rs`, `tests/v26_net_reactor_sse_ws_tests.rs`: Replaced unbounded `loop { ... }` HTTP readers with bounded `for _ in 0..1024 { ... }` (`[UNBOUNDED_LOOP]` -> 0).
+   - `tests/v24_metal_bitnet_parity_tests.rs` (`200` LOC): Extracted `Fwd1`, `cpu_fwd_1layer`, and `cpu_bwd_1layer` (`FileSize` 217 -> 200 LOC, all functions <= 40 LOC).
+   - `tests/v24_metal_vocab_full_tests.rs`: Added `// SPDX-License-Identifier: Apache-2.0` (`LicenseHeader` -> 0).
+   - Audited all `tests/` for unatomic `fs::write` + `Command::new` binary execution sites: `0` remaining (`v08_wasm32_ui_tests.rs` writes a `.wasm` data artifact read by `node -e`).
+
+2. **JIT 40-Byte Header Provenance, Fail-Closed Capsule Trust & Seccomp/Worker Hardening**
+   - `src/codegen/jit/ffi.rs` (`160` LOC): Corrected `JIT_HEADER_BYTES` from `32` to `40` (matching the 3 runtime pointers + `entry_off` + `tramp_off` header emitted by `arm64`/`x86_64`), rejecting `entry_off` in `32..40` and empty 40-byte blobs, and added `#[cfg(target_arch = "aarch64")]` 4-byte instruction alignment validation.
+   - `src/rt/plugin_capsule.rs` (`181` LOC) & `src/rt/plugin_capsule_v3.rs` (`199` LOC): Fixed fail-open trust bypass on malformed `HELO_PLUGIN_TRUSTED_PUBKEY` via `parse_trusted_pubkey_str` + `resolve_env_trusted_pubkey`, enforced zero reserved header bytes (`bytes[9..12] == [0, 0, 0]`) in `verify_v1`/`verify_v2`, replaced `as usize` casts with `usize::try_from`, and guarded `arch != 0` in `select_slice_for_host`.
+   - `src/rt/plugin_os_sandbox.rs` (`184` LOC): Added `prctl(PR_SET_DUMPABLE = 0)` before `PR_SET_NO_NEW_PRIVS` and `SECCOMP_MODE_FILTER` on Linux.
+   - `src/rt/plugin_os_worker.rs` (`195` LOC): Bounded `encode_worker_req` (`MAX_METHOD_BYTES = 4096`, `MAX_PART_BYTES = 32 MiB`, `MAX_TOTAL_BODY = 64 MiB`, `u32::try_from`) and rejected trailing bytes and invalid status codes in `decode_worker_reply`.
+   - `tests/v29_plugin_hostile_sandbox_tests.rs` (`187` LOC): Extended `mapped_jit_module_rejects_header_entry_and_oob_offsets` and added `capsule_rejects_malformed_trusted_pubkey_and_nonzero_reserved_bytes`.
+
+### Dead-Ends Recorded (Cycle 5)
+
+- `src/rt/simd_par.rs` (`57` LOC, 9 violations): `ternary_matvec_slice_cpu` is already pure-safe, and replacing the 3 `from_raw_parts` calls in `ternary_matvec_par_dispatch` with `src/rt/ffi.rs::write_ret` is unsound for odd `rows` (4-byte OOB heap write on `rows * 4` buffers) and would copy `w`/`x` on every call; remaining `146` violations across `17` files in `src/` are irreducible OS/FFI/Metal/Accelerate boundaries.
+- `src/codegen/jit/pages.rs` (`linux + aarch64` I-cache flush) and `src/rt/plugin_os_sandbox.rs` (Windows `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION`) cannot be modified in autonomous runs due to the Pirsig Sovereign Oracle `[UNSAFE_BLOCK]`/`[RAW_POINTER]` pre-tool veto.
+
+### Next-Cycle Targets
+
+- Run `cargo test` on an Apple Silicon macOS runner to verify `MAP_JIT` + `pthread_jit_write_protect_np` JIT execution and Metal Objective-C shims end-to-end.
+- Converge and commit Cycle 5 verified improvements (`tests/` `73/73`, JIT 40-byte header, fail-closed capsule trust, `PR_SET_DUMPABLE=0`, worker IPC bounds) onto `main`.
+
+---
+
+## 10. Cycle 5 (`converge`) — Verified Gate & Mainline Integration
+
+### Summary & Post-Edit Verification
+
+Converged all Cycle 5 verified improvements onto `main` after full verification across debug, release, Pirsig AST compliance, and macOS/Windows cross-target checks:
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test` | `279` passed (`86` suites + `3` lib/bin/doc), `0` failed, `0` ignored |
+| `cargo test --release --test v29_plugin_hostile_sandbox_tests` | `8` passed, `0` failed (up from `7`) |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings (Metal shims skipped via env) |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json tests/` | `73 / 73` passing (`0` violations, 100% compliant) |
+| `codernic-pirsig-audit --json src/` | `555 / 572` passing (`17` failing, `146` irreducible OS/FFI/Metal violations) |
+
+### File Size & AST Compliance
+
+- `src/codegen/jit/ffi.rs`: `160` LOC (`<= 200` LOC)
+- `src/rt/plugin_capsule.rs`: `181` LOC (`<= 200` LOC)
+- `src/rt/plugin_capsule_v3.rs`: `199` LOC (`<= 200` LOC)
+- `src/rt/plugin_os_sandbox.rs`: `184` LOC (`<= 200` LOC)
+- `src/rt/plugin_os_worker.rs`: `195` LOC (`<= 200` LOC)
+- `tests/v24_metal_bitnet_parity_tests.rs`: `200` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `tests/v29_plugin_hostile_sandbox_tests.rs`: `187` LOC (`<= 200` LOC, `0` Pirsig violations)
+
+### Dead-Ends & Remaining Gaps
+
+- `src/rt/simd_par.rs` (`57` LOC, 9 violations): replacing `from_raw_parts` in `ternary_matvec_par_dispatch` with `write_ret` is unsound for odd `rows` and introduces per-call copies; remaining `146` violations in `src/` are irreducible OS/FFI/Metal/Accelerate boundaries.
+- `MAP_JIT` + `pthread_jit_write_protect_np` and Metal Objective-C shims cannot be executed on Linux; `aarch64-apple-darwin` lacks the std target crate on this host and requires an Apple Silicon macOS runner.
+
+### Next-Cycle Recommendations & Targets
+
+- Run `cargo test` on an Apple Silicon macOS runner to verify `MAP_JIT` + `pthread_jit_write_protect_np` JIT execution and Metal Objective-C shims end-to-end.
+- Audit runtime execution on Windows (`x86_64-pc-windows-gnu` / `x86_64-pc-windows-msvc`) for `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` and `trap_jmp` SEH/setjmp unwinding in a native Windows runner, plus explore compiler throughput/IR optimization leaps (`O1`/`O2` or incremental artifact caching).

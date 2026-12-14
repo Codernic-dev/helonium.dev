@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use helonium::rt::gpu::metal_bitnet_graph::gpu_bitnet_sync_weights;

@@ -25,18 +25,31 @@ fn resolve_worker_exe() -> Option<PathBuf> {
     None
 }
 
-fn encode_worker_req(cap_mask: u32, max_ticks: i64, max_bytes: i64, method: &str, input: &[u8], blob: &[u8]) -> Vec<u8> {
-    let mut req = Vec::with_capacity(32 + method.len() + input.len() + blob.len());
+fn encode_worker_req(
+    cap_mask: u32, max_ticks: i64, max_bytes: i64, method: &str, input: &[u8], blob: &[u8],
+) -> Result<Vec<u8>, String> {
+    const MAX_METHOD_BYTES: usize = 4096;
+    const MAX_PART_BYTES: usize = 32 * 1024 * 1024;
+    const MAX_TOTAL_BODY: usize = 64 * 1024 * 1024;
+    if method.len() > MAX_METHOD_BYTES || input.len() > MAX_PART_BYTES || blob.len() > MAX_PART_BYTES {
+        return Err("SandboxError: request exceeds limit".into());
+    }
+    let total_body = method.len().checked_add(input.len()).and_then(|v| v.checked_add(blob.len()))
+        .filter(|&n| n <= MAX_TOTAL_BODY)
+        .ok_or_else(|| "SandboxError: request exceeds limit".to_string())?;
+    let to_u32 = |n: usize| u32::try_from(n).map_err(|_| "SandboxError: request exceeds limit".to_string());
+    let (m_u32, in_u32, b_u32) = (to_u32(method.len())?, to_u32(input.len())?, to_u32(blob.len())?);
+    let mut req = Vec::with_capacity(32 + total_body);
     req.extend_from_slice(&cap_mask.to_le_bytes());
     req.extend_from_slice(&max_ticks.max(0).to_le_bytes());
     req.extend_from_slice(&max_bytes.max(0).to_le_bytes());
-    req.extend_from_slice(&(method.len() as u32).to_le_bytes());
-    req.extend_from_slice(&(input.len() as u32).to_le_bytes());
-    req.extend_from_slice(&(blob.len() as u32).to_le_bytes());
+    req.extend_from_slice(&m_u32.to_le_bytes());
+    req.extend_from_slice(&in_u32.to_le_bytes());
+    req.extend_from_slice(&b_u32.to_le_bytes());
     req.extend_from_slice(method.as_bytes());
     req.extend_from_slice(input);
     req.extend_from_slice(blob);
-    req
+    Ok(req)
 }
 
 fn evaluate_footprint_sample(sample: Result<Option<u64>, i32>, mem_cap: u64, probe_failures: &mut u32) -> Result<(), String> {
@@ -94,9 +107,14 @@ fn decode_worker_reply(status: ExitStatus, stdout: &[u8]) -> u64 {
         plugin_sandbox::set_last_trap("SandboxError: truncated worker reply".into());
         return 0;
     };
-    if stdout[0] == 1 { alloc_bytes_buf(slice.to_vec()) } else {
-        plugin_sandbox::set_last_trap(String::from_utf8_lossy(slice).into_owned());
-        0
+    if stdout.len() != end {
+        plugin_sandbox::set_last_trap("SandboxError: malformed worker reply trailing bytes".into());
+        return 0;
+    }
+    match stdout[0] {
+        1 => alloc_bytes_buf(slice.to_vec()),
+        0 => { plugin_sandbox::set_last_trap(String::from_utf8_lossy(slice).into_owned()); 0 }
+        _ => { plugin_sandbox::set_last_trap("SandboxError: invalid worker reply status".into()); 0 }
     }
 }
 
@@ -118,7 +136,13 @@ pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks
         plugin_sandbox::set_last_trap("SandboxError: helo worker binary not found".into());
         return 0;
     };
-    let req = encode_worker_req(cap_mask, max_ticks, max_bytes, method, &read_bytes_buf(payload_h), &blob);
+    let req = match encode_worker_req(cap_mask, max_ticks, max_bytes, method, &read_bytes_buf(payload_h), &blob) {
+        Ok(r) => r,
+        Err(msg) => {
+            plugin_sandbox::set_last_trap(msg);
+            return 0;
+        }
+    };
     let Ok(mut child) = spawn_isolated_worker(exe) else {
         plugin_sandbox::set_last_trap("SandboxError: failed to spawn isolated worker".into());
         return 0;
@@ -156,5 +180,16 @@ mod tests {
         assert!(err.contains("footprint probe failed (errno 22)"), "got: {err}");
         let oom = evaluate_footprint_sample(Ok(Some(2048)), 1024, &mut fails).expect_err("must enforce cap");
         assert!(oom.contains("physical memory limit exceeded"), "got: {oom}");
+    }
+    #[test]
+    fn worker_req_bounds_and_reply_validation() {
+        assert!(super::encode_worker_req(0, 1, 1, &"m".repeat(4097), &[], &[]).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            let ok = std::process::ExitStatus::from_raw(0);
+            assert_eq!(super::decode_worker_reply(ok, &[1, 1, 0, 0, 0, 9, 99]), 0);
+            assert_eq!(super::decode_worker_reply(ok, &[2, 0, 0, 0, 0]), 0);
+        }
     }
 }

@@ -105,6 +105,7 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     bpf.push(SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x8000_0000 });
     let prog = SockFprog { len: bpf.len() as u16, filter: bpf.as_ptr() };
     unsafe {
+        if prctl(4, 0, 0, 0, 0) != 0 { return Err("prctl(PR_SET_DUMPABLE) failed".into()); }
         if prctl(38, 1, 0, 0, 0) != 0 { return Err("prctl(NO_NEW_PRIVS) failed".into()); }
         if prctl(22, 2, &prog as *const _ as usize, 0, 0) != 0 { return Err("seccomp failed".into()); }
     }

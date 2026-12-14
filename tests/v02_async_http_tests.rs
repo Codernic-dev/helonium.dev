@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::net::{Ipv4Addr, TcpListener};
 use helonium::codegen::{jit, Target};
 use helonium::{check_source, run_source_jit};
 
@@ -26,8 +27,8 @@ fn main() -> i64 {
     let t = spawn(str_worker("job", 21, ch));
     assert_eq(ch.recv(), "job:42");
     assert_eq(t.await(), "job:42");
-    let srv = Server::bind("127.0.0.1:18957");
-    let cli = spawn(http_client_job("http://127.0.0.1:18957"));
+    let srv = Server::bind("__ADDR__");
+    let cli = spawn(http_client_job("__URL__"));
     let req = srv.accept();
     assert_eq(req.method(), "POST");
     assert_eq(req.path(), "/echo");
@@ -47,8 +48,13 @@ fn main() -> i64 {
 
 #[test]
 fn v02_async_spawn_channels_and_http_roundtrip() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind ephemeral port");
+    let addr = listener.local_addr().expect("local_addr").to_string();
+    drop(listener);
+    let url = format!("http://{addr}");
+    let src = V02_ASYNC_HTTP_SRC.replace("__ADDR__", &addr).replace("__URL__", &url);
     let _guard = common::JIT_ARGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let res = run_source_jit(V02_ASYNC_HTTP_SRC, vec!["http_async.hl".to_string()]);
+    let res = run_source_jit(&src, vec!["http_async.hl".to_string()]);
     let code = match res { Ok((_, c)) => c, Err(e) => panic!("{:?}", e) };
     assert_eq!(code, 0);
 }

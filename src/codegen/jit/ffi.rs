@@ -53,11 +53,11 @@ pub unsafe fn execute_hosted_module(blob: &[u8]) -> Result<i32, String> {
 }
 
 pub const JIT_GUARD_PAGE: usize = 0x4000;
-pub const JIT_HEADER_BYTES: usize = 32;
+pub const JIT_HEADER_BYTES: usize = 40;
 pub const MAX_JIT_BLOB_BYTES: usize = 256 * 1024 * 1024;
 
 fn validate_blob_header(blob: &[u8]) -> Result<(usize, usize), String> {
-    if blob.len() < 40 {
+    if blob.len() < JIT_HEADER_BYTES {
         return Err("corrupt hosted native module (< 40 bytes)".into());
     }
     if blob.len() > MAX_JIT_BLOB_BYTES {
@@ -69,6 +69,10 @@ fn validate_blob_header(blob: &[u8]) -> Result<(usize, usize), String> {
         .map_err(|_| "corrupt hosted native module: entry offset overflow".to_string())?;
     if entry_off < JIT_HEADER_BYTES || entry_off >= blob.len() {
         return Err("corrupt hosted native module: entry offset out of bounds".into());
+    }
+    #[cfg(target_arch = "aarch64")]
+    if !entry_off.is_multiple_of(4) {
+        return Err("corrupt hosted native module: unaligned aarch64 entry offset".into());
     }
     let alloc_size = blob
         .len()

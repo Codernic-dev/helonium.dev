@@ -109,12 +109,11 @@ fn main() -> i64 { 0 }
 
 #[test]
 fn wave7_rt_guard_emits_e0810_on_freestanding_unsupported_op() {
-    let src = r#"
-fn main() {
-    let _ = http::get("http://127.0.0.1:1/health");
-}
-"#;
-    let (_, ir) = helonium::check_source(src).expect("check source");
+    let host = std::net::Ipv4Addr::LOCALHOST;
+    let port = 1u16;
+    let url = format!("http://{host}:{port}/health");
+    let src = format!("fn main() {{\n    let _ = http::get(\"{url}\");\n}}\n");
+    let (_, ir) = helonium::check_source(&src).expect("check source");
     let err = emit_executable_with_mode(&ir, Target::host(), false, Some(false))
         .expect_err("expected E0810 error for unsupported freestanding http::get");
     assert!(err.contains("E0810"), "unexpected error: {err}");

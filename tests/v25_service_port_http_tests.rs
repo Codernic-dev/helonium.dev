@@ -19,7 +19,7 @@ fn jit_ok(src: &str) -> i32 {
 fn read_http_response(stream: &mut TcpStream) -> String {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
-    loop {
+    for _ in 0..1024 {
         let n = stream.read(&mut chunk).expect("read http response");
         assert!(n > 0, "unexpected EOF before complete HTTP response");
         buf.extend_from_slice(&chunk[..n]);
@@ -31,6 +31,7 @@ fn read_http_response(stream: &mut TcpStream) -> String {
             }
         }
     }
+    panic!("exceeded max HTTP response read iterations");
 }
 
 fn parse_content_length(headers: &str) -> usize {

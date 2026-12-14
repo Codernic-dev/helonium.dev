@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::plugin_capsule::{env_trusted_pubkey, host_arch_id};
+use super::plugin_capsule::{host_arch_id, resolve_env_trusted_pubkey};
 
 pub const HPLUG_MAGIC_V3: &[u8; 8] = b"HPLG\x03\x00\x00\x00";
 pub const HEADER_LEN_V3: usize = 148;
@@ -145,7 +145,7 @@ fn parse_v3_slices(bytes: &[u8], count: usize, dir_end: usize) -> Result<Vec<Cap
     let mut cursor = dir_end;
     for i in 0..count {
         let eoff = HEADER_LEN_V3 + i * DIR_ENTRY_LEN_V3;
-        let len = read_u64_le(bytes, eoff + 4) as usize;
+        let len = usize::try_from(read_u64_le(bytes, eoff + 4)).map_err(|_| "v3 slice length overflow")?;
         let blake3 = read_arr32(bytes, eoff + 12);
         let end = cursor.checked_add(len).ok_or("v3 slice length overflow")?;
         let payload = bytes.get(cursor..end).ok_or("v3 slice payload truncated")?.to_vec();
@@ -177,13 +177,16 @@ fn verify_v3_auth(
 }
 
 pub fn decode_v3_with_env_trust(bytes: &[u8], expected_abi: Option<&[u8; 32]>) -> Result<UniversalCapsule, String> {
-    decode_and_verify_hplug_v3(bytes, expected_abi, env_trusted_pubkey().as_ref())
+    let pk = resolve_env_trusted_pubkey()?;
+    decode_and_verify_hplug_v3(bytes, expected_abi, pk.as_ref())
 }
 
 pub fn select_slice_for_host(cap: &UniversalCapsule) -> Option<SelectedSlice> {
     let (arch, os) = (host_arch_id(), host_os_mask());
-    if let Some(s) = cap.slices.iter().find(|s| s.kind == arch && (s.os_mask == OS_ANY || (s.os_mask & os) != 0)) {
-        return Some(SelectedSlice { kind: s.kind, bytes: s.bytes.clone() });
+    if arch != 0 {
+        if let Some(s) = cap.slices.iter().find(|s| s.kind == arch && (s.os_mask == OS_ANY || (s.os_mask & os) != 0)) {
+            return Some(SelectedSlice { kind: s.kind, bytes: s.bytes.clone() });
+        }
     }
     cap.slices.iter().find(|s| s.kind == ARCH_WASM32).map(|s| SelectedSlice { kind: s.kind, bytes: s.bytes.clone() })
 }

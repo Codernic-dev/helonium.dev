@@ -89,6 +89,7 @@ fn copy_arr<const N: usize>(b: &[u8]) -> [u8; N] {
 
 fn verify_v1(bytes: &[u8], expected_abi: Option<&[u8; 32]>) -> Result<PluginCapsule, String> {
     if bytes.len() < HEADER_LEN { return Err("capsule data too short for header".into()); }
+    if bytes[9..12] != [0, 0, 0] { return Err("capsule non-zero reserved header bytes".into()); }
     let arch_id = bytes[8];
     if arch_id != host_arch_id() {
         return Err(format!("capsule arch mismatch: got {}, host {}", arch_id, host_arch_id()));
@@ -96,7 +97,7 @@ fn verify_v1(bytes: &[u8], expected_abi: Option<&[u8; 32]>) -> Result<PluginCaps
     let cap_mask = read_u32_le(bytes, 12);
     let abi_hash: [u8; 32] = copy_arr(&bytes[16..48]);
     let sig: [u8; 32] = copy_arr(&bytes[48..80]);
-    let blob_len = read_u64_le(bytes, 80) as usize;
+    let blob_len = usize::try_from(read_u64_le(bytes, 80)).map_err(|_| "capsule length overflow")?;
     let total = HEADER_LEN.checked_add(blob_len).ok_or_else(|| "capsule length overflow".to_string())?;
     if bytes.len() != total { return Err("capsule length mismatch".into()); }
     let blob = bytes[HEADER_LEN..total].to_vec();
@@ -111,13 +112,14 @@ fn verify_v2(
     bytes: &[u8], expected_abi: Option<&[u8; 32]>, expected_pk: Option<&[u8; 32]>,
 ) -> Result<PluginCapsule, String> {
     if bytes.len() < HEADER_LEN_V2 { return Err("v2 capsule data too short".into()); }
+    if bytes[9..12] != [0, 0, 0] { return Err("capsule non-zero reserved header bytes".into()); }
     let arch_id = bytes[8];
     if arch_id != host_arch_id() {
         return Err(format!("capsule arch mismatch: got {}, host {}", arch_id, host_arch_id()));
     }
     let cap_mask = read_u32_le(bytes, 12);
     let abi_hash: [u8; 32] = copy_arr(&bytes[16..48]);
-    let blob_len = read_u64_le(bytes, 48) as usize;
+    let blob_len = usize::try_from(read_u64_le(bytes, 48)).map_err(|_| "capsule length overflow")?;
     let pubkey: [u8; 32] = copy_arr(&bytes[56..88]);
     let sig: [u8; 64] = copy_arr(&bytes[88..152]);
     if expected_pk.is_some_and(|exp| exp != &pubkey) {
@@ -134,10 +136,25 @@ fn verify_v2(
     Ok(PluginCapsule { arch_id, cap_mask, abi_hash, blob })
 }
 
+pub fn parse_trusted_pubkey_str(raw: &str) -> Result<Option<[u8; 32]>, String> {
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    let bytes = crate::rt::bytes_rt::parse_hex_bytes(raw);
+    let pk = <[u8; 32]>::try_from(bytes.as_slice())
+        .map_err(|_| "invalid HELO_PLUGIN_TRUSTED_PUBKEY: expected 32-byte hex Ed25519 pubkey".to_string())?;
+    Ok(Some(pk))
+}
+
+pub(crate) fn resolve_env_trusted_pubkey() -> Result<Option<[u8; 32]>, String> {
+    match std::env::var("HELO_PLUGIN_TRUSTED_PUBKEY") {
+        Ok(raw) => parse_trusted_pubkey_str(&raw),
+        Err(_) => Ok(None),
+    }
+}
+
 pub fn env_trusted_pubkey() -> Option<[u8; 32]> {
-    let raw = std::env::var("HELO_PLUGIN_TRUSTED_PUBKEY").ok()?;
-    let bytes = crate::rt::bytes_rt::parse_hex_bytes(&raw);
-    <[u8; 32]>::try_from(bytes.as_slice()).ok()
+    resolve_env_trusted_pubkey().ok().flatten()
 }
 
 pub fn decode_and_verify_hplug_trusted(
@@ -155,7 +172,8 @@ pub fn decode_and_verify_hplug_trusted(
 }
 
 pub fn decode_and_verify_hplug(bytes: &[u8], expected_abi: Option<&[u8; 32]>) -> Result<PluginCapsule, String> {
-    decode_and_verify_hplug_trusted(bytes, expected_abi, env_trusted_pubkey().as_ref())
+    let pk = resolve_env_trusted_pubkey()?;
+    decode_and_verify_hplug_trusted(bytes, expected_abi, pk.as_ref())
 }
 
 pub fn call_extern_c_i64(sym_name: &str, args: &[u64]) -> Result<u64, String> {

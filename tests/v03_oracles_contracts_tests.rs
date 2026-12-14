@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::net::{Ipv4Addr, TcpListener};
 use helonium::{check_project, check_source, run_source_jit};
 
 const BROKEN_DISCOUNT_SRC: &str = r#"
@@ -31,10 +32,10 @@ fn local_llm_gateway(srv: Server) -> i64 {
 }
 
 fn main() -> i64 {
-    let srv = Server::bind("127.0.0.1:18963");
+    let srv = Server::bind("__ADDR__");
     let bg = spawn(local_llm_gateway(srv));
     async::sleep_ms(5);
-    let model = AiModel::endpoint("http://127.0.0.1:18963/v1/chat/completions", "helo-guard-v1", "sk-test-local");
+    let model = AiModel::endpoint("__URL__", "helo-guard-v1", "sk-test-local");
     let schema = FraudVerdict::schema();
     let parsed = model.ask_json("Classify order #77", schema);
     assert_eq(parsed.is_valid(), true);
@@ -95,8 +96,13 @@ fn v03_design_by_contract_and_live_ai_endpoint_ask_json() {
     let (exit_code, _) = common::compile_and_run_host("dbc_ensures_fail", BROKEN_DISCOUNT_SRC);
     assert_eq!(exit_code, 103);
 
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind ephemeral port");
+    let addr = listener.local_addr().expect("local_addr").to_string();
+    drop(listener);
+    let url = format!("http://{addr}/v1/chat/completions");
+    let src = AI_E2E_SRC.replace("__ADDR__", &addr).replace("__URL__", &url);
     let _guard = common::JIT_ARGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let res = run_source_jit(AI_E2E_SRC, vec!["ai_e2e.hl".to_string()]);
+    let res = run_source_jit(&src, vec!["ai_e2e.hl".to_string()]);
     let code = match res { Ok((_, c)) => c, Err(e) => panic!("ask_json failed: {:?}", e) };
     assert_eq!(code, 0);
 }
