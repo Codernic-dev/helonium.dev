@@ -3,7 +3,7 @@ exclude = ["tools/helo-migrate", "examples/rust_checkout_crate", "benchmarks/ai_
 
 [package]
 name = "helonium"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 license = "Apache-2.0"
 homepage = "https://helonium.dev"
