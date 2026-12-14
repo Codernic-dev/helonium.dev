@@ -109,7 +109,10 @@ pub(crate) fn emit_verified_hosted_blob_from_ir(ir: &crate::ir::IrModule, target
 }
 
 pub fn execute_verified_hosted_module(blob: &VerifiedJitBlob) -> Result<i32, String> {
-    execute_verified_blob(&blob.0)
+    let _guard = HostExecGuard::enter();
+    let _watchdog = crate::sys_limits::MemoryWatchdog::start_for_host();
+    let mapped = MappedJitModule::map_verified_blob(&blob.0)?;
+    Ok(mapped.execute())
 }
 
 pub fn map_verified_module(blob: &VerifiedJitBlob) -> Result<MappedJitModule, String> {
@@ -119,11 +122,6 @@ pub fn map_verified_module(blob: &VerifiedJitBlob) -> Result<MappedJitModule, St
 pub fn verify_and_map_hplug(bytes: &[u8], expected_abi: Option<&[u8; 32]>) -> Result<MappedJitModule, String> {
     let cap = crate::rt::plugin_capsule::decode_and_verify_hplug(bytes, expected_abi)?;
     MappedJitModule::map_verified_blob(&cap.blob)
-}
-
-pub(crate) fn execute_verified_blob(blob: &[u8]) -> Result<i32, String> {
-    let _guard = HostExecGuard::enter();
-    ffi::execute_verified_blob(blob)
 }
 
 #[cfg(test)]

@@ -75,12 +75,12 @@ pub fn run_unit_ir_isolated(
     program_name: &str,
     timeout: Duration,
 ) -> Result<i32, Vec<Diagnostic>> {
-    let blob = codegen::jit::emit_hosted_blob(ir_mod, Target::host())
+    let blob = codegen::jit::emit_verified_hosted_blob_from_ir(ir_mod, Target::host())
         .map_err(|msg| vec![Diagnostic::error("E0601", Span::new(0, 0), msg)])?;
     let exe = resolve_unit_worker_exe().ok_or_else(|| {
         vec![Diagnostic::error("E0602", Span::new(0, 0), "isolated unit worker binary (`helo`) not found")]
     })?;
-    let req = encode_unit_worker_req(program_name, &blob);
+    let req = encode_unit_worker_req(program_name, blob.as_bytes());
     let mut child = Command::new(exe)
         .env("HELO_UNIT_WORKER", "1")
         .stdin(Stdio::piped())
@@ -110,7 +110,10 @@ pub fn run_unit_worker_main() -> i32 {
     crate::ensure_jit_plugin_compiler();
     rt::set_program_args(vec![program_name]);
     rt::set_suppress_jit_stdout(true);
-    let code = codegen::jit::execute_verified_blob(blob).unwrap_or(102);
+    let _watchdog = crate::sys_limits::MemoryWatchdog::start_for_host();
+    let code = codegen::jit::MappedJitModule::map_verified_blob(blob)
+        .map(|m| m.execute())
+        .unwrap_or(102);
     rt::set_suppress_jit_stdout(false);
     code
 }

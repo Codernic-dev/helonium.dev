@@ -7,6 +7,7 @@ pub mod lexer; pub mod loader; pub mod loader_coc; pub mod lsp; pub mod mcp; pub
 pub mod parser; pub mod rt; pub mod sdk; pub mod sema; pub mod span;
 pub mod sys_limits; pub mod ui_ir; pub mod verify;
 
+pub mod jit_disk_cache;
 pub mod lib_jit;
 pub use lib_jit::*;
 

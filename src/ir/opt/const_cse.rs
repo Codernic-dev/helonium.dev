@@ -107,8 +107,13 @@ fn fold_identity(op: IrBinOp, dst: VReg, lhs: VReg, rhs: VReg, st: &BlockState) 
     match (op, lc, rc) {
         (IrBinOp::Add | IrBinOp::Sub, _, Some(0)) => Some(Inst::Mov { dst, src: lhs }),
         (IrBinOp::Add, Some(0), _) => Some(Inst::Mov { dst, src: rhs }),
+        (IrBinOp::Sub, Some(0), _) => Some(Inst::UnOp { op: IrUnOp::Neg, dst, src: rhs }),
         (IrBinOp::Mul | IrBinOp::Div, _, Some(1)) => Some(Inst::Mov { dst, src: lhs }),
         (IrBinOp::Mul, Some(1), _) => Some(Inst::Mov { dst, src: rhs }),
+        (IrBinOp::Mul, _, Some(2)) => Some(Inst::BinOp { op: IrBinOp::Add, dst, lhs, rhs: lhs }),
+        (IrBinOp::Mul, Some(2), _) => Some(Inst::BinOp { op: IrBinOp::Add, dst, lhs: rhs, rhs }),
+        (IrBinOp::Mul, _, Some(-1)) => Some(Inst::UnOp { op: IrUnOp::Neg, dst, src: lhs }),
+        (IrBinOp::Mul, Some(-1), _) => Some(Inst::UnOp { op: IrUnOp::Neg, dst, src: rhs }),
         (IrBinOp::Mul, _, Some(0)) | (IrBinOp::Mul, Some(0), _) | (IrBinOp::Rem, _, Some(1)) => {
             Some(Inst::ConstInt { dst, val: 0 })
         }

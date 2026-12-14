@@ -39,11 +39,6 @@ unsafe fn write_blob_header_and_rx(base: usize, alloc_size: usize, blob: &[u8]) 
     Ok(mem)
 }
 
-pub(crate) fn execute_verified_blob(blob: &[u8]) -> Result<i32, String> {
-    // SAFETY: Caller is crate-internal verified compiler/capsule pipeline (`pub(crate)` only).
-    unsafe { execute_hosted_module(blob) }
-}
-
 /// # Safety
 /// Caller must ensure `blob` contains valid Helonium-emitted native machine code for the host target.
 pub unsafe fn execute_hosted_module(blob: &[u8]) -> Result<i32, String> {

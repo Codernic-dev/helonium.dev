@@ -58,15 +58,8 @@ pub fn compile_project_hosted_jit(
     path: &Path,
     mode: BuildMode,
 ) -> Result<(CompileTimings, Vec<u8>, OracleReport), ProjectCompileError> {
-    let total_start = Instant::now();
-    let (project, mut timings, ir_mod, report) = check_project_mode(path, mode)?;
-    let t4 = Instant::now();
-    let blob = codegen::jit::emit_hosted_blob(&ir_mod, Target::host()).map_err(|msg| ProjectCompileError {
-        source_map: project.source_map, diags: vec![Diagnostic::error("E0601", crate::span::Span::new(0, 0), msg)],
-    })?;
-    timings.codegen = t4.elapsed();
-    timings.total = total_start.elapsed();
-    Ok((timings, blob, report))
+    let (timings, blob, report) = compile_verified_project_hosted_jit(path, mode)?;
+    Ok((timings, blob.as_bytes().to_vec(), report))
 }
 
 pub fn run_project_jit(
@@ -74,9 +67,9 @@ pub fn run_project_jit(
     program_args: Vec<String>,
 ) -> Result<(CompileTimings, i32), ProjectCompileError> {
     crate::ensure_jit_plugin_compiler();
-    let (timings, blob, _) = compile_project_hosted_jit(path, BuildMode::Prod)?;
+    let (timings, blob, _) = compile_verified_project_hosted_jit(path, BuildMode::Prod)?;
     rt::set_program_args(program_args);
-    let code = codegen::jit::execute_verified_blob(&blob).map_err(|msg| ProjectCompileError {
+    let code = codegen::jit::execute_verified_hosted_module(&blob).map_err(|msg| ProjectCompileError {
         source_map: SourceMap::new(), diags: vec![Diagnostic::error("E0602", crate::span::Span::new(0, 0), msg)],
     })?;
     Ok((timings, code))
@@ -87,9 +80,9 @@ pub fn test_project_jit_filtered(
     filter: TestFilter,
 ) -> Result<(CompileTimings, OracleReport, i32), ProjectCompileError> {
     crate::ensure_jit_plugin_compiler();
-    let (timings, blob, report) = compile_project_hosted_jit(path, BuildMode::TestFiltered(filter))?;
+    let (timings, blob, report) = compile_verified_project_hosted_jit(path, BuildMode::TestFiltered(filter))?;
     rt::set_program_args(vec![path.display().to_string()]);
-    let code = codegen::jit::execute_verified_blob(&blob).map_err(|msg| ProjectCompileError {
+    let code = codegen::jit::execute_verified_hosted_module(&blob).map_err(|msg| ProjectCompileError {
         source_map: SourceMap::new(), diags: vec![Diagnostic::error("E0602", crate::span::Span::new(0, 0), msg)],
     })?;
     Ok((timings, report, code))

@@ -157,7 +157,7 @@ fn s5_macho_dwarf_symtab_codesign_and_exec() {
         ).into_owned();
         assert!(dv_info.contains("DW_TAG_subprogram"), "dwarfdump info: {dv_info}");
         assert!(dv_ver.contains("No errors."), "dwarfdump verify: {dv_ver}");
-        assert_eq!(Command::new(&exe).status().unwrap().code(), Some(42));
+        assert_eq!(common::exec_output_retry(&exe, &[]).unwrap().status.code(), Some(42));
     }
     let _ = fs::remove_dir_all(&tmp);
 }

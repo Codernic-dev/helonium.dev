@@ -97,27 +97,66 @@ fn preheader_insert_pos(insts: &[Inst], start: usize, end: usize) -> Option<usiz
     Some(insert_pos)
 }
 
+fn select_non_overlapping_loops(
+    insts: &[Inst],
+    loops: &[(usize, usize)],
+    done: &mut HashSet<LabelId>,
+) -> (Vec<(usize, usize, usize)>, bool) {
+    let mut selected: Vec<(usize, usize, usize)> = Vec::new();
+    let mut skipped_overlap = false;
+    for &(start, end) in loops {
+        let Inst::Label(hdr) = insts[start] else { continue; };
+        if done.contains(&hdr) { continue; }
+        let Some(insert_pos) = preheader_insert_pos(insts, start, end) else { continue; };
+        if selected.iter().any(|&(s, e, _)| start <= e && s <= end) {
+            skipped_overlap = true;
+            continue;
+        }
+        done.insert(hdr);
+        selected.push((start, end, insert_pos));
+    }
+    selected.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+    (selected, skipped_overlap)
+}
+
+fn hoist_loop(
+    insts: &mut Vec<Inst>,
+    start: usize,
+    end: usize,
+    insert_pos: usize,
+    global_defs: &HashMap<VReg, usize>,
+) {
+    let inv = collect_invariant_indices(&insts[start..=end], global_defs);
+    if inv.is_empty() { return; }
+    let inv_set: HashSet<usize> = inv.iter().map(|&rel| start + rel).collect();
+    let mut out = Vec::with_capacity(insts.len());
+    out.extend_from_slice(&insts[..insert_pos]);
+    for &idx in &inv {
+        out.push(insts[start + idx].clone());
+    }
+    for (i, ins) in insts.iter().enumerate().skip(insert_pos) {
+        if !inv_set.contains(&i) {
+            out.push(ins.clone());
+        }
+    }
+    *insts = out;
+}
+
 pub fn run_licm(func: &mut IrFunc) {
-    let loops = find_inner_loops(&func.insts);
+    let mut loops = find_inner_loops(&func.insts);
     if loops.is_empty() { return; }
     let mut global_defs: HashMap<VReg, usize> = HashMap::new();
     for ins in &func.insts {
         if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; }
     }
-    let (start, end) = loops[0];
-    let Some(insert_pos) = preheader_insert_pos(&func.insts, start, end) else { return; };
-    let inv = collect_invariant_indices(&func.insts[start..=end], &global_defs);
-    if inv.is_empty() { return; }
-    let inv_set: HashSet<usize> = inv.iter().map(|&rel| start + rel).collect();
-    let mut out = Vec::with_capacity(func.insts.len());
-    out.extend_from_slice(&func.insts[..insert_pos]);
-    for &idx in &inv {
-        out.push(func.insts[start + idx].clone());
-    }
-    for (i, ins) in func.insts.iter().enumerate().skip(insert_pos) {
-        if !inv_set.contains(&i) {
-            out.push(ins.clone());
+    let mut done: HashSet<LabelId> = HashSet::new();
+    for pass in 0..16 {
+        if pass > 0 { loops = find_inner_loops(&func.insts); }
+        let (selected, skipped_overlap) = select_non_overlapping_loops(&func.insts, &loops, &mut done);
+        if selected.is_empty() { break; }
+        for (start, end, insert_pos) in selected {
+            hoist_loop(&mut func.insts, start, end, insert_pos, &global_defs);
         }
+        if !skipped_overlap { break; }
     }
-    func.insts = out;
 }
