@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::Instant;
 
 use helonium::coc::CAP_ALL;
@@ -116,11 +117,9 @@ fn s1_scalar_loop_speed_and_checksum() {
     );
     let art = compile_source(&src, Target::host()).expect("compile scalar loop");
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/helo_v17_s1_bench");
-    fs::write(&p, &art.binary).expect("write bin");
-    #[cfg(unix)]
-    { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o755)); }
+    common::write_executable_atomic(&p, &art.binary).expect("write bin");
     let t0 = Instant::now();
-    let out = Command::new(&p).output().expect("exec scalar bench");
+    let out = common::exec_output_retry(&p, &[]).expect("exec scalar bench");
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     let _ = fs::remove_file(&p);
     assert_eq!(out.status.code(), Some(0));

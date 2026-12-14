@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -35,12 +35,12 @@ fn env_usize(name: &str) -> Option<usize> {
 #[cfg(target_os = "macos")]
 pub fn detect_total_memory_bytes() -> u64 {
     extern "C" {
-        fn sysctlbyname(name: *const i8, oldp: *mut u8, oldlenp: *mut usize, newp: *const u8, newlen: usize) -> i32;
+        fn sysctlbyname(name: *const i8, oldp: *mut u64, oldlenp: *mut usize, newp: *const u8, newlen: usize) -> i32;
     }
     let mut mem: u64 = 0;
     let mut len = std::mem::size_of::<u64>();
     let rc = unsafe {
-        sysctlbyname(b"hw.memsize\0".as_ptr() as *const i8, &mut mem as *mut u64 as *mut u8, &mut len, std::ptr::null(), 0)
+        sysctlbyname(b"hw.memsize\0".as_ptr().cast(), &mut mem, &mut len, std::ptr::null(), 0)
     };
     if rc == 0 && mem > 0 { mem } else { 8 * 1024 * 1024 * 1024 }
 }
@@ -144,6 +144,7 @@ pub fn run_bounded_queue<T: Send, R: Send, F: Fn(T) -> R + Sync>(
 }
 
 static WATCHDOG_USERS: AtomicUsize = AtomicUsize::new(0);
+static WATCHDOG_STOP: AtomicBool = AtomicBool::new(false);
 static WATCHDOG_GATE: OnceLock<(Mutex<()>, Condvar)> = OnceLock::new();
 static WATCHDOG_THREAD: OnceLock<()> = OnceLock::new();
 
@@ -151,7 +152,7 @@ fn watchdog_loop() {
     let limit = SystemBudget::for_host().jit_rss_limit_bytes;
     let (mtx, cv) = WATCHDOG_GATE.get_or_init(|| (Mutex::new(()), Condvar::new()));
     let mut guard = mtx.lock().unwrap_or_else(|e| e.into_inner());
-    loop {
+    while !WATCHDOG_STOP.load(Ordering::Acquire) {
         if WATCHDOG_USERS.load(Ordering::Acquire) == 0 {
             guard = cv.wait(guard).unwrap_or_else(|e| e.into_inner());
             continue;

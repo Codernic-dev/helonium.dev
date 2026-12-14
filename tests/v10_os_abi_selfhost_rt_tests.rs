@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod common;
+
 use helonium::codegen::Target;
 use helonium::compile_project;
 
@@ -72,17 +74,11 @@ fn main() -> i64 {{
     assert!(artifact.binary.len() < 65_536, "binary too large (host used?): {}", artifact.binary.len());
 
     let bin_path = tmp.join("standalone_v10_bin");
-    std::fs::write(&bin_path, &artifact.binary).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755));
-    }
+    common::write_executable_atomic(&bin_path, &artifact.binary).unwrap();
 
-    let status = std::process::Command::new(&bin_path)
-        .arg("selfhost_dx")
-        .status()
+    let out = common::exec_output_retry(&bin_path, &["selfhost_dx"])
         .expect("run standalone v10 binary failed");
+    let status = out.status;
 
     #[cfg(unix)]
     {

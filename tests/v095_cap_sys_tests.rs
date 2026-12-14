@@ -1,6 +1,8 @@
 // Copyright (c) Tadeop. All rights reserved.
 // Tests for Phase 5 (v0.95): Confined sys capabilities (O504), repr(C/packed), and sys intrinsics.
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use helonium::codegen::Target;
@@ -50,13 +52,8 @@ fn v095_sys_region_memory_and_atomic_cas_jit_and_native() {
 
     let (art, _, _) = compile_project(&dir, Target::host()).expect("compile native failed");
     let bin_path = dir.join(format!("bin{}", Target::host().default_extension()));
-    fs::write(&bin_path, &art.binary).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&bin_path, fs::Permissions::from_mode(0o755));
-    }
-    let output = std::process::Command::new(&bin_path).output().expect("run bin failed");
+    common::write_executable_atomic(&bin_path, &art.binary).unwrap();
+    let output = common::exec_output_retry(&bin_path, &[]).expect("run bin failed");
     assert_eq!(output.status.code(), Some(0));
     let _ = fs::remove_dir_all(&dir);
 }

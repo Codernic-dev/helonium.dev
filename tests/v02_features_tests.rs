@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+#[cfg(target_os = "macos")]
 use std::process::Command;
 use helonium::codegen::Target;
 use helonium::{compile_source, run_source_jit};
@@ -71,11 +72,10 @@ fn v02_fs_cli_and_standalone_codesign() {
     let src = format!("fn main() {{\n    let mode = cli::flag_or(\"--mode\", \"default\");\n    let verbose = cli::has_flag(\"--verbose\");\n    assert_eq(mode, \"turbo\");\n    assert_eq(verbose, true);\n    let sub = \"{work_str}/nested\";\n    fs::mkdir_all(sub);\n    let fpath = sub + \"/note.txt\";\n    fs::write(fpath, \"alpha\");\n    fs::append(fpath, \"-beta\");\n    assert_eq(fs::exists(fpath), true);\n    assert_eq(fs::read_to_string(fpath), \"alpha-beta\");\n    let files = fs::list_dir(sub);\n    assert_eq(files.len(), 1);\n    assert_eq(files.get(0), \"note.txt\");\n    fs::remove(fpath);\n    assert_eq(fs::exists(fpath), false);\n    println(\"OK:\" + mode);\n}}\n");
     let art = match compile_source(&src, Target::host()) { Ok(a) => a, Err(e) => panic!("{:?}", e) };
     let bin_path = work.join(format!("app{}", Target::host().default_extension()));
-    let _ = fs::write(&bin_path, &art.binary);
-    #[cfg(unix)]
-    { use std::os::unix::fs::PermissionsExt; if let Ok(m) = fs::metadata(&bin_path) { let mut p = m.permissions(); p.set_mode(0o755); let _ = fs::set_permissions(&bin_path, p); } }
+    common::write_executable_atomic(&bin_path, &art.binary).expect("write bin");
     run_codesign_verify(&bin_path);
-    let out = match Command::new(&bin_path).args(["--mode", "turbo", "--verbose"]).output() { Ok(o) => o, Err(e) => panic!("{:?}", e) };
+    let out = common::exec_output_retry(&bin_path, &["--mode", "turbo", "--verbose"])
+        .unwrap_or_else(|e| panic!("{:?}", e));
     let _ = fs::remove_dir_all(&work);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "OK:turbo\n");

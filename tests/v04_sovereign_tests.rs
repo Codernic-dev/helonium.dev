@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 use helonium::codegen::Target;
 use helonium::ir::IrModule;
@@ -43,11 +44,9 @@ fn v04_tree_shaking_dce_strips_external_pkg_to_zero_rt() {
     assert!(!art.ir.strings.iter().any(|s| s.windows(24).any(|w| w == b"unused_rodata_marker_xyz")));
 
     let bin_path = p(format!("bin{}", Target::host().default_extension()).as_str());
-    fs::write(&bin_path, &art.binary).unwrap();
-    #[cfg(unix)]
-    { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&bin_path, fs::Permissions::from_mode(0o755)); }
-    let status = Command::new(&bin_path).status().expect("run bin failed");
-    assert_eq!(status.code(), Some(0));
+    common::write_executable_atomic(&bin_path, &art.binary).unwrap();
+    let out = common::exec_output_retry(&bin_path, &[]).expect("run bin failed");
+    assert_eq!(out.status.code(), Some(0));
     let _ = fs::remove_dir_all(&dir);
 }
 

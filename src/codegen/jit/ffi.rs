@@ -22,13 +22,17 @@ pub unsafe fn execute_jit_entry(entry_addr: usize) -> i32 {
     (thunk.entry)()
 }
 
+unsafe fn write_blob_and_symbols(mem: usize, blob: &[u8]) {
+    std::ptr::copy_nonoverlapping(blob.as_ptr(), mem as _, blob.len());
+    let (rt_ptr, wr_ptr, ex_ptr) = host_symbol_pointers();
+    std::ptr::copy_nonoverlapping(rt_ptr.to_le_bytes().as_ptr(), mem as _, 8);
+    std::ptr::copy_nonoverlapping(wr_ptr.to_le_bytes().as_ptr(), (mem + 8) as _, 8);
+    std::ptr::copy_nonoverlapping(ex_ptr.to_le_bytes().as_ptr(), (mem + 16) as _, 8);
+}
+
 unsafe fn write_blob_header_and_rx(base: usize, alloc_size: usize, blob: &[u8]) -> Result<usize, String> {
     let mem = base + JIT_GUARD_PAGE;
-    std::ptr::copy_nonoverlapping(blob.as_ptr(), mem as *mut u8, blob.len());
-    let (rt_ptr, wr_ptr, ex_ptr) = host_symbol_pointers();
-    std::ptr::copy_nonoverlapping(rt_ptr.to_le_bytes().as_ptr(), mem as *mut u8, 8);
-    std::ptr::copy_nonoverlapping(wr_ptr.to_le_bytes().as_ptr(), (mem + 8) as *mut u8, 8);
-    std::ptr::copy_nonoverlapping(ex_ptr.to_le_bytes().as_ptr(), (mem + 16) as *mut u8, 8);
+    write_blob_and_symbols(mem, blob);
     protect_none_pages(base, JIT_GUARD_PAGE)?;
     protect_none_pages(mem + alloc_size, JIT_GUARD_PAGE)?;
     protect_rx_pages(mem, alloc_size)?;
@@ -80,8 +84,33 @@ impl MappedJitModule {
         let base = alloc_rw_pages(total_size)?;
         match write_blob_header_and_rx(base, alloc_size, blob) {
             Ok(mem) => Ok(Self { base_addr: base, total_size, addr: mem, size: alloc_size, entry_off }),
-            Err(e) => { free_jit_pages(base, total_size); Err(e) }
+            Err(e) => {
+                free_jit_pages(base, total_size);
+                #[cfg(target_os = "macos")]
+                {
+                    if let Ok(mapped) = Self::map_blob_macos_jit(alloc_size, total_size, entry_off, blob) {
+                        return Ok(mapped);
+                    }
+                }
+                Err(e)
+            }
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    unsafe fn map_blob_macos_jit(
+        alloc_size: usize,
+        total_size: usize,
+        entry_off: usize,
+        blob: &[u8],
+    ) -> Result<Self, String> {
+        let base = super::pages::alloc_jit_rwx_pages(total_size)?;
+        let mem = base + JIT_GUARD_PAGE;
+        super::pages::jit_write_protect(false);
+        write_blob_and_symbols(mem, blob);
+        super::pages::jit_write_protect(true);
+        super::pages::invalidate_jit_icache(mem, alloc_size);
+        Ok(Self { base_addr: base, total_size, addr: mem, size: alloc_size, entry_off })
     }
 
     pub fn guard_layout(&self) -> (usize, usize, usize) { (self.base_addr, self.addr, self.addr + self.size) }

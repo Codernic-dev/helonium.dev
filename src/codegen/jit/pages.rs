@@ -65,6 +65,59 @@ pub unsafe fn free_jit_pages(addr: usize, size: usize) {
     let _ = munmap(addr, size);
 }
 
+#[cfg(target_os = "macos")]
+/// # Safety
+/// Caller must ensure size is page-aligned and greater than zero.
+pub unsafe fn alloc_jit_rwx_pages(size: usize) -> Result<usize, String> {
+    extern "C" {
+        fn mmap(addr: usize, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> usize;
+    }
+    const PROT_RWX: i32 = 0x01 | 0x02 | 0x04;
+    const MAP_PRIVATE: i32 = 0x0002;
+    const MAP_ANON: i32 = 0x1000;
+    const MAP_JIT: i32 = 0x0800;
+
+    let p = mmap(0, size, PROT_RWX, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+    if p == usize::MAX {
+        return Err("mmap(MAP_JIT) failed while loading native Helonium module".to_string());
+    }
+    Ok(p)
+}
+
+#[cfg(target_os = "macos")]
+/// # Safety
+/// Toggles per-thread MAP_JIT write protection (`false` = writable, `true` = executable) on Apple Silicon.
+pub unsafe fn jit_write_protect(enable_exec: bool) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        extern "C" {
+            fn pthread_jit_write_protect_np(enabled: i32);
+        }
+        pthread_jit_write_protect_np(i32::from(enable_exec));
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let _ = enable_exec;
+    }
+}
+
+#[cfg(target_os = "macos")]
+/// # Safety
+/// Flushes instruction cache for `[addr, addr + size)` after writing JIT code.
+pub unsafe fn invalidate_jit_icache(addr: usize, size: usize) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        extern "C" {
+            fn sys_icache_invalidate(start: usize, len: usize);
+        }
+        sys_icache_invalidate(addr, size);
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let _ = (addr, size);
+    }
+}
+
 #[cfg(windows)]
 /// # Safety
 /// Caller must ensure size is page-aligned and greater than zero.

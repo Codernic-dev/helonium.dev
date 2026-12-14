@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -73,12 +75,8 @@ fn ui_pluggable_external_emitter_and_traversal_guard() {
     let py = "import json, sys\nreq = json.load(sys.stdin)\nfiles = []\nfor c in req['ir']['components']:\n    files.append({'rel_path': f\"{c['fsd_layer']}/{c['kebab_name']}.vue\", 'content': f\"<template><div class='helo'>{c['name']}</div></template>\\n\"})\nprint(json.dumps({'emitter': 'test-vue', 'emitter_version': '1.0.0', 'files': files, 'diagnostics': []}))\n";
     fs::write(&emitter_script, py).unwrap();
     let wrapper = dir.join("emit_vue.sh");
-    fs::write(&wrapper, format!("#!/bin/sh\nexec python3 {}\n", emitter_script.display())).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755));
-    }
+    let script = format!("#!/bin/sh\nexec python3 {}\n", emitter_script.display());
+    common::write_executable_atomic(&wrapper, script.as_bytes()).unwrap();
     let out_vue = dir.join("out_vue");
     let sum = emit_ui_to_dir(&ir, &UiEmitterTarget::ExternalExe(wrapper), &out_vue).expect("ext emitter");
     assert_eq!(sum.files_written, 2);

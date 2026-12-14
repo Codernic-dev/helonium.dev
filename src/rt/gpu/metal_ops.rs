@@ -2,7 +2,7 @@
 
 #[cfg(target_os = "macos")]
 use super::metal_compute::metal_compute_available;
-use crate::rt::deming::par_pool::{par_for, SyncMutPtr};
+use crate::rt::deming::par_chunks::par_chunks_mut;
 
 #[cfg(target_os = "macos")]
 extern "C" {
@@ -22,20 +22,23 @@ pub fn gpu_disabled() -> bool {
 
 pub fn par_bits_to_f32(src: &[i64], n: usize) -> Vec<f32> {
     let mut dst = vec![0.0f32; n];
-    let dp = SyncMutPtr(dst.as_mut_ptr());
-    par_for(n, 16_384, |s, e| {
-        let out = unsafe { dp.slice_mut(s, e - s) };
-        for (o, &r) in out.iter_mut().zip(&src[s..e]) { *o = f64::from_bits(r as u64) as f32; }
+    let lim = n.min(src.len());
+    par_chunks_mut(&mut dst[..lim], 1, 16_384, |s, out| {
+        let end = s + out.len();
+        for (o, &r) in out.iter_mut().zip(&src[s..end]) {
+            *o = f64::from_bits(r as u64) as f32;
+        }
     });
     dst
 }
 
 pub fn par_f32_to_bits(src: &[f32], dst: &mut [i64]) {
     let n = src.len().min(dst.len());
-    let dp = SyncMutPtr(dst.as_mut_ptr());
-    par_for(n, 16_384, |s, e| {
-        let out = unsafe { dp.slice_mut(s, e - s) };
-        for (o, &v) in out.iter_mut().zip(&src[s..e]) { *o = (v as f64).to_bits() as i64; }
+    par_chunks_mut(&mut dst[..n], 1, 16_384, |s, out| {
+        let end = s + out.len();
+        for (o, &v) in out.iter_mut().zip(&src[s..end]) {
+            *o = (v as f64).to_bits() as i64;
+        }
     });
 }
 

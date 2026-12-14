@@ -96,3 +96,50 @@ Probed, converged, and committed three parallel `share` tracks (`windows-test-pa
 - **Apple Silicon `MAP_JIT` Verification**: Implement and validate `MAP_JIT` + `pthread_jit_write_protect_np` fallback in `src/codegen/jit/pages.rs` and `src/codegen/jit/ffi.rs` on an Apple Silicon macOS runner, and gate Metal shim compilation in `build.rs` when cross-checking without macOS SDK.
 - **Pirsig Remaining Backlog (`20` failing files, `207` violations)**: Isolate minimal FFI/SIMD/GPU `unsafe` wrappers (`metal_buf_pool.rs`, `metal_compute.rs`, `metal_ops.rs`, `tensor_blas.rs`, `plugin_os_sandbox.rs`, `simd_par.rs`) and replace `SyncMutPtr` inside `#[cfg(target_os = "macos")]` helpers (`metal_buf_pool.rs`, `metal_ops.rs`, `tensor_blas.rs`) with `par_chunks_mut` on macOS runner.
 - **Test Harness `ETXTBSY` Hardening**: Retry `Command::new(&path)` on `ErrorKind::ExecutableFileBusy` (or write-then-rename) in `tests/common/mod.rs` to eliminate transient parallel `fork`/`O_WRONLY` `Text file busy (os error 26)` flakes on Linux.
+
+---
+
+## 6. Cycle 3 (`explore` + `converge`) — macOS `MAP_JIT` & Metal Build Gate, `ETXTBSY` Hardening, and Pirsig Unsafe Elimination
+
+### Summary & Empirical Deltas
+
+Probed and integrated three parallel `share` tracks (`Tests and macOS Build Probe`, `SIMD and ParPool Pirsig Probe`, `Metal and SysLimits Pirsig Probe`) and completed the full `tests/` `ETXTBSY` rollout during `converge` with all post-edit verification gates green:
+
+| Metric | Cycle 2 Converge | Cycle 3 Explore | Cycle 3 Converge | Cycle 3 Delta |
+| --- | --- | --- | --- | --- |
+| `cargo test` passed (`HELO_PACKAGES_DIR="$PWD/packages"`) | 275 (`86` suites) | 275 (`86` suites) | 275 (`86` suites) | Maintained (`0` failed, `0` ignored) |
+| `cargo clippy --all-targets -- -D warnings` | 0 warnings | 0 warnings | 0 warnings | Maintained |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` (`RUSTFLAGS="-D warnings"`) | 0 errors, 0 warnings | 0 errors, 0 warnings | 0 errors, 0 warnings | Maintained |
+| `cargo check --target x86_64-pc-windows-msvc --lib --bins` (`RUSTFLAGS="-D warnings"`) | 0 errors, 0 warnings | 0 errors, 0 warnings | 0 errors, 0 warnings | Maintained |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` (`RUSTFLAGS="-D warnings"`) | Failed in `build.rs` | 0 errors, 0 warnings | 0 errors, 0 warnings | macOS target type-checked on Linux |
+| `cargo test --release --test v29_plugin_hostile_sandbox_tests` | 5 passed | 5 passed | 5 passed | Maintained |
+| `codernic-pirsig-audit` (`src/` passed / total) | 552 / 572 (20 failing) | 554 / 572 (18 failing) | 554 / 572 (18 failing) | +2 passing files (`par_pool.rs`, `vec_math.rs`) |
+| `codernic-pirsig-audit` total violations in `src/` | 207 | 152 | 152 | -55 violations (-26.6%) |
+
+### Verified Improvements
+
+1. **macOS Metal Build Gate & `MAP_JIT` Fallback (`build.rs`, `src/codegen/jit/pages.rs`, `src/codegen/jit/ffi.rs`)**
+   - `build.rs` (`82` LOC): Added `should_skip_metal_shims()` and `rerun-if-env-changed` for `HELO_SKIP_METAL_SHIMS` and `SDKROOT`, allowing `cargo check --target x86_64-apple-darwin --lib --bins` to pass with `0` errors and `0` warnings on Linux when `HELO_SKIP_METAL_SHIMS=1` or when `SDKROOT` is absent on non-macOS hosts.
+   - `src/codegen/jit/pages.rs` (`176` LOC) & `src/codegen/jit/ffi.rs` (`134` LOC): Added `#[cfg(target_os = "macos")]` `MAP_JIT` (`0x0800`) + `pthread_jit_write_protect_np` + `sys_icache_invalidate` fallback (`MappedJitModule::map_blob_macos_jit`) when the primary `alloc_rw_pages` + `write_blob_header_and_rx` path fails, preserving `guard_layout()` invariants without altering Linux/Windows paths.
+
+2. **Complete Test Harness `ETXTBSY` Hardening (`tests/common/mod.rs` + 11 integration test suites)**
+   - `tests/common/mod.rs` (`88` LOC): Added `write_executable_atomic` (unique sibling temp file + `0o755` + `fs::rename`) and `run_command_with_retry` / `exec_output_retry` (up to 10 attempts with bounded backoff on `ErrorKind::ExecutableFileBusy` / raw OS error `26`).
+   - Migrated all direct executable write-then-exec sites across `tests/v02_features_tests.rs` (`93` LOC), `tests/v27_sovereign_saas_parity_tests.rs` (`198` LOC), `tests/v04_sovereign_tests.rs` (`139` LOC), `tests/v07_native_os_dx_tests.rs` (`132` LOC), `tests/v095_cap_sys_tests.rs` (`156` LOC), `tests/v10_os_abi_selfhost_rt_tests.rs` (`94` LOC), `tests/v10_selfhost_bootstrap_tests.rs` (`166` LOC), `tests/v16_p3_simd_bitnet_tests.rs` (`198` LOC), `tests/v17_s1_opt_regalloc_tests.rs` (`127` LOC), `tests/v17_s5_selfhost_arm64_dwarf_tests.rs` (`163` LOC), and `tests/ui_codegen_test.rs` (`114` LOC).
+
+3. **Pirsig Unsafe & Loop Elimination (`src/rt/deming/`, `src/rt/simd_par.rs`, `src/rt/gpu/`, `src/sys_limits.rs`)**
+   - `src/rt/deming/par_pool.rs` (`50` LOC): **6 -> 0** violations (eliminated `SyncMutPtr`, `loop {}`, raw `fn_ptr` cast; replaced with safe `std::thread::scope` + `IN_WORKER` guard).
+   - `src/rt/deming/vec_math.rs` (`90` LOC): **8 -> 0** violations (removed macOS `Accelerate` raw-pointer FFI; unified `expf_inplace` and `exp_f64_inplace` on safe `par_chunks_mut`).
+   - `src/rt/simd_par.rs` (`57` LOC): **19 -> 9** violations (replaced `SimdPool`/`PoolJob`/`spawn_worker` raw-pointer worker pool with `std::thread::scope` + `split_at_mut`/`chunks_mut`).
+   - `src/rt/gpu/metal_buf_pool.rs` (`185` LOC): **28 -> 10** violations (consolidated `with_buf_bytes`, migrated to `par_chunks_mut` and safe byte-slice conversions).
+   - `src/rt/gpu/metal_ops.rs` (`118` LOC): **13 -> 11** violations (migrated `par_bits_to_f32` and `par_f32_to_bits` to `par_chunks_mut`).
+   - `src/rt/deming/tensor_blas.rs` (`176` LOC): **12 -> 9** violations (migrated `unpack_ternary_f32` and `ternary_gemm_amx` loops to `par_chunks_mut` and `chunks_exact_mut`).
+   - `src/sys_limits.rs` (`193` LOC): **17 -> 13** violations (replaced `loop {}` in `watchdog_loop` with `while !WATCHDOG_STOP.load(Ordering::Acquire)` and removed 3 raw-pointer casts in macOS `detect_total_memory_bytes`).
+
+### Dead-Ends & Remaining Gaps (Cycle 3)
+
+- `MAP_JIT` + `pthread_jit_write_protect_np` runtime execution could not be exercised on Linux; `x86_64-apple-darwin` type-checked via `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` (`0` errors, `0` warnings), while `aarch64-apple-darwin` lacks the `std` target crate on this Linux host and still requires an Apple Silicon macOS runner for runtime verification.
+
+### Next-Cycle Recommendations & Targets
+
+- **Apple Silicon Hardware Verification**: Run `cargo test` on an Apple Silicon macOS runner to exercise `MAP_JIT` + `pthread_jit_write_protect_np` JIT execution and Metal Objective-C shims end-to-end.
+- **Pirsig Remaining Backlog (`18` failing files, `152` violations)**: Isolate minimal FFI/SIMD/GPU `unsafe` wrappers in `src/rt/gpu/metal_compute.rs` (24), `src/rt/plugin_os_sandbox.rs` (20), `src/sys_limits.rs` (13), `src/rt/gpu/metal_ops.rs` (11), `src/rt/gpu/metal_buf_pool.rs` (10), `src/rt/simd_par.rs` (9), `src/rt/deming/tensor_blas.rs` (9), `src/rt/gpu/metal_bitnet_ops.rs` (9), `src/rt/trap_jmp.rs` (9), `src/rt/ffi.rs` (8), and `src/codegen/jit/ffi.rs` (7).

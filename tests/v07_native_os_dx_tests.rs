@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod common;
+
 use std::path::Path;
 use helonium::codegen::Target;
 use helonium::fmt::format_source;
@@ -21,15 +23,10 @@ fn v07_standalone_linux_syscall_binary_without_helo_host() {
     let (artifact, _, _) = res.expect("compile freestanding host binary failed");
     assert!(artifact.binary.len() < 65_536, "binary too large: {}", artifact.binary.len());
     let bin_path = tmp.join("standalone_bin");
-    std::fs::write(&bin_path, &artifact.binary).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755));
-    }
-    let status = std::process::Command::new(&bin_path).status().expect("run standalone bin failed");
+    common::write_executable_atomic(&bin_path, &artifact.binary).unwrap();
+    let out = common::exec_output_retry(&bin_path, &[]).expect("run standalone bin failed");
     let _ = std::fs::remove_dir_all(&tmp);
-    assert_eq!(status.code(), Some(77));
+    assert_eq!(out.status.code(), Some(77));
 }
 
 #[test]
@@ -72,15 +69,10 @@ fn v07_dwarf_debug_line_and_symtab_emission() {
 
     let (host_art, _, _) = compile_project_with_opts(&tmp, Target::host(), true).expect("compile host debug failed");
     let bin_path = tmp.join("debug_bin");
-    std::fs::write(&bin_path, &host_art.binary).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755));
-    }
-    let status = std::process::Command::new(&bin_path).status().expect("run debug bin failed");
+    common::write_executable_atomic(&bin_path, &host_art.binary).unwrap();
+    let out = common::exec_output_retry(&bin_path, &[]).expect("run debug bin failed");
     let _ = std::fs::remove_dir_all(&tmp);
-    assert_eq!(status.code(), Some(42));
+    assert_eq!(out.status.code(), Some(42));
 }
 
 #[test]

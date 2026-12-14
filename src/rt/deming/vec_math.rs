@@ -3,13 +3,6 @@
 use super::par_chunks::par_chunks_mut;
 use std::cell::RefCell;
 
-#[cfg(target_os = "macos")]
-#[link(name = "Accelerate", kind = "framework")]
-extern "C" {
-    fn vvexpf(z: *mut f32, x: *const f32, n: *const i32);
-    fn vvexp(z: *mut f64, x: *const f64, n: *const i32);
-}
-
 pub struct F32Scratch3 {
     pub a: Vec<f32>,
     pub b: Vec<f32>,
@@ -35,26 +28,16 @@ pub fn with_f32_scratch3<R>(na: usize, nb: usize, nc: usize, f: impl FnOnce(&mut
 
 pub fn expf_inplace(vals: &mut [f32]) {
     if vals.is_empty() { return; }
-    #[cfg(target_os = "macos")]
-    unsafe {
-        let n = vals.len() as i32;
-        vvexpf(vals.as_mut_ptr(), vals.as_ptr(), &n);
-        return;
-    }
-    #[cfg(not(target_os = "macos"))]
-    for x in vals.iter_mut() { *x = x.exp(); }
+    par_chunks_mut(vals, 1, 16_384, |_, chunk| {
+        for x in chunk.iter_mut() { *x = x.exp(); }
+    });
 }
 
 pub fn exp_f64_inplace(vals: &mut [f64]) {
     if vals.is_empty() { return; }
-    #[cfg(target_os = "macos")]
-    unsafe {
-        let n = vals.len() as i32;
-        vvexp(vals.as_mut_ptr(), vals.as_ptr(), &n);
-        return;
-    }
-    #[cfg(not(target_os = "macos"))]
-    for x in vals.iter_mut() { *x = x.exp(); }
+    par_chunks_mut(vals, 1, 16_384, |_, chunk| {
+        for x in chunk.iter_mut() { *x = x.exp(); }
+    });
 }
 
 pub fn par_f64_to_f32_into(src: &[f64], dst: &mut [f32]) {

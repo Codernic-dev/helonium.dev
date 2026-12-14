@@ -3,7 +3,7 @@
 #[cfg(target_os = "macos")]
 use super::metal_ops::gpu_disabled;
 #[cfg(target_os = "macos")]
-use crate::rt::deming::par_pool::{par_for, SyncMutPtr};
+use crate::rt::deming::par_chunks::par_chunks_mut;
 
 #[cfg(target_os = "macos")]
 extern "C" {
@@ -48,20 +48,31 @@ pub fn buf_free(h: u32) {
     { let _ = h; }
 }
 
+#[cfg(target_os = "macos")]
+fn with_buf_bytes<R>(h: u32, min_bytes: usize, f: impl FnOnce(&mut [u8]) -> R) -> Option<R> {
+    let mut blen = 0usize;
+    let buf = unsafe {
+        let raw = helo_metal_buf_ptr(h, &mut blen);
+        if raw.is_null() || blen < min_bytes {
+            return None;
+        }
+        std::slice::from_raw_parts_mut(raw, blen)
+    };
+    Some(f(buf))
+}
+
 pub fn upload_f64_bits_to_f32(h: u32, src_bits: &[i64], off_elems: usize) -> bool {
     #[cfg(target_os = "macos")]
     {
-        let mut blen = 0usize;
-        let raw = unsafe { helo_metal_buf_ptr(h, &mut blen) };
-        let cap = blen / 4;
-        if raw.is_null() || off_elems + src_bits.len() > cap { return false; }
-        let dst_p = unsafe { (raw as *mut f32).add(off_elems) };
-        let sp = SyncMutPtr(dst_p);
-        par_for(src_bits.len(), 16_384, |s, e| {
-            let sl = unsafe { sp.slice_mut(s, e - s) };
-            for (o, &b) in sl.iter_mut().zip(&src_bits[s..e]) { *o = f64::from_bits(b as u64) as f32; }
-        });
-        true
+        let Some(end) = off_elems.checked_add(src_bits.len()).and_then(|e| e.checked_mul(4)) else { return false; };
+        with_buf_bytes(h, end, |buf| {
+            par_chunks_mut(&mut buf[off_elems * 4..end], 4, 16_384, |s, chunk| {
+                let end_s = s + chunk.len() / 4;
+                for (o, &b) in chunk.chunks_exact_mut(4).zip(&src_bits[s..end_s]) {
+                    o.copy_from_slice(&(f64::from_bits(b as u64) as f32).to_ne_bytes());
+                }
+            });
+        }).is_some()
     }
     #[cfg(not(target_os = "macos"))]
     { let _ = (h, src_bits, off_elems); false }
@@ -70,17 +81,16 @@ pub fn upload_f64_bits_to_f32(h: u32, src_bits: &[i64], off_elems: usize) -> boo
 pub fn download_f32_to_f64_bits(h: u32, dst_bits: &mut [i64], off_elems: usize) -> bool {
     #[cfg(target_os = "macos")]
     {
-        let mut blen = 0usize;
-        let raw = unsafe { helo_metal_buf_ptr(h, &mut blen) };
-        let cap = blen / 4;
-        if raw.is_null() || off_elems + dst_bits.len() > cap { return false; }
-        let src = unsafe { std::slice::from_raw_parts((raw as *const f32).add(off_elems), dst_bits.len()) };
-        let dp = SyncMutPtr(dst_bits.as_mut_ptr());
-        par_for(dst_bits.len(), 16_384, |s, e| {
-            let sl = unsafe { dp.slice_mut(s, e - s) };
-            for (o, &v) in sl.iter_mut().zip(&src[s..e]) { *o = (v as f64).to_bits() as i64; }
-        });
-        true
+        let Some(end) = off_elems.checked_add(dst_bits.len()).and_then(|e| e.checked_mul(4)) else { return false; };
+        with_buf_bytes(h, end, |buf| {
+            let src = &buf[off_elems * 4..end];
+            par_chunks_mut(dst_bits, 1, 16_384, |s, out| {
+                let end_s = (s + out.len()) * 4;
+                for (o, c) in out.iter_mut().zip(src[s * 4..end_s].chunks_exact(4)) {
+                    *o = (f32::from_ne_bytes([c[0], c[1], c[2], c[3]]) as f64).to_bits() as i64;
+                }
+            });
+        }).is_some()
     }
     #[cfg(not(target_os = "macos"))]
     { let _ = (h, dst_bits, off_elems); false }
@@ -88,43 +98,28 @@ pub fn download_f32_to_f64_bits(h: u32, dst_bits: &mut [i64], off_elems: usize) 
 
 pub fn upload_bytes(h: u32, src: &[u8]) -> bool {
     #[cfg(target_os = "macos")]
-    {
-        let mut blen = 0usize;
-        let raw = unsafe { helo_metal_buf_ptr(h, &mut blen) };
-        if raw.is_null() || src.len() > blen { return false; }
-        unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), raw, src.len()); }
-        true
-    }
+    { with_buf_bytes(h, src.len(), |buf| buf[..src.len()].copy_from_slice(src)).is_some() }
     #[cfg(not(target_os = "macos"))]
     { let _ = (h, src); false }
 }
 
 pub fn upload_i32_slice(h: u32, src: &[i32]) -> bool {
-    let bytes = unsafe { std::slice::from_raw_parts(src.as_ptr() as *const u8, src.len() * 4) };
-    upload_bytes(h, bytes)
+    #[cfg(target_os = "macos")]
+    { src.len().checked_mul(4).is_some_and(|n| with_buf_bytes(h, n, |b| for (d, &v) in b[..n].chunks_exact_mut(4).zip(src) { d.copy_from_slice(&v.to_ne_bytes()); }).is_some()) }
+    #[cfg(not(target_os = "macos"))]
+    { let _ = (h, src); false }
 }
 
 pub fn download_f32_slice(h: u32, dst: &mut [f32]) -> bool {
     #[cfg(target_os = "macos")]
-    {
-        let mut blen = 0usize;
-        let raw = unsafe { helo_metal_buf_ptr(h, &mut blen) };
-        if raw.is_null() || dst.len() * 4 > blen { return false; }
-        unsafe { std::ptr::copy_nonoverlapping(raw as *const f32, dst.as_mut_ptr(), dst.len()); }
-        true
-    }
+    { dst.len().checked_mul(4).is_some_and(|n| with_buf_bytes(h, n, |b| for (o, c) in dst.iter_mut().zip(b[..n].chunks_exact(4)) { *o = f32::from_ne_bytes([c[0], c[1], c[2], c[3]]); }).is_some()) }
     #[cfg(not(target_os = "macos"))]
     { let _ = (h, dst); false }
 }
 
 pub fn read_f32_scalar(h: u32, idx: usize) -> f32 {
     #[cfg(target_os = "macos")]
-    {
-        let mut blen = 0usize;
-        let raw = unsafe { helo_metal_buf_ptr(h, &mut blen) };
-        if raw.is_null() || (idx + 1) * 4 > blen { return 0.0; }
-        unsafe { *(raw as *const f32).add(idx) }
-    }
+    { idx.checked_add(1).and_then(|i| i.checked_mul(4)).and_then(|e| with_buf_bytes(h, e, |b| f32::from_ne_bytes([b[idx * 4], b[idx * 4 + 1], b[idx * 4 + 2], b[idx * 4 + 3]]))).unwrap_or(0.0) }
     #[cfg(not(target_os = "macos"))]
     { let _ = (h, idx); 0.0 }
 }

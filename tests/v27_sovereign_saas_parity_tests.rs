@@ -64,7 +64,7 @@ fn test_v27_o502_capability_parity_check_oracle_test_and_build() {
     let bin = dir.join("app_bin");
     let (c4, out4, err4) = run_helo(&dir, &["build", "-o", bin.to_str().unwrap()]);
     assert_eq!(c4, 0, "build exe failed: {out4} {err4}");
-    let run_out = Command::new(&bin).output().expect("exec built bin");
+    let run_out = common::exec_output_retry(&bin, &[]).expect("exec built bin");
     assert_eq!(run_out.status.code(), Some(0));
     let _ = std::fs::remove_dir_all(&dir);
 }

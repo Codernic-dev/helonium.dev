@@ -1,95 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::ffi::read_arg;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 fn compute_row_range(w: &[u8], x: &[i8], out: &mut [i32], row_start: usize, cols: usize) {
     super::simd_fast::compute_row_range_fast(w, x, out, row_start, cols);
 }
 
-#[derive(Default)]
-struct PoolJob {
-    gen: u64,
-    w_ptr: usize,
-    w_len: usize,
-    x_ptr: usize,
-    x_len: usize,
-    out_ptr: usize,
+pub fn ternary_matvec_slice_cpu(
+    w: &[u8],
+    x: &[i8],
+    out: &mut [i32],
     rows: usize,
     cols: usize,
-    workers: usize,
-    remaining: usize,
-}
-
-struct SimdPool {
-    pool_size: usize,
-    submit_mtx: Mutex<()>,
-    state: Arc<(Mutex<PoolJob>, Condvar, Condvar)>,
-}
-
-fn run_worker_chunk(job: &PoolJob, tid: usize) {
-    let chunk = job.rows.div_ceil(job.workers);
-    let start = (tid * chunk).min(job.rows);
-    let end = (start + chunk).min(job.rows);
-    if start >= end { return; }
-    let w = unsafe { std::slice::from_raw_parts(job.w_ptr as *const u8, job.w_len) };
-    let x = unsafe { std::slice::from_raw_parts(job.x_ptr as *const i8, job.x_len) };
-    let out = unsafe { std::slice::from_raw_parts_mut((job.out_ptr as *mut i32).add(start), end - start) };
-    compute_row_range(w, x, out, start, job.cols);
-}
-
-fn spawn_worker(tid: usize, state: Arc<(Mutex<PoolJob>, Condvar, Condvar)>) {
-    let _ = std::thread::Builder::new().name(format!("helo-simd-{tid}")).spawn(move || {
-        let mut seen = 0u64;
-        loop {
-            let (snap, cur_gen) = {
-                let mut g = state.0.lock().unwrap_or_else(|e| e.into_inner());
-                while g.gen == seen { g = state.1.wait(g).unwrap_or_else(|e| e.into_inner()); }
-                let s = PoolJob { gen: g.gen, w_ptr: g.w_ptr, w_len: g.w_len, x_ptr: g.x_ptr, x_len: g.x_len,
-                    out_ptr: g.out_ptr, rows: g.rows, cols: g.cols, workers: g.workers, remaining: 0 };
-                (s, g.gen)
-            };
-            seen = cur_gen;
-            if tid > 0 && tid < snap.workers {
-                run_worker_chunk(&snap, tid);
-                let mut g = state.0.lock().unwrap_or_else(|e| e.into_inner());
-                g.remaining -= 1;
-                if g.remaining == 0 { state.2.notify_all(); }
-            }
-        }
-    });
-}
-
-fn global_pool() -> &'static SimdPool {
-    static POOL: OnceLock<SimdPool> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let n = crate::sys_limits::SystemBudget::for_host().max_worker_threads;
-        let state = Arc::new((Mutex::new(PoolJob::default()), Condvar::new(), Condvar::new()));
-        for tid in 1..n { spawn_worker(tid, Arc::clone(&state)); }
-        SimdPool { pool_size: n, submit_mtx: Mutex::new(()), state }
-    })
-}
-
-pub fn ternary_matvec_slice_cpu(w: &[u8], x: &[i8], out: &mut [i32], rows: usize, cols: usize, threads: usize) {
+    threads: usize,
+) {
     let stride = (cols + 3) >> 2;
-    if rows == 0 || cols == 0 || out.len() < rows || x.len() < cols || w.len() < rows * stride { return; }
-    let pool = global_pool();
-    let workers = if threads == 0 { pool.pool_size } else { threads }.clamp(1, pool.pool_size).min(rows);
+    if rows == 0 || cols == 0 || out.len() < rows || x.len() < cols || w.len() < rows * stride {
+        return;
+    }
+    let max_workers = crate::sys_limits::SystemBudget::for_host()
+        .max_worker_threads
+        .max(1);
+    let workers = if threads == 0 { max_workers } else { threads }
+        .clamp(1, max_workers)
+        .min(rows);
     if workers <= 1 || rows < 16 || rows.saturating_mul(cols) < 524_288 {
         compute_row_range(w, x, &mut out[..rows], 0, cols);
         return;
     }
-    let _submit = pool.submit_mtx.lock().unwrap_or_else(|e| e.into_inner());
-    let snap = PoolJob { gen: 0, w_ptr: w.as_ptr() as usize, w_len: w.len(), x_ptr: x.as_ptr() as usize,
-        x_len: x.len(), out_ptr: out.as_mut_ptr() as usize, rows, cols, workers, remaining: 0 };
-    {
-        let mut g = pool.state.0.lock().unwrap_or_else(|e| e.into_inner());
-        *g = PoolJob { gen: g.gen + 1, remaining: workers - 1, ..snap };
-        pool.state.1.notify_all();
-    }
-    run_worker_chunk(&snap, 0);
-    let mut g = pool.state.0.lock().unwrap_or_else(|e| e.into_inner());
-    while g.remaining > 0 { g = pool.state.2.wait(g).unwrap_or_else(|e| e.into_inner()); }
+    let chunk = rows.div_ceil(workers);
+    let (first, rest) = out[..rows].split_at_mut(chunk.min(rows));
+    std::thread::scope(|scope| {
+        for (idx, out_chunk) in rest.chunks_mut(chunk).enumerate() {
+            let start = (idx + 1) * chunk;
+            scope.spawn(move || compute_row_range(w, x, out_chunk, start, cols));
+        }
+        compute_row_range(w, x, first, 0, cols);
+    });
 }
 
 pub fn ternary_matvec_par_dispatch(args_ptr: usize, _rets_ptr: usize) -> u64 {

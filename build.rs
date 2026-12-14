@@ -54,10 +54,26 @@ fn compile_metal_shims(out_dir: &std::path::Path) {
     println!("cargo:rustc-link-lib=framework=Foundation");
 }
 
+fn should_skip_metal_shims() -> Option<&'static str> {
+    if env::var("HELO_SKIP_METAL_SHIMS").as_deref() == Ok("1") {
+        return Some("HELO_SKIP_METAL_SHIMS=1: skipping Metal shim compilation");
+    }
+    if env::consts::OS != "macos" && env::var_os("SDKROOT").is_none() {
+        return Some("non-macOS host without SDKROOT: skipping Metal shim compilation");
+    }
+    None
+}
+
 fn main() {
     emit_git_sha();
     println!("cargo:rerun-if-changed=src/rt/gpu/metal_shim.m");
+    println!("cargo:rerun-if-env-changed=HELO_SKIP_METAL_SHIMS");
+    println!("cargo:rerun-if-env-changed=SDKROOT");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    if let Some(reason) = should_skip_metal_shims() {
+        println!("cargo:warning={reason}");
         return;
     }
     if let Ok(out) = env::var("OUT_DIR") {

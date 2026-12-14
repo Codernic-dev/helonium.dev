@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #[cfg(target_os = "macos")]
-use super::par_pool::{par_for, SyncMutPtr};
+use super::par_chunks::par_chunks_mut;
 #[cfg(target_os = "macos")]
 use super::vec_math::with_f32_scratch3;
 use super::vec_math::{par_f32_to_f64_into, par_f64_to_f32_vec};
@@ -92,11 +92,12 @@ pub fn dgemm_accel(a: &[f64], b: &[f64], out: &mut [f64], m: usize, k: usize, n:
 
 #[cfg(target_os = "macos")]
 fn unpack_ternary_f32(wb: &[u8], wf: &mut [f32], r: usize, c: usize, st: usize) {
-    let wp = SyncMutPtr(wf.as_mut_ptr());
-    par_for(r, 32, |r0, r1| {
-        for row in r0..r1 {
-            let (src, dst) = (&wb[row * st..(row + 1) * st], unsafe { wp.slice_mut(row * c, c) });
-            for (bi, &bv) in src.iter().enumerate() {
+    let Some(total) = r.checked_mul(c) else { return; };
+    if c == 0 || total > wf.len() { return; }
+    par_chunks_mut(&mut wf[..total], c, 32, |r0, chunk| {
+        for (dr, dst) in chunk.chunks_exact_mut(c).enumerate() {
+            let row = r0 + dr;
+            for (bi, &bv) in wb[row * st..(row + 1) * st].iter().enumerate() {
                 for s in 0..4 {
                     if bi * 4 + s < c {
                         let code = (bv >> (s * 2)) & 3;
@@ -118,17 +119,16 @@ pub fn ternary_gemm_amx(
     let mut out_bits = vec![0i64; b * r];
     with_f32_scratch3(r * c, b * c, b * r, |wf, xf, of| {
         unpack_ternary_f32(wb, wf, r, c, st);
-        let xp = SyncMutPtr(xf.as_mut_ptr());
-        par_for(b * c, 32_768, |s, e| {
-            let dst = unsafe { xp.slice_mut(s, e - s) };
-            for (o, &v) in dst.iter_mut().zip(&x_i8[s..e]) { *o = v as f32; }
+        par_chunks_mut(&mut xf[..b * c], 1, 32_768, |s, dst| {
+            let end = s + dst.len();
+            for (o, &v) in dst.iter_mut().zip(&x_i8[s..end]) { *o = v as f32; }
         });
         sgemm_f32(xf, wf, of, b, c, r, false, true);
-        let op = SyncMutPtr(out_bits.as_mut_ptr());
-        par_for(b, 32, |t0, t1| {
-            for t in t0..t1 {
-                let (mul, src, dst) = (gamma * scales[t], &of[t * r..(t + 1) * r], unsafe { op.slice_mut(t * r, r) });
-                for j in 0..r { dst[j] = ((src[j] as f64) * mul).to_bits() as i64; }
+        par_chunks_mut(&mut out_bits[..b * r], r, 32, |t0, chunk| {
+            for (dt, dst) in chunk.chunks_exact_mut(r).enumerate() {
+                let t = t0 + dt;
+                let (mul, src) = (gamma * scales[t], &of[t * r..(t + 1) * r]);
+                for (o, &v) in dst.iter_mut().zip(src) { *o = ((v as f64) * mul).to_bits() as i64; }
             }
         });
     });

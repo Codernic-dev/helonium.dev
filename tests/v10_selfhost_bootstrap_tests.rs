@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -29,10 +31,9 @@ fn set_exec_perms(path: &Path) {
 }
 
 fn run_cmd_in_env(exe: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(exe)
-        .env("PATH", "")
-        .args(args)
-        .output()
+    let mut cmd = Command::new(exe);
+    cmd.env("PATH", "").args(args);
+    common::run_command_with_retry(&mut cmd)
         .unwrap_or_else(|e| panic!("failed to run {:?}: {}", exe, e))
 }
 
@@ -116,7 +117,7 @@ fn verify_program_a(stage3_exe: &Path, tmp_dir: &Path) {
     fs::write(&src, code).expect("write prog_a.hl");
     run_stage_build(stage3_exe, &src.to_string_lossy(), &bin);
 
-    let res = Command::new(&bin).output().expect("execute prog_a");
+    let res = common::exec_output_retry(&bin, &[]).expect("execute prog_a");
     assert_eq!(res.status.code(), Some(0), "prog_a exit code mismatch");
     let out = String::from_utf8_lossy(&res.stdout);
     assert!(out.contains("377"), "prog_a missing 377: {}", out);
@@ -130,7 +131,7 @@ fn verify_program_b(stage3_exe: &Path, tmp_dir: &Path) {
     fs::write(&src, code).expect("write prog_b.hl");
     run_stage_build(stage3_exe, &src.to_string_lossy(), &bin);
 
-    let res = Command::new(&bin).output().expect("execute prog_b");
+    let res = common::exec_output_retry(&bin, &[]).expect("execute prog_b");
     assert_eq!(res.status.code(), Some(42), "prog_b exit code mismatch");
     let out = String::from_utf8_lossy(&res.stdout);
     assert!(out.contains("385"), "prog_b missing 385: {}", out);
@@ -151,8 +152,7 @@ fn v10_triple_bootstrap_fixed_point_and_target_exec() {
     let s2_exe = tmp.join("helo_stage2");
     let s3_exe = tmp.join("helo_stage3");
 
-    fs::write(&s1_exe, &art.binary).expect("write stage1");
-    set_exec_perms(&s1_exe);
+    common::write_executable_atomic(&s1_exe, &art.binary).expect("write stage1");
 
     let selfhost_str = selfhost_dir.to_string_lossy();
     run_stage_build(&s1_exe, &selfhost_str, &s2_exe);

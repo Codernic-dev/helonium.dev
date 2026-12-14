@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::Instant;
 
 use helonium::coc::CAP_ALL;
@@ -185,11 +186,9 @@ fn p3_bitnet_ternary_matvec_benchmark_vs_rust() {
     let ref_sum: i64 = ref_out.iter().map(|&v| v as i64).sum();
     let art = compile_source(&bench_src(ref_sum), Target::host()).expect("compile host native");
     let bin_path = p3_exec_path("bench_ternary");
-    fs::write(&bin_path, &art.binary).expect("write bin");
-    #[cfg(unix)]
-    { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&bin_path, fs::Permissions::from_mode(0o755)); }
+    common::write_executable_atomic(&bin_path, &art.binary).expect("write bin");
     let t_helo = Instant::now();
-    let out = Command::new(&bin_path).output().expect("exec native bench");
+    let out = common::exec_output_retry(&bin_path, &[]).expect("exec native bench");
     let helo_us = t_helo.elapsed().as_micros().max(1);
     let _ = fs::remove_file(&bin_path);
     assert_eq!(out.status.code(), Some(0));
