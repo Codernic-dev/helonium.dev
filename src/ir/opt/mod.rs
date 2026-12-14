@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 pub mod bce;
+mod bce_range;
 pub mod cfg;
 pub mod const_cse;
 pub mod dead;

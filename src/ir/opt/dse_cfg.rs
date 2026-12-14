@@ -101,6 +101,17 @@ fn kill_call_locs(state: &mut BitSet, table: &LocTable, args: &[VReg], dst: Opti
     if let Some(d) = dst { kill_ptr_vreg(state, &table.locs, d); }
 }
 
+fn kill_elem_read_locs(state: &mut BitSet, table: &LocTable, ptr: VReg, dst: VReg, mem: &FuncMemInfo) {
+    let ptr_root = mem.alias.stack_regs.get(&ptr).map(|&(r, _)| r);
+    for (id, &loc) in table.locs.iter().enumerate() {
+        let kill = match loc {
+            LocKey::Ptr(a, _) => a == dst || super::licm_mem::elem_aliases_ptr(ptr, a, mem),
+            LocKey::Stack(r, _) => ptr_root == Some(r),
+        };
+        if kill { state.remove(id); }
+    }
+}
+
 fn step_backward(
     inst: &Inst,
     state: &mut BitSet,
@@ -126,9 +137,10 @@ fn step_backward(
             if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, &table.locs, d); }
         }
         Inst::Call { ref args, dst, .. } => kill_call_locs(state, table, args, dst, mem),
+        Inst::LoadElem { dst, ptr, .. } => kill_elem_read_locs(state, table, ptr, dst, mem),
+        Inst::StoreElem { .. } => {}
         Inst::CallIndirect { .. } | Inst::RtCall { .. }
-        | Inst::Spawn { .. } | Inst::SimdOp { .. } | Inst::LoadElem { .. }
-        | Inst::StoreElem { .. } | Inst::PrintInt { .. }
+        | Inst::Spawn { .. } | Inst::SimdOp { .. } | Inst::PrintInt { .. }
         | Inst::PrintBool { .. } | Inst::PrintStr { .. } => {
             state.intersect_from(&table.stack_mask);
             if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, &table.locs, d); }

@@ -71,6 +71,18 @@ fn try_propagate_reg(
     false
 }
 
+fn mark_escaped_elem(inst: &Inst, stack_regs: &HashMap<VReg, (u32, u32)>, escaped: &mut HashSet<u32>) {
+    match *inst {
+        Inst::LoadElem { dst, ptr, idx, .. } => {
+            if let Some(&(r, _)) = stack_regs.get(&idx) { escaped.insert(r); }
+            if let Some(&(root, _)) = stack_regs.get(&ptr) { if dst == ptr || stack_regs.contains_key(&dst) { escaped.insert(root); } }
+        }
+        Inst::StoreElem { idx, val, .. } => {
+            for r_v in [val, idx] { if let Some(&(r, _)) = stack_regs.get(&r_v) { escaped.insert(r); } }
+        }
+        _ => {}
+    }
+}
 fn mark_escaped_inst(
     inst: &Inst, stack_regs: &HashMap<VReg, (u32, u32)>,
     summaries: &FuncSummaries, escaped: &mut HashSet<u32>, uses: &mut Vec<VReg>,
@@ -94,6 +106,7 @@ fn mark_escaped_inst(
                 if eff_offset(cur, offset).is_none() { escaped.insert(root); }
             }
         }
+        Inst::LoadElem { .. } | Inst::StoreElem { .. } => mark_escaped_elem(inst, stack_regs, escaped),
         Inst::Call { func, ref args, .. } => {
             for (i, a) in args.iter().enumerate() {
                 if let Some(&(r, _)) = stack_regs.get(a) {

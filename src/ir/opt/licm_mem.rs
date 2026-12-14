@@ -73,9 +73,24 @@ pub(super) fn load64_aliases_store64(addr: VReg, off: i32, s_addr: VReg, s_off: 
     ptrs_may_alias(addr, off as i64, s_addr, s_off as i64, &mem.alias)
 }
 
+pub(super) fn elem_aliases_ptr(elem_ptr: VReg, other_ptr: VReg, mem: &FuncMemInfo) -> bool {
+    if elem_ptr == other_ptr { return true; }
+    match (is_non_escaped_stack(elem_ptr, mem), is_non_escaped_stack(other_ptr, mem)) {
+        (Some(r1), Some(r2)) => return r1 == r2,
+        (Some(_), None) | (None, Some(_)) => return false,
+        (None, None) => {}
+    }
+    if let (Some(&(r1, _)), Some(&(r2, _))) =
+        (mem.alias.stack_regs.get(&elem_ptr), mem.alias.stack_regs.get(&other_ptr))
+    {
+        if r1 != r2 { return false; }
+    }
+    true
+}
+
 fn load_elem_aliases_store_elem(ptr: VReg, idx: VReg, s_ptr: VReg, s_idx: VReg, mem: &FuncMemInfo) -> bool {
     if ptr != s_ptr {
-        return is_non_escaped_stack(ptr, mem).is_none() && is_non_escaped_stack(s_ptr, mem).is_none();
+        return elem_aliases_ptr(ptr, s_ptr, mem);
     }
     if let (Some(&c1), Some(&c2)) = (mem.alias.consts.get(&idx), mem.alias.consts.get(&s_idx)) {
         return c1 == c2;
@@ -132,16 +147,17 @@ pub fn is_hoistable_load(
             if (lmem.has_opaque_call && !non_esc)
                 || lmem.mutating_calls.iter().any(|(f, a)| call_clobbers_addr(*f, a, addr, &mem.alias, summaries))
                 || lmem.stores64.iter().any(|&(sa, so)| load64_aliases_store64(addr, offset, sa, so, mem))
-                || (!non_esc && !lmem.store_elems.is_empty())
+                || lmem.store_elems.iter().any(|&(sp, _)| elem_aliases_ptr(sp, addr, mem))
             {
                 return false;
             }
             inst_def(inst).is_some()
         }
         Inst::LoadElem { ptr, idx: l_idx, .. } => {
-            if lmem.has_opaque_call
+            let non_esc = is_non_escaped_stack(ptr, mem).is_some();
+            if (lmem.has_opaque_call && !non_esc)
                 || lmem.mutating_calls.iter().any(|(f, a)| call_clobbers_addr(*f, a, ptr, &mem.alias, summaries))
-                || lmem.stores64.iter().any(|&(sa, _)| is_non_escaped_stack(sa, mem).is_none())
+                || lmem.stores64.iter().any(|&(sa, _)| elem_aliases_ptr(ptr, sa, mem))
             {
                 return false;
             }

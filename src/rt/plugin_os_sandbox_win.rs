@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub(super) const JOB_LIMIT_PROCESS_TIME: u32 = 0x0000_0002;
+pub(super) const JOB_LIMIT_ACTIVE_PROCESS: u32 = 0x0000_0008;
+pub(super) const JOB_LIMIT_PROCESS_MEMORY: u32 = 0x0000_0100;
+pub(super) const JOB_LIMIT_DIE_ON_UNHANDLED_EXCEPTION: u32 = 0x0000_0400;
+pub(super) const JOB_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+pub(super) const JOB_LIMIT_FLAGS: u32 = JOB_LIMIT_PROCESS_TIME
+    | JOB_LIMIT_ACTIVE_PROCESS
+    | JOB_LIMIT_PROCESS_MEMORY
+    | JOB_LIMIT_DIE_ON_UNHANDLED_EXCEPTION
+    | JOB_LIMIT_KILL_ON_JOB_CLOSE;
+
+#[repr(C)]
+pub(super) struct WinJobTimeAndFlags {
+    pub(super) per_proc_user_time: i64,
+    pub(super) per_job_user_time: i64,
+    pub(super) limit_flags: u32,
+}
+
+#[repr(C)]
+pub(super) struct WinJobWorkingSet {
+    pub(super) min_ws: usize,
+    pub(super) max_ws: usize,
+    pub(super) active_proc_limit: u32,
+}
+
+#[repr(C)]
+pub(super) struct WinJobAffinitySched {
+    pub(super) affinity: usize,
+    pub(super) prio: u32,
+    pub(super) sched: u32,
+}
+
+#[repr(C)]
+pub(super) struct WinJobBasic {
+    pub(super) time: WinJobTimeAndFlags,
+    pub(super) ws: WinJobWorkingSet,
+    pub(super) sched: WinJobAffinitySched,
+}
+
+#[repr(C)]
+pub(super) struct WinJobExtended {
+    pub(super) basic: WinJobBasic,
+    pub(super) io_counters: [u64; 6],
+    pub(super) proc_mem: usize,
+    pub(super) job_mem: usize,
+    pub(super) peak_proc_mem: usize,
+    pub(super) peak_job_mem: usize,
+}
+
+pub(super) fn build_win_job_extended(max_ticks: i64, max_bytes: i64) -> WinJobExtended {
+    let cpu_secs = (max_ticks.max(1) / 500_000).clamp(2, 30);
+    let mem = (384usize * 1024 * 1024)
+        .saturating_add((max_bytes.max(0) as usize).clamp(16 * 1024 * 1024, 512 * 1024 * 1024));
+    WinJobExtended {
+        basic: WinJobBasic {
+            time: WinJobTimeAndFlags {
+                per_proc_user_time: cpu_secs.saturating_mul(10_000_000),
+                per_job_user_time: 0,
+                limit_flags: JOB_LIMIT_FLAGS,
+            },
+            ws: WinJobWorkingSet { min_ws: 0, max_ws: 0, active_proc_limit: 1 },
+            sched: WinJobAffinitySched { affinity: 0, prio: 0, sched: 0 },
+        },
+        io_counters: [0; 6],
+        proc_mem: mem,
+        job_mem: 0,
+        peak_proc_mem: 0,
+        peak_job_mem: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_job_object_flags_and_bounds_enforce_isolation() {
+        assert_eq!(std::mem::size_of::<WinJobBasic>(), 64);
+        assert_eq!(std::mem::size_of::<WinJobExtended>(), 144);
+        let info = build_win_job_extended(1_000_000, 64 * 1024 * 1024);
+        assert_eq!(info.basic.ws.active_proc_limit, 1);
+        assert_eq!(info.basic.time.per_proc_user_time, 20_000_000);
+        assert_eq!(info.proc_mem, (384 + 64) * 1024 * 1024);
+        assert_ne!(info.basic.time.limit_flags & JOB_LIMIT_PROCESS_TIME, 0);
+        assert_ne!(info.basic.time.limit_flags & JOB_LIMIT_ACTIVE_PROCESS, 0);
+        assert_ne!(info.basic.time.limit_flags & JOB_LIMIT_PROCESS_MEMORY, 0);
+        assert_ne!(info.basic.time.limit_flags & JOB_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, 0);
+        assert_ne!(info.basic.time.limit_flags & JOB_LIMIT_KILL_ON_JOB_CLOSE, 0);
+    }
+}

@@ -82,6 +82,24 @@ pub fn rewrite_uses(inst: &mut Inst, mut map_fn: impl FnMut(VReg) -> VReg) {
     }
 }
 
+pub fn rewrite_def(inst: &mut Inst, mut map_fn: impl FnMut(VReg) -> VReg) {
+    match inst {
+        Inst::ConstInt { dst, .. } | Inst::ConstStrPtr { dst, .. } | Inst::StackAddr { dst, .. }
+        | Inst::LoadFuncAddr { dst, .. } | Inst::TrampAddr { dst, .. } | Inst::Mov { dst, .. }
+        | Inst::UnOp { dst, .. } | Inst::FloatUnOp { dst, .. } | Inst::IntCast { dst, .. }
+        | Inst::FloatCast { dst, .. } | Inst::BinOp { dst, .. } | Inst::FloatBinOp { dst, .. }
+        | Inst::Float32BinOp { dst, .. } | Inst::Load64 { dst, .. } | Inst::LoadElem { dst, .. }
+        | Inst::Spawn { dst, .. } => {
+            *dst = map_fn(*dst);
+        }
+        Inst::Call { dst: Some(d), .. } | Inst::CallIndirect { dst: Some(d), .. }
+        | Inst::RtCall { dst: Some(d), .. } => {
+            *d = map_fn(*d);
+        }
+        _ => {}
+    }
+}
+
 pub fn mutates_memory(inst: &Inst) -> bool {
     matches!(
         inst,

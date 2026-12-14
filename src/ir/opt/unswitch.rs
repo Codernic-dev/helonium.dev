@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::cfg::inst_def;
+use super::cfg::{inst_def, push_uses, rewrite_def, rewrite_uses};
 use super::licm::{find_inner_loops, preheader_insert_pos};
 use crate::ir::{Inst, IrFunc, LabelId, VReg};
 
@@ -34,13 +34,7 @@ fn ensure_label_count(func: &mut IrFunc) {
 }
 
 fn collect_internal_labels(slice: &[Inst]) -> HashSet<LabelId> {
-    slice
-        .iter()
-        .filter_map(|ins| match *ins {
-            Inst::Label(l) => Some(l),
-            _ => None,
-        })
-        .collect()
+    slice.iter().filter_map(|ins| if let Inst::Label(l) = *ins { Some(l) } else { None }).collect()
 }
 
 fn has_single_entry_and_backedge(
@@ -115,20 +109,36 @@ fn find_candidate(insts: &[Inst]) -> Option<UnswitchCandidate> {
 
 fn remap_inst_labels(inst: &mut Inst, remap: &HashMap<LabelId, LabelId>) {
     match inst {
-        Inst::Label(l) | Inst::Jump(l) => {
-            if let Some(&nl) = remap.get(l) {
-                *l = nl;
-            }
-        }
+        Inst::Label(l) | Inst::Jump(l) => if let Some(&nl) = remap.get(l) { *l = nl; },
         Inst::Branch { then_lbl, else_lbl, .. } => {
-            if let Some(&nl) = remap.get(then_lbl) {
-                *then_lbl = nl;
-            }
-            if let Some(&nl) = remap.get(else_lbl) {
-                *else_lbl = nl;
-            }
+            if let Some(&nl) = remap.get(then_lbl) { *then_lbl = nl; }
+            if let Some(&nl) = remap.get(else_lbl) { *else_lbl = nl; }
         }
         _ => {}
+    }
+}
+
+fn rename_loop_local_vregs(func: &mut IrFunc, cand: &UnswitchCandidate, body: &mut [Inst]) {
+    let (mut outside, mut uses) = (HashSet::new(), Vec::new());
+    for (i, ins) in func.insts.iter().enumerate() {
+        if i >= cand.start && i <= cand.end { continue; }
+        if let Some(d) = inst_def(ins) { outside.insert(d); }
+        uses.clear();
+        push_uses(ins, &mut uses);
+        outside.extend(uses.iter().copied());
+    }
+    let mut vmap = HashMap::new();
+    for ins in body.iter() {
+        if let Some(d) = inst_def(ins) {
+            if !outside.contains(&d) {
+                vmap.entry(d).or_insert_with(|| { let v = VReg(func.vreg_count); func.vreg_count += 1; v });
+            }
+        }
+    }
+    if vmap.is_empty() { return; }
+    for ins in body.iter_mut() {
+        rewrite_def(ins, |v| vmap.get(&v).copied().unwrap_or(v));
+        rewrite_uses(ins, |v| vmap.get(&v).copied().unwrap_or(v));
     }
 }
 
@@ -136,22 +146,15 @@ fn clone_false_loop(func: &mut IrFunc, cand: &UnswitchCandidate) -> (LabelId, Ve
     let mut remap = HashMap::new();
     for ins in &func.insts[cand.start..=cand.end] {
         if let Inst::Label(l) = *ins {
-            remap.entry(l).or_insert_with(|| {
-                let id = LabelId(func.label_count);
-                func.label_count += 1;
-                id
-            });
+            remap.entry(l).or_insert_with(|| { let id = LabelId(func.label_count); func.label_count += 1; id });
         }
     }
-    let Inst::Label(orig_hdr) = func.insts[cand.start] else {
-        unreachable!("loop start is always a label");
-    };
+    let Inst::Label(orig_hdr) = func.insts[cand.start] else { unreachable!("loop start is always a label"); };
     let false_hdr = remap[&orig_hdr];
     let mut false_body = func.insts[cand.start..=cand.end].to_vec();
     false_body[cand.br_idx - cand.start] = Inst::Jump(cand.else_lbl);
-    for ins in &mut false_body {
-        remap_inst_labels(ins, &remap);
-    }
+    for ins in &mut false_body { remap_inst_labels(ins, &remap); }
+    rename_loop_local_vregs(func, cand, &mut false_body);
     (false_hdr, false_body)
 }
 
@@ -168,11 +171,7 @@ fn apply_unswitch(func: &mut IrFunc, cand: &UnswitchCandidate) {
 
     let mut out = Vec::with_capacity(func.insts.len() + false_body.len() + 5);
     out.extend_from_slice(&func.insts[..cand.insert_pos]);
-    out.push(Inst::Branch {
-        cond: cand.cond,
-        then_lbl: true_pre,
-        else_lbl: false_pre,
-    });
+    out.push(Inst::Branch { cond: cand.cond, then_lbl: true_pre, else_lbl: false_pre });
     out.push(Inst::Label(true_pre));
     out.push(Inst::Jump(true_hdr));
     out.extend(true_body);
@@ -187,9 +186,7 @@ pub fn run_loop_unswitch(func: &mut IrFunc) -> bool {
     ensure_label_count(func);
     let mut changed = false;
     for _ in 0..MAX_UNSWITCHES_PER_FUNC {
-        let Some(cand) = find_candidate(&func.insts) else {
-            break;
-        };
+        let Some(cand) = find_candidate(&func.insts) else { break; };
         apply_unswitch(func, &cand);
         changed = true;
     }

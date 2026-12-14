@@ -111,20 +111,9 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
-#[repr(C)]
-struct WinJobBasic {
-    per_proc_user_time: i64, per_job_user_time: i64, limit_flags: u32,
-    min_ws: usize, max_ws: usize, active_proc_limit: u32,
-    affinity: usize, prio: u32, sched: u32,
-}
-
-#[cfg(target_os = "windows")]
-#[repr(C)]
-struct WinJobExtended {
-    basic: WinJobBasic, io_counters: [u64; 6],
-    proc_mem: usize, job_mem: usize, peak_proc_mem: usize, peak_job_mem: usize,
-}
+#[cfg(any(target_os = "windows", test))]
+#[path = "plugin_os_sandbox_win.rs"]
+mod win;
 
 #[cfg(target_os = "windows")]
 fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
@@ -135,19 +124,10 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         fn GetCurrentProcess() -> isize;
         fn CloseHandle(h: isize) -> i32;
     }
-    let cpu_secs = ((max_ticks.max(1) / 500_000).clamp(2, 30)) as i64;
-    let mem = (384usize * 1024 * 1024).saturating_add((max_bytes.max(0) as usize).clamp(16 * 1024 * 1024, 512 * 1024 * 1024));
-    let info = WinJobExtended {
-        basic: WinJobBasic {
-            per_proc_user_time: cpu_secs.saturating_mul(10_000_000), per_job_user_time: 0,
-            limit_flags: 0x0000_0002 | 0x0000_0008 | 0x0000_0100 | 0x0000_2000,
-            min_ws: 0, max_ws: 0, active_proc_limit: 1, affinity: 0, prio: 0, sched: 0,
-        },
-        io_counters: [0; 6], proc_mem: mem, job_mem: 0, peak_proc_mem: 0, peak_job_mem: 0,
-    };
+    let info = win::build_win_job_extended(max_ticks, max_bytes);
     let job = unsafe { CreateJobObjectW(0, 0) };
     if job == 0 { return Err("SandboxError: CreateJobObjectW failed".into()); }
-    let sz = std::mem::size_of::<WinJobExtended>() as u32;
+    let sz = std::mem::size_of::<win::WinJobExtended>() as u32;
     if unsafe { SetInformationJobObject(job, 9, std::ptr::addr_of!(info) as usize, sz) } == 0 {
         unsafe { CloseHandle(job); }
         return Err("SandboxError: SetInformationJobObject failed".into());

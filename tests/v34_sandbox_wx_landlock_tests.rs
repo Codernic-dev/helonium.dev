@@ -83,7 +83,7 @@ mod linux_wx_sandbox {
     fn isolated_worker_kills_mprotect_and_dangerous_syscalls() {
         let blocked_nrs = [
             10u32, 25, 30, 41, 42, 56, 57, 58, 59, 101, 157, 257, 298, 310, 311, 319, 321, 322,
-            323, 329, 425, 426, 435,
+            323, 329, 425, 426, 427, 434, 435, 437, 444,
         ];
         for nr in blocked_nrs {
             let blob = wrap_jit_blob(&x86_64_syscall_nr_code(nr));

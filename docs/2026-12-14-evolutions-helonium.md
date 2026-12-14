@@ -1041,3 +1041,52 @@ Converged all Cycle 12 verified IR optimizer improvements (`StackAddr + BinOp` E
 - Explore loop-invariant `LoadElem` / `StackAddr` alias disambiguation and scalar-to-register promotion across unswitched loop branches in `licm.rs` / `dse_cfg.rs`.
 - Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime verification.
 
+---
+
+## 27. Cycle 15 — `helonium-core` `explore` & `converge` (2026-12-15)
+
+### Parallel Breakthrough Probes Conducted & Converged
+
+1. **Range-Narrowing, Offsetted & Dominating-Guard Bounds-Check Elimination (`src/ir/opt/bce.rs`, `src/ir/opt/bce_range.rs`, `src/ir/opt/mod.rs`)**:
+   - Extended `src/ir/opt/bce.rs` (`193` LOC) and added `src/ir/opt/bce_range.rs` (`191` LOC, refactored `record_cmp`, `apply_cond`, and `walk_dom` with `RangeCtx` to stay within `<= 6` parameters/fn) to eliminate bounds traps for `idx + k` (`0 <= k <= m`) in `while idx < len - m` and `while idx + m < len` loops, match post-GVN 6/7-inst traps, and propagate dominating `Branch` lower/upper bounds (`>= 0` and `< len`) along `DomTree` single-predecessor edges.
+   - Added `tests/v40_ir_bce_range_tests.rs` (`197` LOC): `BENCH_V40_BCE opt_50x_us=49793 traps=64->0 total_insts=1216->720 (-40.8%)`.
+
+2. **`LoadElem`/`StoreElem`/`StackAddr` Alias Disambiguation & Post-Unswitch Sinking (`src/ir/opt/licm_mem.rs`, `src/ir/opt/dse_cfg.rs`, `src/ir/opt/licm_sink.rs`, `src/ir/opt/stack_alias.rs`, `src/ir/opt/unswitch.rs`, `src/ir/opt/cfg.rs`)**:
+   - Updated `stack_alias.rs` (`199` LOC) so `LoadElem`/`StoreElem` do not mark `ptr` `StackAddr` roots as escaped, and `licm_mem.rs` (`168` LOC) with `elem_aliases_ptr` to disambiguate `LoadElem`/`StoreElem` against non-aliasing `StackAddr` and `Store64` bases.
+   - Updated `dse_cfg.rs` (`190` LOC) with `kill_elem_read_locs` so `LoadElem`/`StoreElem` no longer clobber unrelated `LocKey::Ptr` entries.
+   - Updated `cfg.rs` (`199` LOC, `rewrite_def`), `unswitch.rs` (`194` LOC, `rename_loop_local_vregs`), and `licm_sink.rs` (`192` LOC, `ExitTarget::Shared` exit splitting + extracted `emit_sunk_loop` so `try_sink_one_loop` stays `<= 40` LOC) so unswitched loop branches preserve single-def invariants for post-unswitch `licm` hoisting and `Store64` sinking.
+   - Added `tests/v40_ir_licm_dse_alias_tests.rs` (`200` LOC): `BENCH_V40_LICM_DSE opt_50x_us=52423 mem_ops=160->96 (-40.0%) loop_insts=608->800`.
+
+3. **JIT Provenance, Seccomp/Landlock & Windows `JOB_OBJECT` Parity Hardening (`src/rt/plugin_os_sandbox_win.rs`, `src/rt/plugin_os_sandbox.rs`, `tests/v34_sandbox_wx_landlock_tests.rs`)**:
+   - Audited `src/codegen/jit/pages.rs`, `src/rt/plugin_capsule_v3.rs`, `src/rt/plugin_os_sandbox_linux.rs`, and `src/rt/plugin_os_sandbox.rs` against `../protocols/security/`.
+   - Extracted `src/rt/plugin_os_sandbox_win.rs` (`93` LOC, `0` `unsafe` blocks) and added `JOB_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` (`0x0000_0400`) to Windows `JOB_OBJECT` limit flags with layout/flag unit tests (`windows_job_object_flags_and_bounds_enforce_isolation`).
+   - Expanded `tests/v34_sandbox_wx_landlock_tests.rs` (`131` LOC) `blocked_nrs` with `io_uring_register` (`427`), `pidfd_open` (`434`), `openat2` (`437`), and `landlock_create_ruleset` (`444`).
+
+### Post-Edit Converge Verification
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `371` passed (`105` result blocks), `0` failed, `0` ignored |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v40_ir_bce_range_tests --test v40_ir_licm_dse_alias_tests --test v39_ir_unswitch_tests --test v39_ir_nocapture_readonly_tests --test v35_ir_post_bce_licm_tests --test v34_sandbox_wx_landlock_tests --test v29_plugin_hostile_sandbox_tests --test v33_sandbox_provenance_tests -- --nocapture` | `41` passed, `0` failed |
+| `cargo test --lib plugin_os_sandbox --quiet` | `3` passed, `0` failed |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
+| `cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json src/ir/opt/` | `28 / 28` passing (`0` violations) |
+| `codernic-pirsig-audit --json tests/` | `92 / 92` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/` | `576 / 593` passing (`17` pre-existing OS/FFI/Metal failing files, `145` violations; `0` violations in all new/IR-opt files) |
+
+### Dead-Ends & Remaining Gaps
+
+- Direct `git worktree add -b exp/... scratch/wt/...` inside the sandbox remains blocked by `.git/refs/heads/exp/...` lock creation; `share` subagent workspaces were used instead.
+- Adding `SetProcessMitigationPolicy(ProcessDynamicCodePolicy)` and `JOB_OBJECT_BASIC_UI_RESTRICTIONS` on Windows requires new `unsafe` FFI blocks, which are vetoed by the Pirsig pre-tool hook.
+- `aarch64-unknown-linux-gnu` and `aarch64-apple-darwin` target crates are not installed on this x86_64 Linux host, requiring native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime execution.
+
+### Next-Cycle Recommendations & Targets
+
+- Explore scalar-to-register promotion (`mem2reg` / `licm_sink`) for loop-carried `StackAddr` `Load64`/`Store64` accumulators and `StackAddr` struct-field promotion across unswitched loop branches.
+- Explore inter-procedural range/non-negative return summaries (`func_attrs.rs` + `bce_range.rs`) and multi-exit loop sinking (`licm_sink.rs`) for vector/MatVec hot kernels.
+- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime verification.
+
+
