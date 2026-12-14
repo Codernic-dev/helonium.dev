@@ -588,3 +588,91 @@ Converged all Cycle 8 verified improvements (`Whole-Project BLAKE3 Disk Cache`, 
 - Execute native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT` guard-page and `JOB_OBJECT` handle/termination runtime verification.
 - Explore loop-carried induction variable elimination (dead/strength-reduced IVs and loop-invariant `Load64`/`LoadElem` hoisting) in `src/ir/opt/`.
 - Audit and migrate remaining pre-existing `fs::write` + `Command::new` test sites (`v04`, `v07`, `v095`, `v10`, `v16`, `v17`, `ui_codegen_test`) to `tests/common::exec_output_retry` to eliminate residual `ETXTBSY` flakiness.
+
+---
+
+## 17. Cycle 9 (`explore`) — Loop-Invariant Load Hoisting, Redundant IV / Cycle DCE & Seccomp W^X + Landlock Hardening
+
+### Parallel Probes Executed (`share` Workspaces)
+
+1. **IR Loop-Invariant `Load64`/`LoadElem` Hoisting & Loop-Carried IV Elimination** (`src/ir/opt/licm_mem.rs` `151` LOC, `src/ir/opt/licm.rs` `173` LOC, `src/ir/opt/dead.rs` `112` LOC, `src/ir/opt/iv_elim.rs` `176` LOC, `src/ir/opt/mod.rs` `67` LOC, `tests/v34_ir_loop_load_iv_tests.rs` `197` LOC):
+   - Added `FuncMemInfo` `StackAddr` escape analysis and per-loop `LoopMemSummary` in `licm_mem.rs` to hoist loop-invariant `Load64`/`LoadElem` into loop preheaders when non-aliasing is proven (no aliasing `Store64`/`StoreElem`/calls) and trap-safety (`!has_exit_before`) holds.
+   - Replaced ref-count DCE in `dead.rs` with `O(N)` mark-and-sweep `mark_live_vregs` DCE to eliminate dead loop-carried IVs and dead pure/`Mov` cycles.
+   - Added `eliminate_redundant_ivs` in `iv_elim.rs` to coalesce redundant parallel loop-carried IVs (direct `BinOp` and `Mov`-mediated updates with matching initial value and step).
+   - **Release IR Reduction (`tests/v34_ir_loop_load_iv_tests.rs`)**:
+     - `BENCH_V34`: `total_insts=608->544` (`-10.5%`), `loop_insts=352->288` (`-18.2%`), `funcs_with_loop_loads=0`, `opt_50x_us=36693`.
+     - `BENCH_V32`: `total_insts=1600->1216`, `loop_insts=1152->768`, `muls=192->0`, `opt_50x_us=35896`.
+
+2. **Seccomp-BPF W^X + Linux Landlock Sandbox Isolation** (`src/rt/plugin_os_sandbox.rs` `178` LOC, `src/rt/plugin_os_sandbox_linux.rs` `112` LOC, `tests/v34_sandbox_wx_landlock_tests.rs` `119` LOC):
+   - Extracted Linux BPF/Landlock rules into `plugin_os_sandbox_linux.rs` and added unprivileged Linux Landlock v1 (`LANDLOCK_ACCESS_FS_ALL_V1 = 0x1fff`) ruleset restriction via raw `syscall(444)` / `syscall(446)` after `PR_SET_NO_NEW_PRIVS`, gracefully ignoring `ENOSYS`/`EOPNOTSUPP`.
+   - Added best-effort `prctl(PR_SET_MDWE = 65, 1, 0, 0, 0)` W^X enforcement before `seccomp`.
+   - Hardened `build_seccomp_bpf()` with `x86_64` x32 ABI (`nr >= 0x4000_0000`) `SECCOMP_RET_KILL_PROCESS` guard, W^X `mmap` (`PROT_EXEC` blocked, `MAP_PRIVATE | MAP_ANONYMOUS` required), and strict default-deny allowlist excluding `mprotect`, `pkey_mprotect`, `io_uring_setup`, `io_uring_enter`, `userfaultfd`, `process_vm_readv`, `process_vm_writev`, `perf_event_open`, `bpf`, `execve`, `execveat`, and `openat`.
+
+3. **ETXTBSY Test Site Audit** (`tests/`):
+   - Audited all `Command::new` sites across `tests/` and verified that all freshly-written executable test sites (`v04`, `v07`, `v095`, `v10`, `v16`, `v17`, `ui_codegen_test`) were already migrated in commit `bfc021a` to `common::write_executable_atomic` + `common::exec_output_retry` / `common::run_command_with_retry` (`0` remaining sites).
+
+### Post-Edit Verification
+
+- `cargo clippy --all-targets -- -D warnings`: `0` warnings.
+- `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet`: `316` passed across `95` result blocks, `0` failed, `0` ignored.
+- `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v32_ir_licm_strength_tests --test v33_ir_gvn_iv_tests --test v34_ir_loop_load_iv_tests --test v29_plugin_hostile_sandbox_tests --test v29_worker_ipc_tests --test v33_sandbox_provenance_tests --test v34_sandbox_wx_landlock_tests -- --nocapture`: `32` passed (`4 + 4 + 5 + 8 + 4 + 4 + 3`), `0` failed.
+- Cross-checks: `x86_64-pc-windows-gnu --lib --bins` (`0` errors, `0` warnings), `x86_64-pc-windows-msvc --lib --bins` (`0` errors, `0` warnings), `HELO_SKIP_METAL_SHIMS=1 x86_64-apple-darwin --lib --bins` (`0` errors, `0` warnings).
+- `codernic-pirsig-audit --json tests/`: `82 / 82` passing (`0` violations).
+- `codernic-pirsig-audit --json src/ir/opt/`: `19 / 19` passing (`0` violations).
+- `codernic-pirsig-audit --json src/rt/plugin_os_sandbox.rs` & `src/rt/plugin_os_sandbox_linux.rs`: `ok: true`, `0` violations.
+- `codernic-pirsig-audit --json src/`: `566 / 583` passing (all 3 new `src/` files compliant).
+
+### Dead-Ends Recorded (Cycle 9)
+
+- Direct `git worktree add -b exp/...` inside the sandbox remains blocked on `.git/refs/heads/exp/...` lock creation; isolated `share` subagent workspaces + `git cherry-pick --no-commit` were used cleanly.
+- Native Apple Silicon (`MAP_JIT` + Metal) and native Windows (`JOB_OBJECT`) runtime execution remain unexercisable on this Linux host.
+- Pre-loop `LoadElem` hoisting before `bce` is conservatively blocked when a bounds-check `Exit(104)` precedes the load in the loop prefix, preserving trap semantics.
+
+### Next-Cycle Recommendations & Targets
+
+- Converge and commit Cycle 9 verified changes onto `main`.
+- Execute native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT` guard-page and `JOB_OBJECT` handle/termination runtime verification.
+- Explore running `licm::run_licm` (or a lightweight `licm_mem` pass) after `bce::eliminate_bounds_checks` so `LoadElem` instructions whose `Exit(104)` guards were eliminated by `bce` can also be hoisted.
+
+---
+
+## 18. Cycle 9 (`converge`) — Verified Gate & Mainline Integration
+
+### Summary & Post-Edit Verification
+
+Converged all Cycle 9 verified improvements (`Loop-Invariant Load64/LoadElem Hoisting`, `O(N) Mark-and-Sweep DCE & Redundant Loop-Carried IV Elimination`, `Seccomp-BPF W^X + Linux Landlock v1 Sandbox Isolation`, and `ETXTBSY Test Site Audit`) onto `main`. Fixed a non-Linux `dead_code` warning in `tests/v34_sandbox_wx_landlock_tests.rs` by scoping `x86_64`/Linux worker test helpers inside `#[cfg(all(target_os = "linux", target_arch = "x86_64"))] mod linux_wx_sandbox`, then ran full post-edit verification:
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `316` passed (`95` result blocks), `0` failed, `0` ignored |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v32_ir_licm_strength_tests --test v33_ir_gvn_iv_tests --test v34_ir_loop_load_iv_tests --test v29_plugin_hostile_sandbox_tests --test v29_worker_ipc_tests --test v33_sandbox_provenance_tests --test v34_sandbox_wx_landlock_tests -- --nocapture` | `32` passed (`7` result blocks: `8 + 4 + 4 + 4 + 4 + 5 + 3`), `0` failed (`BENCH_V32 opt_50x_us=35464 total_insts=1600->1216 loop_insts=1152->768 muls=192->0`; `BENCH_V34 opt_50x_us=30846 total_insts=608->544 loop_insts=352->288 funcs_with_loop_loads=0`) |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `RUSTFLAGS="-D warnings" HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings (`HELO_SKIP_METAL_SHIMS=1` skips Metal Objective-C compilation on Linux) |
+| `codernic-pirsig-audit --json tests/` | `82 / 82` passing (`0` violations, 100% compliant) |
+| `codernic-pirsig-audit --json src/ir/opt/` | `19 / 19` passing (`0` violations, 100% compliant) |
+| `codernic-pirsig-audit --json src/` | `566 / 583` passing (`17` failing, `145` pre-existing OS/FFI/Metal violations down from `147`; `0` violations in all new Cycle 9 modules) |
+
+### File Size & AST Compliance (Cycle 9 Modified/Added Files)
+
+- `src/ir/opt/licm_mem.rs`: `151` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/licm.rs`: `173` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/dead.rs`: `112` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/iv_elim.rs`: `176` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/ir/opt/mod.rs`: `67` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `src/rt/plugin_os_sandbox.rs`: `178` LOC (`<= 200` LOC, `15` OS FFI `unsafe` blocks for `setrlimit`/`prctl`/`syscall`/`sandbox_init`/`JobObject`)
+- `src/rt/plugin_os_sandbox_linux.rs`: `112` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `tests/v34_ir_loop_load_iv_tests.rs`: `197` LOC (`<= 200` LOC, `0` Pirsig violations)
+- `tests/v34_sandbox_wx_landlock_tests.rs`: `118` LOC (`<= 200` LOC, `0` Pirsig violations)
+
+### Dead-Ends & Remaining Gaps
+
+- Native Apple Silicon (`MAP_JIT` + `pthread_jit_write_protect_np` + Metal Objective-C shims) and native Windows (`JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` + `CloseHandle` + `trap_jmp`) runtime execution cannot be exercised on this Linux host (`x86_64-apple-darwin` type-checked with `HELO_SKIP_METAL_SHIMS=1`; `aarch64-apple-darwin` lacks the `std` target crate here).
+- Pre-loop `LoadElem` hoisting before `bce` remains conservatively blocked when a bounds-check `Exit(104)` precedes the load in the loop prefix, preserving trap semantics.
+
+### Next-Cycle Recommendations & Targets
+
+- Execute native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT` guard-page and `JOB_OBJECT` handle/termination runtime verification.
+- Explore running `licm::run_licm` (or a post-BCE `licm_mem` pass) after `bce::eliminate_bounds_checks` so `LoadElem` instructions whose `Exit(104)` guards were eliminated by `bce` can also be hoisted.
+- Explore reducing pre-existing `unsafe`/FFI surface in `src/rt/plugin_os_sandbox.rs` and `src/sys_limits.rs` via safe typed wrappers where feasible without violating `<= 200` LOC bounds.

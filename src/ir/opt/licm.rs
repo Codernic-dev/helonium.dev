@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::cfg::{inst_def, push_uses};
+use super::licm_mem::{build_func_mem_info, is_hoistable_load, summarize_loop_mem, FuncMemInfo};
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
 
 fn is_hoistable_pure(inst: &Inst) -> bool {
@@ -44,7 +45,12 @@ fn has_inner_label(slice: &[Inst], target: LabelId) -> bool {
     slice.iter().any(|ins| matches!(*ins, Inst::Label(l) if l == target))
 }
 
-fn collect_invariant_indices(slice: &[Inst], global_defs: &HashMap<VReg, usize>) -> Vec<usize> {
+fn collect_invariant_indices(
+    slice: &[Inst],
+    global_defs: &HashMap<VReg, usize>,
+    mem: &FuncMemInfo,
+) -> Vec<usize> {
+    let lmem = summarize_loop_mem(slice);
     let mut hoisted: HashSet<usize> = HashSet::new();
     let mut uses = Vec::new();
     loop {
@@ -54,7 +60,10 @@ fn collect_invariant_indices(slice: &[Inst], global_defs: &HashMap<VReg, usize>)
             .filter_map(|(_, ins)| inst_def(ins))
             .collect();
         for (idx, ins) in slice.iter().enumerate() {
-            if idx == 0 || hoisted.contains(&idx) || !is_hoistable_pure(ins) { continue; }
+            if idx == 0 || hoisted.contains(&idx) { continue; }
+            if !is_hoistable_pure(ins) && !is_hoistable_load(ins, idx, slice, mem, &lmem) {
+                continue;
+            }
             let Some(d) = inst_def(ins) else { continue; };
             if global_defs.get(&d).copied().unwrap_or(0) != 1 { continue; }
             uses.clear();
@@ -125,8 +134,9 @@ fn hoist_loop(
     end: usize,
     insert_pos: usize,
     global_defs: &HashMap<VReg, usize>,
+    mem: &FuncMemInfo,
 ) {
-    let inv = collect_invariant_indices(&insts[start..=end], global_defs);
+    let inv = collect_invariant_indices(&insts[start..=end], global_defs, mem);
     if inv.is_empty() { return; }
     let inv_set: HashSet<usize> = inv.iter().map(|&rel| start + rel).collect();
     let mut out = Vec::with_capacity(insts.len());
@@ -149,13 +159,14 @@ pub fn run_licm(func: &mut IrFunc) {
     for ins in &func.insts {
         if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; }
     }
+    let mem = build_func_mem_info(&func.insts, &global_defs);
     let mut done: HashSet<LabelId> = HashSet::new();
     for pass in 0..16 {
         if pass > 0 { loops = find_inner_loops(&func.insts); }
         let (selected, skipped_overlap) = select_non_overlapping_loops(&func.insts, &loops, &mut done);
         if selected.is_empty() { break; }
         for (start, end, insert_pos) in selected {
-            hoist_loop(&mut func.insts, start, end, insert_pos, &global_defs);
+            hoist_loop(&mut func.insts, start, end, insert_pos, &global_defs, &mem);
         }
         if !skipped_overlap { break; }
     }

@@ -10,7 +10,9 @@ pub mod gvn_iv;
 mod gvn_reassoc;
 mod gvn_state;
 pub mod inline;
+pub mod iv_elim;
 pub mod licm;
+mod licm_mem;
 pub mod mem2reg;
 pub mod regalloc;
 pub mod tco;
@@ -38,6 +40,7 @@ fn post_inline_opt(f: &mut IrFunc) {
     gvn_iv::run_gvn_iv(f);
     bce::eliminate_bounds_checks(f);
     unroll::run_unroll_and_peephole(f);
+    iv_elim::eliminate_redundant_ivs(f);
     dead::eliminate_dead_insts(f);
 }
 

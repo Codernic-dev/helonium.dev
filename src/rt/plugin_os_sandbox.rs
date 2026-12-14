@@ -73,57 +73,35 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct SockFilter { code: u16, jt: u8, jf: u8, k: u32 }
-
-#[cfg(target_os = "linux")]
-fn build_seccomp_bpf() -> Vec<SockFilter> {
-    #[cfg(target_arch = "x86_64")]
-    const ARCH: (u32, u32, &[u32]) = (0xc000_003e, 9, &[0, 1, 5, 11, 12, 15, 20, 28, 60, 131, 202, 228, 231, 318]);
-    #[cfg(target_arch = "aarch64")]
-    const ARCH: (u32, u32, &[u32]) = (0xc000_00b7, 222, &[63, 64, 66, 80, 93, 94, 98, 113, 132, 139, 214, 215, 233, 278]);
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-    const ARCH: (u32, u32, &[u32]) = (0, u32::MAX, &[]);
-    let mut bpf = Vec::with_capacity(ARCH.2.len() * 2 + 16);
-    if ARCH.0 != 0 {
-        bpf.extend_from_slice(&[
-            SockFilter { code: 0x20, jt: 0, jf: 0, k: 4 },
-            SockFilter { code: 0x15, jt: 1, jf: 0, k: ARCH.0 },
-            SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x8000_0000 },
-            SockFilter { code: 0x20, jt: 0, jf: 0, k: 0 },
-            SockFilter { code: 0x15, jt: 0, jf: 8, k: ARCH.1 },
-            SockFilter { code: 0x20, jt: 0, jf: 0, k: 32 },
-            SockFilter { code: 0x54, jt: 0, jf: 0, k: 0x4 },
-            SockFilter { code: 0x15, jt: 0, jf: 4, k: 0 },
-            SockFilter { code: 0x20, jt: 0, jf: 0, k: 40 },
-            SockFilter { code: 0x54, jt: 0, jf: 0, k: 0x23 },
-            SockFilter { code: 0x15, jt: 0, jf: 1, k: 0x22 },
-            SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x7fff_0000 },
-            SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x8000_0000 },
-        ]);
-    }
-    bpf.push(SockFilter { code: 0x20, jt: 0, jf: 0, k: 0 });
-    for &nr in ARCH.2 {
-        bpf.push(SockFilter { code: 0x15, jt: 0, jf: 1, k: nr });
-        bpf.push(SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x7fff_0000 });
-    }
-    bpf.push(SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x8000_0000 });
-    bpf
-}
+#[path = "plugin_os_sandbox_linux.rs"]
+mod linux;
 
 #[cfg(target_os = "linux")]
 fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
-    #[repr(C)] struct SockFprog { len: u16, filter: *const SockFilter }
-    extern "C" { fn prctl(option: i32, a2: usize, a3: usize, a4: usize, a5: usize) -> i32; }
+    extern "C" {
+        fn prctl(option: i32, a2: usize, a3: usize, a4: usize, a5: usize) -> i32;
+        fn syscall(num: std::ffi::c_long, ...) -> std::ffi::c_long;
+        fn close(fd: i32) -> i32;
+    }
     apply_rlimits(max_ticks, max_bytes)?;
-    let bpf = build_seccomp_bpf();
+    let bpf = linux::build_seccomp_bpf();
     let len = u16::try_from(bpf.len()).map_err(|_| "seccomp filter overflow".to_string())?;
-    let prog = SockFprog { len, filter: bpf.as_ptr() };
+    let prog = linux::SockFprog { len, filter: bpf.as_ptr() as usize };
     unsafe {
         if prctl(4, 0, 0, 0, 0) != 0 { return Err("prctl(PR_SET_DUMPABLE) failed".into()); }
         if prctl(38, 1, 0, 0, 0) != 0 { return Err("prctl(NO_NEW_PRIVS) failed".into()); }
-        if prctl(22, 2, &prog as *const _ as usize, 0, 0) != 0 { return Err("seccomp failed".into()); }
+        let attr = linux::LandlockRulesetAttr { handled_access_fs: linux::LANDLOCK_ACCESS_FS_ALL_V1 };
+        let fd = syscall(linux::SYS_LANDLOCK_CREATE_RULESET, std::ptr::addr_of!(attr) as usize, 8usize, 0usize);
+        if fd >= 0 {
+            let rc = syscall(linux::SYS_LANDLOCK_RESTRICT_SELF, fd, 0usize);
+            let err = std::io::Error::last_os_error();
+            let _ = close(fd as i32);
+            if rc != 0 { return Err(format!("SandboxError: landlock_restrict_self failed: {err}")); }
+        } else if !linux::is_landlock_unsupported(std::io::Error::last_os_error().raw_os_error()) {
+            return Err(format!("SandboxError: landlock_create_ruleset failed: {}", std::io::Error::last_os_error()));
+        }
+        let _ = prctl(65, 1, 0, 0, 0);
+        if prctl(22, 2, std::ptr::addr_of!(prog) as usize, 0, 0) != 0 { return Err("seccomp failed".into()); }
     }
     Ok(())
 }

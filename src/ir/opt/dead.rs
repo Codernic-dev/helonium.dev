@@ -55,31 +55,58 @@ fn strip_unused_labels(func: &mut IrFunc) {
     func.insts.retain(|i| !matches!(i, Inst::Label(l) if !used.contains(l)));
 }
 
+fn max_vreg_bound(func: &IrFunc) -> usize {
+    let mut max_v = func.vreg_count as usize + 1;
+    let mut uses = Vec::new();
+    for inst in &func.insts {
+        if let Some(d) = inst_def(inst) {
+            max_v = max_v.max(d.0 as usize + 1);
+        }
+        uses.clear();
+        push_uses(inst, &mut uses);
+        for u in &uses {
+            max_v = max_v.max(u.0 as usize + 1);
+        }
+    }
+    max_v
+}
+
+fn mark_live_vregs(func: &IrFunc, max_v: usize) -> Vec<bool> {
+    let mut def_insts = vec![Vec::new(); max_v];
+    let mut live = vec![false; max_v];
+    let mut work = Vec::new();
+    let mut uses = Vec::new();
+    for (idx, inst) in func.insts.iter().enumerate() {
+        if is_pure_inst(inst) && inst_def(inst).is_some() {
+            if let Some(d) = inst_def(inst) { def_insts[d.0 as usize].push(idx); }
+            continue;
+        }
+        uses.clear();
+        push_uses(inst, &mut uses);
+        for v in &uses {
+            let vi = v.0 as usize;
+            if !live[vi] { live[vi] = true; work.push(vi); }
+        }
+    }
+    while let Some(vi) = work.pop() {
+        for &idx in &def_insts[vi] {
+            uses.clear();
+            push_uses(&func.insts[idx], &mut uses);
+            for v in &uses {
+                let ui = v.0 as usize;
+                if !live[ui] { live[ui] = true; work.push(ui); }
+            }
+        }
+    }
+    live
+}
+
 pub fn eliminate_dead_insts(func: &mut IrFunc) {
     if func.insts.iter().any(|i| matches!(i, Inst::Branch { .. } | Inst::Jump(_))) {
         strip_unreachable_blocks(func);
     }
     strip_unused_labels(func);
-    let mut uses = Vec::new();
-    let mut counts = vec![0u32; func.vreg_count as usize + 1];
-    loop {
-        for inst in &func.insts {
-            uses.clear();
-            push_uses(inst, &mut uses);
-            for v in &uses {
-                if (v.0 as usize) < counts.len() { counts[v.0 as usize] += 1; }
-            }
-        }
-        let before = func.insts.len();
-        func.insts.retain(|inst| {
-            if is_pure_inst(inst) {
-                if let Some(d) = inst_def(inst) {
-                    return counts.get(d.0 as usize).copied().unwrap_or(0) > 0;
-                }
-            }
-            true
-        });
-        if func.insts.len() == before { break; }
-        counts.fill(0);
-    }
+    let max_v = max_vreg_bound(func);
+    let live = mark_live_vregs(func, max_v);
+    func.insts.retain(|inst| !is_pure_inst(inst) || inst_def(inst).is_none_or(|d| live[d.0 as usize]));
 }
