@@ -48,7 +48,7 @@ fn isolated_worker_seccomp_rlimit_as_kills_oom_and_hang_plugins() {
     fs::write(&hang_hl, "#[capabilities(pure)]\nfn main() -> i64 { while true {} 0 }\n").unwrap();
     let main_src = format!(
         "use adapters::t::D;\nuse ports::t::Tool;\nfn main() {{\n    let _d = D {{}};\n    let inp = Bytes::new();\n    let po = Plugin::<Tool>::load(\"{}\");\n    assert_eq(po.call_isolated(\"oom\", &inp, 1000000, 4096).len(), 0);\n    assert_eq(po.last_trap().contains(\"OutOfMemory\"), true);\n    let ph = Plugin::<Tool>::load(\"{}\");\n    assert_eq(ph.call_isolated(\"hang\", &inp, 1000, 65536).len(), 0);\n    assert_eq(ph.last_trap().contains(\"OutOfFuel\") || ph.last_trap().contains(\"Killed\"), true);\n}}\n",
-        dir.join("oom.hplug").display(), dir.join("hang.hplug").display()
+        dir.join("oom.hplug").to_string_lossy().replace('\\', "/"), dir.join("hang.hplug").to_string_lossy().replace('\\', "/")
     );
     fs::write(dir.join("src/main.hl"), main_src).unwrap();
     fs::write(dir.join("oom.hplug"), build_plugin_capsule_signed(&oom_hl, Some(&dir), Some("Tool"), None).unwrap().0).unwrap();
