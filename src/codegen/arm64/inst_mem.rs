@@ -3,31 +3,32 @@
 use super::encoding::{emit_mov_imm64, enc_ldr64_reg, enc_ldr64_uimm, enc_orr_mov, enc_str64_reg, enc_str64_uimm};
 use crate::ir::opt::regalloc::{RegAllocPlan, VLoc};
 use crate::ir::VReg;
-use std::cell::Cell;
+use std::cell::RefCell;
 
 thread_local! {
-    static ARM64_REGALLOC: Cell<*const RegAllocPlan> = const { Cell::new(std::ptr::null()) };
+    static ARM64_REGALLOC: RefCell<Option<RegAllocPlan>> = const { RefCell::new(None) };
 }
 
 pub struct Arm64RegAllocGuard {
-    prev: *const RegAllocPlan,
+    prev: Option<RegAllocPlan>,
 }
 
 impl Arm64RegAllocGuard {
     pub fn enter(plan: &RegAllocPlan) -> Self {
-        let prev = ARM64_REGALLOC.with(|c| { let p = c.get(); c.set(plan as *const RegAllocPlan); p });
+        let prev = ARM64_REGALLOC.with(|c| c.borrow_mut().replace(plan.clone()));
         Self { prev }
     }
 }
 
 impl Drop for Arm64RegAllocGuard {
-    fn drop(&mut self) { ARM64_REGALLOC.with(|c| c.set(self.prev)); }
+    fn drop(&mut self) {
+        ARM64_REGALLOC.with(|c| *c.borrow_mut() = self.prev.take());
+    }
 }
 
 fn lookup_vloc(v: VReg) -> Option<VLoc> {
     ARM64_REGALLOC.with(|c| {
-        let p = c.get();
-        if p.is_null() { None } else { unsafe { (&*p).locs.get(v.0 as usize).copied() } }
+        c.borrow().as_ref().and_then(|p| p.locs.get(v.0 as usize).copied())
     })
 }
 
@@ -47,10 +48,9 @@ pub fn emit_save_callee_regs(words: &mut Vec<u32>, used: &[u8]) {
 
 fn emit_restore_callee_regs(words: &mut Vec<u32>) {
     ARM64_REGALLOC.with(|c| {
-        let p = c.get();
-        if p.is_null() { return; }
-        let used = unsafe { &(*p).used_callee };
-        for (k, &r) in used.iter().enumerate() {
+        let borrow = c.borrow();
+        let Some(p) = borrow.as_ref() else { return; };
+        for (k, &r) in p.used_callee.iter().enumerate() {
             let imm9 = ((-((k as i32 + 1) * 8)) & 0x1ff) as u32;
             words.push(0xf840_03a0 | (imm9 << 12) | (r as u32));
         }

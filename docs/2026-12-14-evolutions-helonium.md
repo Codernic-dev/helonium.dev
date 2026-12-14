@@ -50,3 +50,49 @@ Merged and converged the three parallel `explore` tracks (`exp/jit-provenance-wx
 - **Apple Silicon `MAP_JIT` Verification**: Implement and test `MAP_JIT` + `pthread_jit_write_protect_np` fallback in `src/codegen/jit/pages.rs` and `src/codegen/jit/ffi.rs` on an Apple Silicon macOS runner, and gate Metal shim compilation in `build.rs` when cross-checking without macOS SDK.
 - **Windows Test Suite Parity**: Gate Unix-only `PermissionsExt` / `mark_exec` helpers in `tests/v10_selfhost_bootstrap_tests.rs` and `tests/v17_s5_selfhost_arm64_dwarf_tests.rs` so `cargo check --target x86_64-pc-windows-gnu --all-targets` passes cleanly.
 - **Pirsig Backlog**: Address remaining `codernic-pirsig-audit` violations in `src/` (`30` remaining non-passing files, `246` total violations, primarily raw FFI/SIMD/GPU `unsafe` blocks) by isolating minimal FFI/SIMD primitives into dedicated audited modules.
+
+---
+
+## 5. Cycle 2 (`explore` + `converge`) — Windows `--all-targets` Parity & Pirsig Unsafe Elimination
+
+### Summary & Empirical Deltas
+
+Probed, converged, and committed three parallel `share` tracks (`windows-test-parity`, `pirsig-unsafe-elimination-1`, `pirsig-unsafe-elimination-2`) alongside additional `converge` slice-splitting migrations in `act_rope_rt.rs`, `nn_ops_rt.rs`, and `vec_math.rs`:
+
+| Metric | Cycle 1 Converge | Cycle 2 Explore | Cycle 2 Converge | Cycle 2 Total Delta |
+| --- | --- | --- | --- | --- |
+| `cargo test` passed (`HELO_PACKAGES_DIR="$PWD/packages"`) | 274 | 275 | 275 | +1 (`par_chunks_covers_all_elements`) |
+| `cargo clippy --all-targets -- -D warnings` | 0 warnings | 0 warnings | 0 warnings | Maintained |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` (`RUSTFLAGS="-D warnings"`) | 4 errors, 2 warnings | 0 errors, 0 warnings | 0 errors, 0 warnings | Full Windows `--all-targets` parity |
+| `cargo check --target x86_64-pc-windows-msvc --lib --bins` (`RUSTFLAGS="-D warnings"`) | 0 warnings | 0 warnings | 0 warnings | Maintained |
+| `cargo test --release --test v29_plugin_hostile_sandbox_tests` | 5 passed | 5 passed | 5 passed | Maintained |
+| `codernic-pirsig-audit` (`src/` passed / total) | 541 / 571 (30 failing) | 550 / 572 (22 failing) | 552 / 572 (20 failing) | +11 passing files (-10 failing) |
+| `codernic-pirsig-audit` total violations in `src/` | 246 | 220 | 207 | -39 violations |
+
+### Verified Improvements
+
+1. **Windows `--all-targets` Test Parity (`windows-test-parity`)**
+   - Scoped `std::os::unix::fs::PermissionsExt` and `from_mode(0o755)` inside `#[cfg(unix)]` in `tests/v10_selfhost_bootstrap_tests.rs` (`set_exec_perms`) and `tests/v17_s5_selfhost_arm64_dwarf_tests.rs` (`mark_exec`), with `#[cfg(not(unix))]` artifact existence assertions.
+   - Gated `DynLib` import in `tests/cross_artifacts_tests.rs` with `#[cfg(target_os = "linux")]` and asserted `!so_bytes.is_empty()`.
+   - `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --all-targets` now passes with 0 errors and 0 warnings.
+
+2. **Safe Thread-Local RegAlloc & SpinMutex Refactoring (`pirsig-unsafe-elimination-1`)**
+   - `src/rt/spin.rs` (20 LOC): Replaced `UnsafeCell<T>` + `AtomicBool` + `unsafe impl Send/Sync` with a safe `std::sync::Mutex<T>` wrapper (`SpinGuard<'a, T> = MutexGuard<'a, T>`).
+   - `src/codegen/arm64/inst_mem.rs` (154 LOC) & `src/codegen/x86_64/regalloc_x64.rs` (122 LOC): Replaced raw-pointer `Cell<*const RegAllocPlan>` thread-locals with `RefCell<Option<RegAllocPlan>>` / `RefCell<Option<(RegAllocPlan, u32)>>`.
+
+3. **Safe Slice-Splitting Parallel Deming Runtime & Metal Unwrap Cleanup (`pirsig-unsafe-elimination-2`)**
+   - Added `src/rt/deming/par_chunks.rs` (146 LOC) providing `par_chunks_mut`, `par_chunks_mut2`, and `par_chunks_mut3` over disjoint `&mut [T]` slices via `par_pool::par_for` and `Mutex<(usize, S)>` with zero `unsafe`.
+   - Eliminated all `unsafe` / `SyncMutPtr` / `from_raw_parts` violations across `src/rt/deming/mha_rt.rs` (190 LOC), `src/rt/deming/batch_rt.rs` (126 LOC), `src/rt/deming/batch_rt_ext.rs` (182 LOC), `src/rt/deming/head_retrain_rt.rs` (113 LOC), `src/rt/deming/simd_rt.rs` (70 LOC), `src/rt/deming/act_rope_rt.rs` (88 LOC), and `src/rt/deming/nn_ops_rt.rs` (178 LOC), plus removed all 4 `SyncMutPtr` loops from `src/rt/deming/vec_math.rs` (107 LOC).
+   - Replaced all 4 `[UNHANDLED_UNWRAP]` calls in `src/rt/gpu/metal_vocab_ops.rs` (189 LOC) with `let Some(vs) = s.vocab.as_ref() else { return false; };`.
+
+### Dead-Ends Recorded (Cycle 2)
+
+- `src/sdk/sdk_bindings.rs` line 106 `[FROM_RAW_PARTS]` is a string literal generating Rust FFI binding source (`HeloBytes::as_slice`) and not an executed `unsafe` block; modifying it would break the generated SDK API.
+- `src/host_main.rs` genuinely requires `unsafe` to invoke `helonium::codegen::jit::ffi::execute_hosted_module(&blob)` on stitched native machine code; wrapping it as a safe function would be unsound.
+- `src/rt/gpu/metal_vocab_ops.rs` retains 6 `[UNSAFE_BLOCK]` FFI violations around `helo_metal_*` `extern "C"` calls (`#[cfg(target_os = "macos")]`).
+
+### Next-Cycle Recommendations & Targets
+
+- **Apple Silicon `MAP_JIT` Verification**: Implement and validate `MAP_JIT` + `pthread_jit_write_protect_np` fallback in `src/codegen/jit/pages.rs` and `src/codegen/jit/ffi.rs` on an Apple Silicon macOS runner, and gate Metal shim compilation in `build.rs` when cross-checking without macOS SDK.
+- **Pirsig Remaining Backlog (`20` failing files, `207` violations)**: Isolate minimal FFI/SIMD/GPU `unsafe` wrappers (`metal_buf_pool.rs`, `metal_compute.rs`, `metal_ops.rs`, `tensor_blas.rs`, `plugin_os_sandbox.rs`, `simd_par.rs`) and replace `SyncMutPtr` inside `#[cfg(target_os = "macos")]` helpers (`metal_buf_pool.rs`, `metal_ops.rs`, `tensor_blas.rs`) with `par_chunks_mut` on macOS runner.
+- **Test Harness `ETXTBSY` Hardening**: Retry `Command::new(&path)` on `ErrorKind::ExecutableFileBusy` (or write-then-rename) in `tests/common/mod.rs` to eliminate transient parallel `fork`/`O_WRONLY` `Text file busy (os error 26)` flakes on Linux.

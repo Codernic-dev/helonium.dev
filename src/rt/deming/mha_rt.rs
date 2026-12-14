@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::batch_rt::{restore_scalars, take_scalars};
-use super::par_pool::{par_for, SyncMutPtr};
+use super::par_chunks::{par_chunks_mut, par_chunks_mut2, par_chunks_mut3};
 use super::tensor_blas::sgemm_f32;
 use crate::rt::store::{create_scalar_vec, vecs, VecStore};
 
@@ -81,6 +81,46 @@ fn mha_bwd_one_head(
     (dqh, dkh, dvh)
 }
 
+fn scatter_mha_fwd(oh_all: &[Vec<f64>], out: &mut [i64], ws: usize, nh: usize, hd: usize) {
+    let w_str = ws * nh * hd;
+    par_chunks_mut(out, w_str, 1, |b0, out_c| {
+        for (bi, out_b) in out_c.chunks_exact_mut(w_str).enumerate() {
+            let b = b0 + bi;
+            for h in 0..nh {
+                let oh = &oh_all[b * nh + h];
+                for t in 0..ws {
+                    let dst = (t * nh + h) * hd;
+                    for d in 0..hd { out_b[dst + d] = oh[t * hd + d].to_bits() as i64; }
+                }
+            }
+        }
+    });
+}
+
+fn scatter_mha_bwd(
+    grads: &[(Vec<f64>, Vec<f64>, Vec<f64>)],
+    dq: &mut [i64], dko: &mut [i64], dvo: &mut [i64],
+    ws: usize, nh: usize, hd: usize,
+) {
+    let w_str = ws * nh * hd;
+    par_chunks_mut3(dq, dko, dvo, w_str, 1, |b0, dqc, dkc, dvc| {
+        for (bi, ((dqb, dkb), dvb)) in dqc.chunks_exact_mut(w_str).zip(dkc.chunks_exact_mut(w_str)).zip(dvc.chunks_exact_mut(w_str)).enumerate() {
+            let b = b0 + bi;
+            for h in 0..nh {
+                let (dqh, dkh, dvh) = &grads[b * nh + h];
+                for t in 0..ws {
+                    let dst = (t * nh + h) * hd;
+                    for d in 0..hd {
+                        dqb[dst + d] = dqh[t * hd + d].to_bits() as i64;
+                        dkb[dst + d] = dkh[t * hd + d].to_bits() as i64;
+                        dvb[dst + d] = dvh[t * hd + d].to_bits() as i64;
+                    }
+                }
+            }
+        }
+    });
+}
+
 pub fn simd_bidir_mha_fwd_f64(q_h: u64, k_h: u64, v_h: u64, meta_h: u64, probs_h: u64) -> u64 {
     let mut tbl = vecs().lock();
     let (ws, nh, hd) = match tbl.get(meta_h as usize) {
@@ -94,25 +134,20 @@ pub fn simd_bidir_mha_fwd_f64(q_h: u64, k_h: u64, v_h: u64, meta_h: u64, probs_h
     {
         let w_str = ws * nh * hd;
         let bsz = q.len().checked_div(w_str).unwrap_or(0);
-        let total_pairs = bsz * nh;
+        let (total_pairs, p_stride) = (bsz * nh, ws * ws);
         out = vec![0i64; bsz * w_str];
-        p_out = vec![0i64; total_pairs * ws * ws];
-        let (out_p, p_ptr) = (SyncMutPtr(out.as_mut_ptr()), SyncMutPtr(p_out.as_mut_ptr()));
-        par_for(total_pairs, 1, |s, e| {
-            for bh in s..e {
+        p_out = vec![0i64; total_pairs * p_stride];
+        let mut oh_all = vec![Vec::new(); total_pairs];
+        par_chunks_mut2(&mut oh_all, 1, &mut p_out, p_stride, 1, |bh0, oh_c, p_c| {
+            for (idx, (oh_slot, p_dst)) in oh_c.iter_mut().zip(p_c.chunks_exact_mut(p_stride)).enumerate() {
+                let bh = bh0 + idx;
                 let (b, h) = (bh / nh, bh % nh);
                 let (oh, ph) = mha_fwd_one_head(q, k, v, b * w_str, ws, nh, hd, h);
-                unsafe {
-                    for t in 0..ws {
-                        let dst = b * w_str + (t * nh + h) * hd;
-                        for d in 0..hd { out_p.write_at(dst + d, oh[t * hd + d].to_bits() as i64); }
-                    }
-                    for (idx, &pv) in ph.iter().enumerate() {
-                        p_ptr.write_at(bh * ws * ws + idx, pv.to_bits() as i64);
-                    }
-                }
+                *oh_slot = oh;
+                for (dst, &pv) in p_dst.iter_mut().zip(&ph) { *dst = pv.to_bits() as i64; }
             }
         });
+        scatter_mha_fwd(&oh_all, &mut out, ws, nh, hd);
     }
     probs.extend_from_slice(&p_out);
     restore_scalars(&mut tbl, probs_h, probs);
@@ -137,23 +172,14 @@ pub fn simd_bidir_mha_bwd_f64(
         let bsz = q.len().checked_div(w_str).unwrap_or(0);
         dq = vec![0i64; bsz * w_str];
         let (mut dko, mut dvo) = (vec![0i64; bsz * w_str], vec![0i64; bsz * w_str]);
-        let (dq_p, dk_p, dv_p) = (SyncMutPtr(dq.as_mut_ptr()), SyncMutPtr(dko.as_mut_ptr()), SyncMutPtr(dvo.as_mut_ptr()));
-        par_for(bsz * nh, 1, |s, e| {
-            for bh in s..e {
-                let (b, h) = (bh / nh, bh % nh);
-                let (dqh, dkh, dvh) = mha_bwd_one_head(q, k, v, pb, dout, b, ws, nh, hd, h);
-                unsafe {
-                    for t in 0..ws {
-                        let dst = b * w_str + (t * nh + h) * hd;
-                        for d in 0..hd {
-                            dq_p.write_at(dst + d, dqh[t * hd + d].to_bits() as i64);
-                            dk_p.write_at(dst + d, dkh[t * hd + d].to_bits() as i64);
-                            dv_p.write_at(dst + d, dvh[t * hd + d].to_bits() as i64);
-                        }
-                    }
-                }
+        let mut grads = vec![(Vec::new(), Vec::new(), Vec::new()); bsz * nh];
+        par_chunks_mut(&mut grads, 1, 1, |bh0, g_c| {
+            for (idx, slot) in g_c.iter_mut().enumerate() {
+                let bh = bh0 + idx;
+                *slot = mha_bwd_one_head(q, k, v, pb, dout, bh / nh, ws, nh, hd, bh % nh);
             }
         });
+        scatter_mha_bwd(&grads, &mut dq, &mut dko, &mut dvo, ws, nh, hd);
         dk.extend_from_slice(&dko);
         dv.extend_from_slice(&dvo);
     }

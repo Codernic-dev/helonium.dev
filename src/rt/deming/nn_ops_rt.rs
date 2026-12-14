@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::batch_rt::{restore_scalars, take_scalars};
-use super::par_pool::{par_for, SyncMutPtr};
+use super::par_chunks::{par_chunks_mut, par_chunks_mut2};
 use super::{act_rope_rt, head_retrain_rt, mha_rt};
 use crate::rt::bytes_store::with_bytes_buf_mut;
 use crate::rt::ffi::read_arg;
@@ -41,31 +41,31 @@ fn trit_code(v: f64, tau: f64) -> u8 { if v > tau { 1 } else if v < -tau { 2 } e
 fn pack_rows_and_cols(w: &[i64], off: usize, r: usize, c: usize, tau: f64) -> (Vec<u8>, Vec<u8>) {
     let (st_w, st_t) = ((c + 3) >> 2, (r + 3) >> 2);
     let (mut pb, mut tb) = (vec![0u8; r * st_w], vec![0u8; c * st_t]);
-    let (pb_p, tb_p) = (SyncMutPtr(pb.as_mut_ptr()), SyncMutPtr(tb.as_mut_ptr()));
     let min_r = if r * c >= 16_384 { 16 } else { r.max(1) };
-    par_for(r, min_r, |r0, r1| {
-        for rr in r0..r1 {
-            let base = off + rr * c;
-            for b in 0..st_w {
+    par_chunks_mut(&mut pb, st_w, min_r, |r0, pb_c| {
+        for (dr, row_out) in pb_c.chunks_exact_mut(st_w).enumerate() {
+            let base = off + (r0 + dr) * c;
+            for (b, slot) in row_out.iter_mut().enumerate() {
                 let mut byte = 0u8;
                 for s in 0..4 {
                     let cc = b * 4 + s;
                     if cc < c { byte |= trit_code(f64_at(w, base + cc), tau) << (s * 2); }
                 }
-                unsafe { pb_p.write_at(rr * st_w + b, byte); }
+                *slot = byte;
             }
         }
     });
     let min_c = if r * c >= 16_384 { 16 } else { c.max(1) };
-    par_for(c, min_c, |c0, c1| {
-        for cc in c0..c1 {
-            for b in 0..st_t {
+    par_chunks_mut(&mut tb, st_t, min_c, |c0, tb_c| {
+        for (dc, col_out) in tb_c.chunks_exact_mut(st_t).enumerate() {
+            let cc = c0 + dc;
+            for (b, slot) in col_out.iter_mut().enumerate() {
                 let mut byte = 0u8;
                 for s in 0..4 {
                     let rr = b * 4 + s;
                     if rr < r { byte |= trit_code(f64_at(w, off + rr * c + cc), tau) << (s * 2); }
                 }
-                unsafe { tb_p.write_at(cc * st_t + b, byte); }
+                *slot = byte;
             }
         }
     });
@@ -101,17 +101,15 @@ pub fn simd_rmsnorm_fwd_f64(x_h: u64, g_h: u64, g_off: i64, seq: i64, d: i64, in
             if x.len() >= s * dim && g.len() >= go + dim {
                 let iv0 = inv.len();
                 inv.resize(iv0 + s, 0);
-                let (op, ip) = (SyncMutPtr(out.as_mut_ptr()), SyncMutPtr(inv.as_mut_ptr()));
                 let min_r = (16_384 / dim.max(1)).max(16);
-                par_for(s, min_r, |t0, t1| {
-                    for t in t0..t1 {
-                        let b = t * dim;
+                par_chunks_mut2(&mut out, dim, &mut inv[iv0..iv0 + s], 1, min_r, |t0, out_c, inv_c| {
+                    for (dt, (dst, iv_slot)) in out_c.chunks_exact_mut(dim).zip(inv_c.iter_mut()).enumerate() {
+                        let b = (t0 + dt) * dim;
                         let ss: f64 = (0..dim).map(|k| { let v = f64_at(x, b + k); v * v }).sum();
                         let iv = 1.0 / (ss / dim as f64 + 1e-6).sqrt();
-                        unsafe {
-                            ip.write_at(iv0 + t, iv.to_bits() as i64);
-                            let dst = op.slice_mut(b, dim);
-                            for (k, slot) in dst.iter_mut().enumerate().take(dim) { *slot = (f64_at(x, b + k) * iv * f64_at(g, go + k)).to_bits() as i64; }
+                        *iv_slot = iv.to_bits() as i64;
+                        for (k, slot) in dst.iter_mut().enumerate().take(dim) {
+                            *slot = (f64_at(x, b + k) * iv * f64_at(g, go + k)).to_bits() as i64;
                         }
                     }
                 });
@@ -135,29 +133,25 @@ pub fn simd_rmsnorm_bwd_f64(x_h: u64, g_h: u64, inv_h: u64, dy_h: u64, dg_h: u64
         (tbl.get(x_h as usize), tbl.get(g_h as usize), tbl.get(inv_h as usize), tbl.get(dy_h as usize))
     {
         if x.len() >= s * dim && dy.len() >= s * dim && iv.len() >= s && g.len() >= go + dim && dg.len() >= go + dim {
-            let n_chunks = if s * dim >= 16_384 { 8.min(s) } else { 1 };
-            let mut local_dg = vec![0.0f64; n_chunks * dim];
-            let (dxp, dgp) = (SyncMutPtr(dx.as_mut_ptr()), SyncMutPtr(local_dg.as_mut_ptr()));
-            par_for(n_chunks, 1, |c0, c1| {
-                for cid in c0..c1 {
-                    let (t0, t1) = ((cid * s) / n_chunks, ((cid + 1) * s) / n_chunks);
-                    let ldg = unsafe { dgp.slice_mut(cid * dim, dim) };
-                    for t in t0..t1 {
-                        let (b, inv) = (t * dim, f64_at(iv, t));
-                        let dot: f64 = (0..dim).map(|k| f64_at(dy, b + k) * f64_at(g, go + k) * f64_at(x, b + k)).sum();
-                        let coeff = (inv * inv * inv / dim as f64) * dot;
-                        let dst = unsafe { dxp.slice_mut(b, dim) };
-                        for k in 0..dim {
-                            let (xv, dyv, gv) = (f64_at(x, b + k), f64_at(dy, b + k), f64_at(g, go + k));
-                            dst[k] = (inv * dyv * gv - coeff * xv).to_bits() as i64;
-                            ldg[k] += dyv * xv * inv;
-                        }
+            let min_r = if s * dim >= 16_384 { (s / 8).max(1) } else { s.max(1) };
+            let dg_acc = std::sync::Mutex::new(vec![0.0f64; dim]);
+            par_chunks_mut(&mut dx, dim, min_r, |t0, dx_c| {
+                let mut ldg = vec![0.0f64; dim];
+                for (dt, dst) in dx_c.chunks_exact_mut(dim).enumerate() {
+                    let (b, inv) = ((t0 + dt) * dim, f64_at(iv, t0 + dt));
+                    let dot: f64 = (0..dim).map(|k| f64_at(dy, b + k) * f64_at(g, go + k) * f64_at(x, b + k)).sum();
+                    let coeff = (inv * inv * inv / dim as f64) * dot;
+                    for (k, slot) in dst.iter_mut().enumerate() {
+                        let (xv, dyv, gv) = (f64_at(x, b + k), f64_at(dy, b + k), f64_at(g, go + k));
+                        *slot = (inv * dyv * gv - coeff * xv).to_bits() as i64;
+                        ldg[k] += dyv * xv * inv;
                     }
                 }
+                let mut acc = dg_acc.lock().unwrap_or_else(|e| e.into_inner());
+                for (a, l) in acc.iter_mut().zip(ldg.iter()) { *a += *l; }
             });
-            for cid in 0..n_chunks {
-                for k in 0..dim { dg[go + k] = (f64_at(&dg, go + k) + local_dg[cid * dim + k]).to_bits() as i64; }
-            }
+            let acc = dg_acc.into_inner().unwrap_or_else(|e| e.into_inner());
+            for (k, &v) in acc.iter().enumerate() { dg[go + k] = (f64_at(&dg, go + k) + v).to_bits() as i64; }
         }
     }
     restore_scalars(&mut tbl, dg_h, dg);

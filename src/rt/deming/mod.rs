@@ -13,6 +13,7 @@ pub mod kv_prefix;
 pub mod mha_rt;
 pub mod nn_ops_rt;
 pub mod optimizers;
+pub mod par_chunks;
 pub mod par_pool;
 pub mod pdca_loop;
 pub mod quant_i8;

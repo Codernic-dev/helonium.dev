@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::batch_rt::{restore_scalars, take_scalars};
-use super::par_pool::{par_for, SyncMutPtr};
+use super::par_chunks::{par_chunks_mut2, par_chunks_mut3};
 use super::tensor_ops::with_tensor;
 use crate::rt::bytes_store::with_bytes_buf;
 use crate::rt::store::{create_scalar_vec, vecs, VecStore};
@@ -46,17 +46,16 @@ pub fn simd_vocab_ptr_loss_dz(zv_th: u64, gt_h: u64, y_h: u64, pc_h: u64, dz_all
             let mut row_stats = vec![(0.0f64, 0.0f64, 0.0f64); nm];
             let mut dz_flat = Vec::new();
             let vocab = with_tensor(zv_th, |t| {
-                let v = t.cols;
-                dz_flat.resize(nm * v, 0i64);
-                let (dz_p, rs_p) = (SyncMutPtr(dz_flat.as_mut_ptr()), SyncMutPtr(row_stats.as_mut_ptr()));
-                par_for(nm, 1, |r0, r1| {
-                    for (r, &y_raw) in yv.iter().enumerate().take(r1).skip(r0) {
+                let (dz_len, v) = (nm * t.cols, t.cols);
+                dz_flat.resize(dz_len, 0i64);
+                par_chunks_mut2(&mut row_stats, 1, &mut dz_flat, v, 1, |r0, rs_c, dz_c| {
+                    for (k, rs_slot) in rs_c.iter_mut().enumerate() {
+                        let r = r0 + k;
                         let row = &t.data[r * v..(r + 1) * v];
-                        let y = y_raw.max(0) as usize;
+                        let y = yv[r].max(0) as usize;
                         let (gt, pc) = (f64_at(gtv, r), f64_at(pcv, r));
-                        let dz_dst = unsafe { dz_p.slice_mut(r * v, v) };
-                        let st = compute_row_dz(row, v, nm, y, gt, pc, inv_sd, dz_dst);
-                        unsafe { rs_p.write_at(r, st); }
+                        let dz_dst = if v == 0 { &mut [][..] } else { &mut dz_c[k * v..(k + 1) * v] };
+                        *rs_slot = compute_row_dz(row, v, nm, y, gt, pc, inv_sd, dz_dst);
                     }
                 });
                 v
@@ -90,9 +89,7 @@ pub fn simd_retrain_adamw_fused(w_h: u64, anc_h: u64, g_h: u64, mv_h: u64, vv_h:
             let n = w.len().min(anc.len()).min(gr.len()).min(mv.len()).min(vv.len());
             if !crate::rt::gpu::metal_ops::metal_retrain_adamw_f64(&mut w, anc, gr, &mut mv, &mut vv, (rig, ro), lr, bc1, bc2) {
                 let rl = rig.len();
-                let (wp, mp, vp) = (SyncMutPtr(w.as_mut_ptr()), SyncMutPtr(mv.as_mut_ptr()), SyncMutPtr(vv.as_mut_ptr()));
-                par_for(n, 8192, |s, e| {
-                    let (wc, mc, vc) = unsafe { (wp.slice_mut(s, e - s), mp.slice_mut(s, e - s), vp.slice_mut(s, e - s)) };
+                par_chunks_mut3(&mut w[..n], &mut mv[..n], &mut vv[..n], 1, 8192, |s, wc, mc, vc| {
                     for k in 0..wc.len() {
                         let i = s + k;
                         let rn = if ro + i < rl { (rig[ro + i] as f64) / 255.0 } else { 0.0 };

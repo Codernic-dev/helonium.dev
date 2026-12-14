@@ -50,28 +50,17 @@ pub fn simd_sum_f64(h: u64) -> f64 {
 }
 
 pub fn simd_axpy_f64(alpha: f64, h_x: u64, h_y: u64) {
+    if h_x == h_y { return; }
     let mut g = vecs().lock();
-    let (mut y_vals, x_len, x_ptr) = {
-        let len_x = match g.get(h_x as usize) {
-            Some(VecStore::Scalars(a)) => a.len(),
-            _ => return,
-        };
-        if h_x == h_y { return; }
-        let y = super::batch_rt::take_scalars(&mut g, h_y);
-        let ptr = match g.get(h_x as usize) {
-            Some(VecStore::Scalars(a)) => a.as_ptr(),
-            _ => std::ptr::null(),
-        };
-        (y, len_x, ptr)
-    };
-    if !x_ptr.is_null() {
-        let len = x_len.min(y_vals.len());
-        let x_slice = unsafe { std::slice::from_raw_parts(x_ptr, len) };
-        let yp = super::par_pool::SyncMutPtr(y_vals.as_mut_ptr());
-        super::par_pool::par_for(len, 16_384, |s, e| {
-            let out = unsafe { yp.slice_mut(s, e - s) };
-            for (k, o) in out.iter_mut().enumerate() {
-                let xi = f64::from_bits(x_slice[s + k] as u64);
+    if !matches!(g.get(h_x as usize), Some(VecStore::Scalars(_))) {
+        return;
+    }
+    let mut y_vals = super::batch_rt::take_scalars(&mut g, h_y);
+    if let Some(VecStore::Scalars(x_slice)) = g.get(h_x as usize) {
+        let len = x_slice.len().min(y_vals.len());
+        super::par_chunks::par_chunks_mut(&mut y_vals[..len], 1, 16_384, |s, out| {
+            for (xi_raw, o) in x_slice[s..s + out.len()].iter().zip(out.iter_mut()) {
+                let xi = f64::from_bits(*xi_raw as u64);
                 let yi = f64::from_bits(*o as u64);
                 *o = (alpha * xi + yi).to_bits() as i64;
             }

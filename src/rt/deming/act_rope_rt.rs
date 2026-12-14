@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::batch_rt::{restore_scalars, take_scalars};
-use super::par_pool::{par_for, SyncMutPtr};
+use super::par_chunks::{par_chunks_mut, par_chunks_mut2};
 use crate::rt::store::{create_scalar_vec, vecs, VecStore};
 
 #[inline]
@@ -15,15 +15,13 @@ pub fn simd_swiglu_fwd_f64(g_h: u64, u_h: u64) -> u64 {
         };
         let n = g.len().min(u.len());
         let mut out = vec![0i64; n];
-        let out_p = SyncMutPtr(out.as_mut_ptr());
-        par_for(n, 16_384, |s, e| {
-            let (len, dst) = (e - s, unsafe { out_p.slice_mut(s, e - s) });
-            let mut exps = vec![0.0f64; len];
+        par_chunks_mut(&mut out, 1, 16_384, |s, dst| {
+            let mut exps = vec![0.0f64; dst.len()];
             for (k, ev) in exps.iter_mut().enumerate() { *ev = -f64_at(g, s + k); }
             super::vec_math::exp_f64_inplace(&mut exps);
-            for k in 0..len {
+            for (k, slot) in dst.iter_mut().enumerate() {
                 let gv = f64_at(g, s + k);
-                dst[k] = (gv / (1.0 + exps[k]) * f64_at(u, s + k)).to_bits() as i64;
+                *slot = (gv / (1.0 + exps[k]) * f64_at(u, s + k)).to_bits() as i64;
             }
         });
         out
@@ -39,13 +37,11 @@ pub fn simd_swiglu_bwd_f64(g_h: u64, u_h: u64, da_h: u64, dg_h: u64, du_h: u64) 
         (tbl.get(g_h as usize), tbl.get(u_h as usize), tbl.get(da_h as usize))
     {
         let n = g.len().min(u.len()).min(da.len()).min(dg.len()).min(du.len());
-        let (dg_p, du_p) = (SyncMutPtr(dg.as_mut_ptr()), SyncMutPtr(du.as_mut_ptr()));
-        par_for(n, 16_384, |s, e| {
-            let (len, c_dg, c_du) = (e - s, unsafe { dg_p.slice_mut(s, e - s) }, unsafe { du_p.slice_mut(s, e - s) });
-            let mut exps = vec![0.0f64; len];
+        par_chunks_mut2(&mut dg[..n], 1, &mut du[..n], 1, 16_384, |s, c_dg, c_du| {
+            let mut exps = vec![0.0f64; c_dg.len()];
             for (k, ev) in exps.iter_mut().enumerate() { *ev = -f64_at(g, s + k); }
             super::vec_math::exp_f64_inplace(&mut exps);
-            for k in 0..len {
+            for k in 0..c_dg.len() {
                 let (gv, uv, dav) = (f64_at(g, s + k), f64_at(u, s + k), f64_at(da, s + k));
                 let sig = 1.0 / (1.0 + exps[k]);
                 c_du[k] = (dav * gv * sig).to_bits() as i64;
@@ -74,10 +70,8 @@ pub fn simd_rope_apply_f64(buf_h: u64, win_seq: i64, n_heads: i64, hd: i64, inv_
         }
     }
     let w_str = ws * nh * hdim;
-    let bp = SyncMutPtr(buf.as_mut_ptr());
-    par_for(bsz, 4, |b0, b1| {
-        for b in b0..b1 {
-            let b_slice = unsafe { bp.slice_mut(b * w_str, w_str) };
+    par_chunks_mut(&mut buf[..bsz * w_str], w_str, 4, |_, chunk| {
+        for b_slice in chunk.chunks_exact_mut(w_str) {
             for t in 0..ws {
                 for h in 0..nh {
                     for k in 0..half {

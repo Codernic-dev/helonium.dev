@@ -3,32 +3,32 @@
 use super::inst_mem::vreg_disp;
 use crate::ir::opt::regalloc::{RegAllocPlan, VLoc};
 use crate::ir::VReg;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 thread_local! {
-    static X64_REGALLOC: Cell<(*const RegAllocPlan, u32)> = const { Cell::new((std::ptr::null(), 0)) };
+    static X64_REGALLOC: RefCell<Option<(RegAllocPlan, u32)>> = const { RefCell::new(None) };
 }
 
 pub struct X64RegAllocGuard {
-    prev: (*const RegAllocPlan, u32),
+    prev: Option<(RegAllocPlan, u32)>,
 }
 
 impl X64RegAllocGuard {
     pub fn enter(plan: &RegAllocPlan, local_stack_bytes: u32) -> Self {
-        let cur = (plan as *const RegAllocPlan, local_stack_bytes);
-        let prev = X64_REGALLOC.with(|c| { let p = c.get(); c.set(cur); p });
+        let prev = X64_REGALLOC.with(|c| c.borrow_mut().replace((plan.clone(), local_stack_bytes)));
         Self { prev }
     }
 }
 
 impl Drop for X64RegAllocGuard {
-    fn drop(&mut self) { X64_REGALLOC.with(|c| c.set(self.prev)); }
+    fn drop(&mut self) {
+        X64_REGALLOC.with(|c| *c.borrow_mut() = self.prev.take());
+    }
 }
 
 pub fn lookup_vloc(v: VReg) -> Option<VLoc> {
     X64_REGALLOC.with(|c| {
-        let (p, _) = c.get();
-        if p.is_null() { None } else { unsafe { (&*p).locs.get(v.0 as usize).copied() } }
+        c.borrow().as_ref().and_then(|(p, _)| p.locs.get(v.0 as usize).copied())
     })
 }
 
@@ -98,22 +98,24 @@ pub fn emit_pop_reg_x64(code: &mut Vec<u8>, hw: u8) {
 
 pub fn emit_restore_callee_x64(code: &mut Vec<u8>) {
     let (lean, align_pad) = X64_LEAN_FRAME.with(|c| c.get());
-    X64_REGALLOC.with(|c| {
-        let (p, stack) = c.get();
-        if p.is_null() { return; }
-        let plan = unsafe { &*p };
+    let has_plan = X64_REGALLOC.with(|c| {
+        let borrow = c.borrow();
+        let Some((plan, stack)) = borrow.as_ref() else {
+            return false;
+        };
         if lean {
             if align_pad { code.extend_from_slice(&[0x48, 0x83, 0xc4, 0x08]); }
             for &r in plan.used_callee.iter().rev() { emit_pop_reg_x64(code, r); }
         } else {
             for (k, &r) in plan.used_callee.iter().enumerate() {
-                let disp = -(stack as i32) - (plan.spill_slots as i32 * 8) - ((k as i32 + 1) * 8);
+                let disp = -(*stack as i32) - (plan.spill_slots as i32 * 8) - ((k as i32 + 1) * 8);
                 emit_load_rbp_hw(code, r, disp);
             }
             code.extend_from_slice(&[0x48, 0x89, 0xec, 0x5d]);
         }
+        true
     });
-    if X64_REGALLOC.with(|c| c.get().0.is_null()) {
+    if !has_plan {
         code.extend_from_slice(&[0x48, 0x89, 0xec, 0x5d]);
     }
     code.push(0xc3);

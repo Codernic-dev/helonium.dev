@@ -2,6 +2,7 @@
 
 use std::fs;
 use helonium::codegen::Target;
+#[cfg(target_os = "linux")]
 use helonium::rt::gpu::dynlib::DynLib;
 use helonium::{compile_project_shared_lib, compile_project_with_opts};
 
@@ -62,6 +63,7 @@ fn p4_cdylib_shared_library_emission_and_dlopen_invoke() {
 
     let host = Target::host();
     let so_bytes = compile_project_shared_lib(&dir, host).expect("host cdylib").0.binary;
+    assert!(!so_bytes.is_empty(), "host cdylib must not be empty");
     #[cfg(target_os = "linux")]
     {
         assert_eq!(&so_bytes[0..4], b"\x7fELF");

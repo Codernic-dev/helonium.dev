@@ -22,21 +22,24 @@ pub fn simd_bytes_read_f32_vec(ptr: u64, len: u64, off: i64, n: i64) -> u64 {
     if n <= 0 || off < 0 {
         return create_scalar_vec(Vec::new());
     }
-    let (count, start) = (n as usize, off as usize);
-    let slice = if ptr == 0 || len == 0 {
-        &[]
+    let (count, start, total_len) = (n as usize, off as usize, len as usize);
+    let avail = total_len.saturating_sub(start);
+    let byte_count = count.saturating_mul(4).min(avail);
+    let slice = if ptr == 0 || byte_count == 0 {
+        Vec::new()
     } else {
-        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }
+        crate::rt::ffi::read_jit_bytes(ptr.saturating_add(start as u64), byte_count as u64)
     };
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
-        let base = start.saturating_add(i * 4);
-        let val = if base + 4 <= slice.len() {
-            let f = f32::from_le_bytes([slice[base], slice[base + 1], slice[base + 2], slice[base + 3]]);
-            if f.is_finite() { f as f64 } else { 0.0 }
-        } else {
-            0.0
-        };
+        let val = i
+            .checked_mul(4)
+            .and_then(|b| slice.get(b..b + 4))
+            .map(|b| {
+                let f = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                if f.is_finite() { f as f64 } else { 0.0 }
+            })
+            .unwrap_or(0.0);
         out.push(val.to_bits() as i64);
     }
     create_scalar_vec(out)

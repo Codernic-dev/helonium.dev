@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use helonium::codegen::Target;
@@ -17,8 +16,16 @@ fn temp_path(name: &str) -> PathBuf {
 }
 
 fn set_exec_perms(path: &Path) {
-    let perms = fs::Permissions::from_mode(0o755);
-    fs::set_permissions(path, perms).expect("set executable permissions");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(path, perms).expect("set executable permissions");
+    }
+    #[cfg(not(unix))]
+    {
+        assert!(path.exists(), "expected executable artifact at {:?}", path);
+    }
 }
 
 fn run_cmd_in_env(exe: &Path, args: &[&str]) -> std::process::Output {

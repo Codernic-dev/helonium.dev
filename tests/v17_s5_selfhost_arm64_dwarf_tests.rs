@@ -36,12 +36,18 @@ fn main() -> i64 {
     fs::write(dir.join("main.hl"), src).expect("write main.hl");
 }
 
-#[cfg(unix)]
 fn mark_exec(p: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let mut perms = fs::metadata(p).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(p, perms).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(p).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(p, perms).unwrap();
+    }
+    #[cfg(not(unix))]
+    {
+        assert!(p.exists(), "expected executable artifact at {:?}", p);
+    }
 }
 
 #[test]

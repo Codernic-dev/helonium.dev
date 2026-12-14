@@ -57,12 +57,12 @@ fn prep_vocab_masks(s: &mut GpuBitNetSession, toks: &[i64], tgts: Option<&[i64]>
 #[cfg(target_os = "macos")]
 fn encode_vocab_fwd_common(s: &mut GpuBitNetSession, seq: u32, wseq: u32, ste: i64, nm: u32, gs: f32) -> bool {
     let (dm, nl, bsz) = (s.cfg.dm, s.cfg.nl, (seq / wseq).max(1));
-    let vs = s.vocab.as_ref().unwrap();
+    let Some(vs) = s.vocab.as_ref() else { return false; };
+    if unsafe { helo_metal_nn_embed(vs.h_emb, vs.h_tok, s.h_in, seq, dm, 0, 0) } == 0 { return false; }
+    if !run_fwd_graph(s, seq, wseq, ste) { return false; }
+    let Some(vs) = s.vocab.as_ref() else { return false; };
+    if nm == 0 { return true; }
     unsafe {
-        if helo_metal_nn_embed(vs.h_emb, vs.h_tok, s.h_in, seq, dm, 0, 0) == 0 { return false; }
-        if !run_fwd_graph(s, seq, wseq, ste) { return false; }
-        let vs = s.vocab.as_ref().unwrap();
-        if nm == 0 { return true; }
         if helo_metal_vocab_gather(s.h_hf, vs.h_mp, vs.h_hm, nm, dm, 0) == 0 { return false; }
         if !mps_sgemm_buf(vs.h_hm, 0, vs.h_emb, 0, vs.h_zv, 0, nm as usize, dm as usize, vs.vocab as usize, false, true, 1.0, 0.0) { return false; }
         if helo_metal_vocab_resid(s.h_hf, vs.h_emb, vs.h_tok, vs.h_hi, bsz, wseq, dm) == 0 { return false; }
@@ -77,7 +77,7 @@ fn encode_vocab_bwd_step(s: &mut GpuBitNetSession, seq: u32, wseq: u32, nm: u32,
     let (lr_b, lr_h, bc1, bc2) = (sf[0] as f32, sf[1] as f32, sf[2] as f32, sf[3] as f32);
     let (gs, inv_sd) = (sf[4] as f32, sf[5] as f32);
     let (dm, bsz) = (s.cfg.dm, (seq / wseq).max(1));
-    let vs = s.vocab.as_ref().unwrap();
+    let Some(vs) = s.vocab.as_ref() else { return false; };
     let vd = vs.vocab * dm;
     unsafe {
         if do_z && (helo_metal_opt_zero(vs.h_g_emb, vd) == 0 || helo_metal_opt_zero(vs.h_g_ptr, dm + 1) == 0) { return false; }
@@ -90,8 +90,10 @@ fn encode_vocab_bwd_step(s: &mut GpuBitNetSession, seq: u32, wseq: u32, nm: u32,
             if helo_metal_vocab_ptr_bwd(s.h_hf, vs.h_hi, vs.h_ptr, vs.h_tok, vs.h_mp, vs.h_y, vs.h_lmeta, vs.h_al, vs.h_pc, vs.h_adv, vs.h_nc, s.h_dhf, vs.h_pws, bsz, wseq, dm, nm, gs) == 0 { return false; }
             if helo_metal_vocab_ptr_accum(vs.h_g_ptr, vs.h_pws, bsz, dm) == 0 { return false; }
         }
-        if !run_bwd_graph(s, seq, wseq, ste, (lr_b, lr_h, bc1, bc2), (do_z, do_opt, do_cap)) { return false; }
-        let vs = s.vocab.as_ref().unwrap();
+    }
+    if !run_bwd_graph(s, seq, wseq, ste, (lr_b, lr_h, bc1, bc2), (do_z, do_opt, do_cap)) { return false; }
+    let Some(vs) = s.vocab.as_ref() else { return false; };
+    unsafe {
         if helo_metal_nn_embed(vs.h_g_emb, vs.h_tok, s.h_dh, seq, dm, 1, 1) == 0 { return false; }
         if do_opt {
             if helo_metal_vocab_emb_adamw(vs.h_emb, vs.h_g_emb, vs.h_m_emb, vs.h_v_emb, vd, dm, lr_h, bc1, bc2) == 0 { return false; }

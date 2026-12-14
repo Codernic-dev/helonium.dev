@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::par_pool::{par_for, SyncMutPtr};
+use super::par_chunks::par_chunks_mut;
 use std::cell::RefCell;
 
 #[cfg(target_os = "macos")]
@@ -59,10 +59,9 @@ pub fn exp_f64_inplace(vals: &mut [f64]) {
 
 pub fn par_f64_to_f32_into(src: &[f64], dst: &mut [f32]) {
     let n = src.len().min(dst.len());
-    let dp = SyncMutPtr(dst.as_mut_ptr());
-    par_for(n, 32_768, |s, e| {
-        let out = unsafe { dp.slice_mut(s, e - s) };
-        for (o, &v) in out.iter_mut().zip(&src[s..e]) { *o = v as f32; }
+    par_chunks_mut(&mut dst[..n], 1, 32_768, |s, out| {
+        let end = s + out.len();
+        for (o, &v) in out.iter_mut().zip(&src[s..end]) { *o = v as f32; }
     });
 }
 
@@ -74,29 +73,26 @@ pub fn par_f64_to_f32_vec(src: &[f64]) -> Vec<f32> {
 
 pub fn par_f32_to_f64_into(src: &[f32], dst: &mut [f64]) {
     let n = src.len().min(dst.len());
-    let dp = SyncMutPtr(dst.as_mut_ptr());
-    par_for(n, 32_768, |s, e| {
-        let out = unsafe { dp.slice_mut(s, e - s) };
-        for (o, &v) in out.iter_mut().zip(&src[s..e]) { *o = v as f64; }
+    par_chunks_mut(&mut dst[..n], 1, 32_768, |s, out| {
+        let end = s + out.len();
+        for (o, &v) in out.iter_mut().zip(&src[s..end]) { *o = v as f64; }
     });
 }
 
 pub fn par_bits_to_f32_fill(src: &[i64], dst: &mut [f32]) {
     let n = src.len().min(dst.len());
-    let dp = SyncMutPtr(dst.as_mut_ptr());
-    par_for(n, 32_768, |s, e| {
-        let out = unsafe { dp.slice_mut(s, e - s) };
-        for (o, &raw) in out.iter_mut().zip(&src[s..e]) { *o = f64::from_bits(raw as u64) as f32; }
+    par_chunks_mut(&mut dst[..n], 1, 32_768, |s, out| {
+        let end = s + out.len();
+        for (o, &raw) in out.iter_mut().zip(&src[s..end]) { *o = f64::from_bits(raw as u64) as f32; }
     });
     if n < dst.len() { dst[n..].fill(0.0); }
 }
 
 pub fn par_f32_add_to_bits(src: &[f32], dst_bits: &mut [i64]) {
     let n = src.len().min(dst_bits.len());
-    let dp = SyncMutPtr(dst_bits.as_mut_ptr());
-    par_for(n, 32_768, |s, e| {
-        let out = unsafe { dp.slice_mut(s, e - s) };
-        for (o, &v) in out.iter_mut().zip(&src[s..e]) {
+    par_chunks_mut(&mut dst_bits[..n], 1, 32_768, |s, out| {
+        let end = s + out.len();
+        for (o, &v) in out.iter_mut().zip(&src[s..end]) {
             *o = (f64::from_bits(*o as u64) + v as f64).to_bits() as i64;
         }
     });

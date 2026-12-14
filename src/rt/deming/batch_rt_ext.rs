@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::batch_rt::{restore_scalars, take_scalars};
-use super::par_pool::{par_for, SyncMutPtr};
+use super::par_chunks::{par_chunks_mut, par_chunks_mut2};
 use crate::rt::bytes_store::{with_bytes_buf, with_bytes_buf_mut};
 use crate::rt::store::{create_scalar_vec, vecs, VecStore};
 
@@ -126,34 +126,26 @@ fn quantize_f64_rows(x_h: u64, b: usize, c: usize) -> Option<(Vec<f64>, Vec<i8>)
     let g = vecs().lock();
     let Some(VecStore::Scalars(xs)) = g.get(x_h as usize) else { return None; };
     let (mut scales, mut x_i8) = (vec![0.0f64; b], vec![0i8; b * c]);
-    let (sc_p, x_p) = (SyncMutPtr(scales.as_mut_ptr()), SyncMutPtr(x_i8.as_mut_ptr()));
     let min_rows = (16_384 / c.max(1)).max(16);
-    par_for(b, min_rows, |t0, t1| {
-        for t in t0..t1 {
-            let base = t * c;
+    par_chunks_mut2(&mut scales, 1, &mut x_i8, c, min_rows, |t0, sc_chunk, x_chunk| {
+        for (k, (sc_slot, dst)) in sc_chunk.iter_mut().zip(x_chunk.chunks_exact_mut(c)).enumerate() {
+            let base = (t0 + k) * c;
             if base + c <= xs.len() {
                 let row = &xs[base..base + c];
-                let mut mx = 0.0f64;
-                for &raw in row { mx = mx.max(f64::from_bits(raw as u64).abs()); }
+                let mx = row.iter().fold(0.0f64, |acc, &raw| acc.max(f64::from_bits(raw as u64).abs()));
                 let sc = if mx > 1e-6 { mx / 127.0 } else { 1e-6 };
                 let inv = 1.0 / sc;
-                unsafe {
-                    sc_p.write_at(t, sc);
-                    let dst = x_p.slice_mut(base, c);
-                    for j in 0..c {
-                        dst[j] = (f64::from_bits(row[j] as u64) * inv).round().clamp(-127.0, 127.0) as i8;
-                    }
+                *sc_slot = sc;
+                for (slot, &raw) in dst.iter_mut().zip(row) {
+                    *slot = (f64::from_bits(raw as u64) * inv).round().clamp(-127.0, 127.0) as i8;
                 }
             } else {
                 let mx = (0..c).filter_map(|j| xs.get(base + j)).fold(0.0f64, |acc, &raw| acc.max(f64::from_bits(raw as u64).abs()));
                 let sc = if mx > 1e-6 { mx / 127.0 } else { 1e-6 };
-                unsafe {
-                    sc_p.write_at(t, sc);
-                    let dst = x_p.slice_mut(base, c);
-                    for (j, slot) in dst.iter_mut().enumerate().take(c) {
-                        let v = xs.get(base + j).map(|&raw| f64::from_bits(raw as u64)).unwrap_or(0.0);
-                        *slot = (v / sc).round().clamp(-127.0, 127.0) as i8;
-                    }
+                *sc_slot = sc;
+                for (j, slot) in dst.iter_mut().enumerate().take(c) {
+                    let v = xs.get(base + j).map(|&raw| f64::from_bits(raw as u64)).unwrap_or(0.0);
+                    *slot = (v / sc).round().clamp(-127.0, 127.0) as i8;
                 }
             }
         }
@@ -174,14 +166,13 @@ pub fn simd_ternary_gemm_batch(w_h: u64, x_h: u64, gamma: f64, bsz: i64, rows: i
     let mut out_f64 = vec![0.0f64; b * r];
     let ok_gpu = with_bytes_buf(w_h, |wb| {
         if crate::rt::gpu::metal_compute::metal_ternary_gemm(wb, &x_i8, &scales, gamma, b, r, c, &mut out_f64) { return true; }
-        let out_p = SyncMutPtr(out_f64.as_mut_ptr());
-        par_for(b, 1, |t0, t1| {
+        par_chunks_mut(&mut out_f64, r, 1, |t0, out_chunk| {
             let mut tmp = vec![0i32; r];
-            for t in t0..t1 {
+            for (k, dst) in out_chunk.chunks_exact_mut(r).enumerate() {
+                let t = t0 + k;
                 crate::rt::simd_par::ternary_matvec_slice_cpu(wb, &x_i8[t * c..(t + 1) * c], &mut tmp, r, c, 1);
                 let mul = gamma * scales[t];
-                let dst = unsafe { out_p.slice_mut(t * r, r) };
-                for j in 0..r { dst[j] = (tmp[j] as f64) * mul; }
+                for (d, &tv) in dst.iter_mut().zip(&tmp) { *d = (tv as f64) * mul; }
             }
         });
         true
