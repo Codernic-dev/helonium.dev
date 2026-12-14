@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 pub mod ffi;
+pub mod pages;
 pub mod stitching;
 
 use std::cell::Cell;

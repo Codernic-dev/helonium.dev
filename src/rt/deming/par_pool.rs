@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Persistent worker pool for zero-spawn Deming SIMD/BLAS parallel loops.
 
 use crate::sys_limits::SystemBudget;
@@ -56,10 +57,10 @@ fn pool() -> &'static ParPool {
 
 fn worker_loop(p: &'static ParPool, wid: usize) {
     let mut seen = 0u64;
-    let mut st = p.mtx.lock().unwrap();
+    let mut st = p.mtx.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         while st.gen == seen {
-            st = p.job_cv.wait(st).unwrap();
+            st = p.job_cv.wait(st).unwrap_or_else(|e| e.into_inner());
         }
         seen = st.gen;
         let (n, active, fn_ptr, tramp) = (st.n, st.active, st.fn_ptr, st.tramp);
@@ -74,13 +75,13 @@ fn worker_loop(p: &'static ParPool, wid: usize) {
                     tramp_fn(fn_ptr, s, e);
                 }
             }
-            st = p.mtx.lock().unwrap();
+            st = p.mtx.lock().unwrap_or_else(|e| e.into_inner());
             st.done += 1;
             if st.done == active {
                 p.done_cv.notify_one();
             }
         } else {
-            st = p.mtx.lock().unwrap();
+            st = p.mtx.lock().unwrap_or_else(|e| e.into_inner());
         }
     }
 }
@@ -102,8 +103,8 @@ pub fn par_for<F: Fn(usize, usize) + Sync>(n: usize, min_per_worker: usize, f: F
         f(0, n);
         return;
     }
-    let _submit = p.submit.lock().unwrap();
-    let mut st = p.mtx.lock().unwrap();
+    let _submit = p.submit.lock().unwrap_or_else(|e| e.into_inner());
+    let mut st = p.mtx.lock().unwrap_or_else(|e| e.into_inner());
     st.gen += 1;
     st.n = n;
     st.active = active;
@@ -112,7 +113,7 @@ pub fn par_for<F: Fn(usize, usize) + Sync>(n: usize, min_per_worker: usize, f: F
     st.tramp = Some(call_tramp::<F>);
     p.job_cv.notify_all();
     while st.done < active {
-        st = p.done_cv.wait(st).unwrap();
+        st = p.done_cv.wait(st).unwrap_or_else(|e| e.into_inner());
     }
 }
 

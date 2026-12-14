@@ -175,7 +175,7 @@ fn cmd_test(args: &[String]) -> ExitCode {
     match res {
         Ok((timings, report, code)) => {
             if json_mode {
-                println!("{}", helonium::verify::test_report_to_json(code == 0, code, report.test_count, report.mock_count, &[], None));
+                println!("{}", helonium::verify::render_test_report_json(code == 0, code, report.test_count, report.mock_count, &[], None));
             } else {
                 print_timings("Tested", target, Some(&format!("{} test(s), {} mock(s)", report.test_count, report.mock_count)), &timings);
             }
@@ -183,7 +183,7 @@ fn cmd_test(args: &[String]) -> ExitCode {
         }
         Err(e) => {
             if json_mode {
-                println!("{}", helonium::verify::test_report_to_json(false, 1, 0, 0, &e.diags, Some(&e.source_map)));
+                println!("{}", helonium::verify::render_test_report_json(false, 1, 0, 0, &e.diags, Some(&e.source_map)));
             } else {
                 eprintln!("{}", e.render(true));
             }

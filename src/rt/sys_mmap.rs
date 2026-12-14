@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(unix)]
 use std::ffi::CString;
 use std::sync::{Mutex, OnceLock};
 
@@ -11,6 +12,7 @@ use crate::rt::RtOp;
 struct MappedRegion {
     ptr: usize,
     len: usize,
+    #[cfg(unix)]
     shm_name: Option<CString>,
 }
 

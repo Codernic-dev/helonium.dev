@@ -14,7 +14,7 @@ use crate::span::{diagnostics_to_json_array, Diagnostic, SourceMap};
 use crate::{dce, ir, sema, CompileTimings};
 
 pub use report::{VerifyOptions, VerifyReport};
-pub use unit_runner::test_report_to_json;
+pub use unit_runner::{render_test_report_json, render_test_report_json as test_report_to_json};
 
 fn fail_report(
     diags: Vec<Diagnostic>,

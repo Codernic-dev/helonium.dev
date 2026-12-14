@@ -68,9 +68,25 @@ pub fn sc_reduce64(input: &[u8; 64]) -> [u8; 32] {
     out
 }
 
+fn read_u32_le(b: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
+}
+
+fn read_u64_le(b: &[u8], off: usize) -> u64 {
+    let mut out = [0u8; 8];
+    out.copy_from_slice(&b[off..off + 8]);
+    u64::from_le_bytes(out)
+}
+
+fn copy_arr32(b: &[u8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out.copy_from_slice(b);
+    out
+}
+
 fn sc_muladd(a: &[u8; 32], b: &[u8; 32], c: &[u8; 32]) -> [u8; 32] {
     let to_u32s = |x: &[u8; 32]| -> [u128; 8] {
-        std::array::from_fn(|i| u32::from_le_bytes(x[i * 4..i * 4 + 4].try_into().unwrap()) as u128)
+        std::array::from_fn(|i| read_u32_le(x, i * 4) as u128)
     };
     let (al, bl, cl) = (to_u32s(a), to_u32s(b), to_u32s(c));
     let mut prod = [0u128; 16];
@@ -90,10 +106,10 @@ fn sc_muladd(a: &[u8; 32], b: &[u8; 32], c: &[u8; 32]) -> [u8; 32] {
 
 pub fn sc_is_canonical(s: &[u8; 32]) -> bool {
     let limbs = [
-        u64::from_le_bytes(s[0..8].try_into().unwrap()),
-        u64::from_le_bytes(s[8..16].try_into().unwrap()),
-        u64::from_le_bytes(s[16..24].try_into().unwrap()),
-        u64::from_le_bytes(s[24..32].try_into().unwrap()),
+        read_u64_le(s, 0),
+        read_u64_le(s, 8),
+        read_u64_le(s, 16),
+        read_u64_le(s, 24),
     ];
     !ge_limbs(&limbs, &L_LIMBS)
 }
@@ -129,8 +145,8 @@ pub fn verify(pubkey: &[u8], msg: &[u8], sig: &[u8]) -> bool {
         <[u8; 32]>::try_from(pubkey),
         <[u8; 64]>::try_from(sig),
     ) else { return false; };
-    let r_bytes: [u8; 32] = sig_arr[..32].try_into().unwrap();
-    let s_bytes: [u8; 32] = sig_arr[32..].try_into().unwrap();
+    let r_bytes = copy_arr32(&sig_arr[..32]);
+    let s_bytes = copy_arr32(&sig_arr[32..]);
     if !sc_is_canonical(&s_bytes) { return false; }
     let Some(a_pt) = ExtPoint::from_bytes(&pk_arr) else { return false; };
     let Some(r_pt) = ExtPoint::from_bytes(&r_bytes) else { return false; };

@@ -154,7 +154,11 @@ pub fn eliminate_bounds_checks(func: &mut IrFunc) {
                 if let Some((lhs, rhs, lstart, lend)) = hdr_info {
                     let h_idx = root_vreg(lhs, &func.insts, (lstart + 20).min(func.insts.len()));
                     let orig = origins.get(&rhs).copied();
-                    let same_len = tm.len == rhs || (orig.is_some() && origins.get(&tm.len).copied() == orig && !slot_written_in_range(&func.insts, orig.unwrap(), lstart, lend));
+                    let same_len = tm.len == rhs
+                        || orig.is_some_and(|orig_slot| {
+                            origins.get(&tm.len).copied() == Some(orig_slot)
+                                && !slot_written_in_range(&func.insts, orig_slot, lstart, lend)
+                        });
                     if h_idx == idx_r && same_len && is_nonneg_everywhere_before(&func.insts, idx_r, lstart, lend)
                         && body_preserves_index(&func.insts, blk.start, p, lend, idx_r)
                     {

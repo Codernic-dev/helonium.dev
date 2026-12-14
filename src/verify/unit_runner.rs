@@ -22,7 +22,7 @@ pub fn run_unit_ir_in_memory(ir_mod: &IrModule, program_name: &str) -> Result<i3
     res.map_err(|msg| vec![Diagnostic::error("E0602", Span::new(0, 0), msg)])
 }
 
-pub fn test_report_to_json(
+pub fn render_test_report_json(
     ok: bool,
     exit_code: i32,
     test_count: usize,

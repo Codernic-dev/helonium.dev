@@ -85,3 +85,39 @@ fn isolated_worker_rejects_oversized_stdin_header_without_oom() {
     let msg = String::from_utf8_lossy(&out[5..5 + len]);
     assert!(msg.contains("request exceeds limit"), "unexpected reply: {msg}");
 }
+
+#[test]
+fn isolated_worker_clears_parent_env_vars() {
+    std::env::set_var("HELO_SANDBOX_WORKER_BIN", env!("CARGO_BIN_EXE_helo"));
+    std::env::set_var("HELO_TEST_SECRET_ENV", "super_secret_parent_token");
+    let dir = host_tmp("worker_env_clear");
+    let env_dir = dir.join("env_pkg");
+    fs::create_dir_all(env_dir.join("src")).unwrap();
+    fs::write(env_dir.join("codernic-manifest.json"), r#"{"schema":"https://codernic.dev/schemas/manifest-v2.json","name":"envp","version":"0.1.0","package_type":"application","capabilities":["sys"]}"#).unwrap();
+    fs::write(
+        env_dir.join("src/main.hl"),
+        "#[capabilities(sys)]\nfn main() -> i64 {\n    let v = cli::env_or(\"HELO_TEST_SECRET_ENV\", \"CLEARED\");\n    plugin::ret_bytes(Bytes::from_str(v));\n    0\n}\n",
+    ).unwrap();
+    let main_src = format!(
+        "use adapters::t::D;\nuse ports::t::Tool;\nfn main() {{\n    let _d = D {{}};\n    let inp = Bytes::new();\n    let p = Plugin::<Tool>::load(\"{}\");\n    let out = p.call_isolated(\"probe\", &inp, 100000, 65536);\n    assert_eq(out.to_utf8(), \"CLEARED\");\n}}\n",
+        dir.join("env_probe.hplug").to_string_lossy().replace('\\', "/")
+    );
+    fs::write(dir.join("src/main.hl"), main_src).unwrap();
+    fs::write(dir.join("env_probe.hplug"), build_plugin_capsule_signed(&env_dir, Some(&dir), Some("Tool"), None).unwrap().0).unwrap();
+    let res = run_project_jit(&dir, vec![]).expect("isolated env probe run");
+    assert_eq!(res.1, 0);
+    std::env::remove_var("HELO_TEST_SECRET_ENV");
+    let _ = fs::remove_dir_all(&dir as &Path);
+}
+
+#[test]
+fn trap_jmp_unwinds_guest_exit_and_returns_sentinel() {
+    extern "C" fn trapped_guest() -> i64 {
+        helonium::rt::trap_jmp::trap_longjmp();
+        42
+    }
+    let guard = SandboxGuard::enter(0, 1000, 65536, "trap_jmp_test".into(), 0, 0, 0);
+    let rc = helonium::rt::trap_jmp::call_jit_fn0_trapped(trapped_guest as *const () as usize);
+    let _ = guard.finish();
+    assert_eq!(rc, i32::MIN);
+}

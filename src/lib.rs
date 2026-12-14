@@ -12,6 +12,8 @@ pub use lib_jit::*;
 
 pub mod lib_project;
 pub use lib_project::*;
+pub mod lib_project_build;
+pub use lib_project_build::*;
 pub mod lib_universal;
 pub use lib_universal::*;
 pub use codegen::jit::{VerifiedIr, VerifiedJitBlob};

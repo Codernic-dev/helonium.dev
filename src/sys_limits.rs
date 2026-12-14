@@ -59,7 +59,16 @@ pub fn detect_total_memory_bytes() -> u64 {
     8 * 1024 * 1024 * 1024
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "windows")]
+pub fn detect_total_memory_bytes() -> u64 {
+    #[repr(C)]
+    struct MemoryStatusEx { dw_length: u32, _load: u32, ull_total_phys: u64, _rest: [u64; 6] }
+    extern "system" { fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32; }
+    let mut ms = MemoryStatusEx { dw_length: std::mem::size_of::<MemoryStatusEx>() as u32, _load: 0, ull_total_phys: 0, _rest: [0; 6] };
+    if unsafe { GlobalMemoryStatusEx(&mut ms) } != 0 && ms.ull_total_phys > 0 { ms.ull_total_phys } else { 8 * 1024 * 1024 * 1024 }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub fn detect_total_memory_bytes() -> u64 { 8 * 1024 * 1024 * 1024 }
 
 #[cfg(target_os = "macos")]
@@ -93,7 +102,16 @@ pub fn read_process_rss_bytes() -> u64 {
     0
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "windows")]
+pub fn read_process_rss_bytes() -> u64 {
+    #[repr(C)]
+    struct ProcessMemoryCounters { cb: u32, _pf: u32, _peak: usize, working_set: usize, _rest: [usize; 6] }
+    extern "system" { fn GetCurrentProcess() -> isize; fn K32GetProcessMemoryInfo(p: isize, out: *mut ProcessMemoryCounters, cb: u32) -> i32; }
+    let mut pmc = ProcessMemoryCounters { cb: std::mem::size_of::<ProcessMemoryCounters>() as u32, _pf: 0, _peak: 0, working_set: 0, _rest: [0; 6] };
+    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) } != 0 { pmc.working_set as u64 } else { 0 }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub fn read_process_rss_bytes() -> u64 { 0 }
 
 pub fn run_bounded_queue<T: Send, R: Send, F: Fn(T) -> R + Sync>(

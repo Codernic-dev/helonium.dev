@@ -59,12 +59,12 @@ pub(super) fn collect_block_locals(
 }
 
 fn base_sym_of_tr(ast: &Ast, mut tr: TypeRefId) -> Option<Sym> {
-    loop {
-        match ast.ty(tr) {
-            TypeRef::Ref { inner, .. } => tr = *inner,
-            TypeRef::Named(s) => return Some(*s),
-            _ => return None,
-        }
+    while let TypeRef::Ref { inner, .. } = ast.ty(tr) {
+        tr = *inner;
+    }
+    match ast.ty(tr) {
+        TypeRef::Named(s) => Some(*s),
+        _ => None,
     }
 }
 

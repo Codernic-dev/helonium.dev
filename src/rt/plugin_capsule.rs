@@ -71,16 +71,32 @@ pub fn encode_hplug_signed(cap: &PluginCapsule, seed: &[u8; 32]) -> Vec<u8> {
     out
 }
 
+fn read_u32_le(b: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
+}
+
+fn read_u64_le(b: &[u8], off: usize) -> u64 {
+    let mut out = [0u8; 8];
+    out.copy_from_slice(&b[off..off + 8]);
+    u64::from_le_bytes(out)
+}
+
+fn copy_arr<const N: usize>(b: &[u8]) -> [u8; N] {
+    let mut out = [0u8; N];
+    out.copy_from_slice(b);
+    out
+}
+
 fn verify_v1(bytes: &[u8], expected_abi: Option<&[u8; 32]>) -> Result<PluginCapsule, String> {
     if bytes.len() < HEADER_LEN { return Err("capsule data too short for header".into()); }
     let arch_id = bytes[8];
     if arch_id != host_arch_id() {
         return Err(format!("capsule arch mismatch: got {}, host {}", arch_id, host_arch_id()));
     }
-    let cap_mask = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
-    let abi_hash: [u8; 32] = bytes[16..48].try_into().unwrap();
-    let sig: [u8; 32] = bytes[48..80].try_into().unwrap();
-    let blob_len = u64::from_le_bytes(bytes[80..88].try_into().unwrap()) as usize;
+    let cap_mask = read_u32_le(bytes, 12);
+    let abi_hash: [u8; 32] = copy_arr(&bytes[16..48]);
+    let sig: [u8; 32] = copy_arr(&bytes[48..80]);
+    let blob_len = read_u64_le(bytes, 80) as usize;
     let total = HEADER_LEN.checked_add(blob_len).ok_or_else(|| "capsule length overflow".to_string())?;
     if bytes.len() != total { return Err("capsule length mismatch".into()); }
     let blob = bytes[HEADER_LEN..total].to_vec();
@@ -99,11 +115,11 @@ fn verify_v2(
     if arch_id != host_arch_id() {
         return Err(format!("capsule arch mismatch: got {}, host {}", arch_id, host_arch_id()));
     }
-    let cap_mask = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
-    let abi_hash: [u8; 32] = bytes[16..48].try_into().unwrap();
-    let blob_len = u64::from_le_bytes(bytes[48..56].try_into().unwrap()) as usize;
-    let pubkey: [u8; 32] = bytes[56..88].try_into().unwrap();
-    let sig: [u8; 64] = bytes[88..152].try_into().unwrap();
+    let cap_mask = read_u32_le(bytes, 12);
+    let abi_hash: [u8; 32] = copy_arr(&bytes[16..48]);
+    let blob_len = read_u64_le(bytes, 48) as usize;
+    let pubkey: [u8; 32] = copy_arr(&bytes[56..88]);
+    let sig: [u8; 64] = copy_arr(&bytes[88..152]);
     if expected_pk.is_some_and(|exp| exp != &pubkey) {
         return Err("capsule signer pubkey is not trusted".into());
     }
