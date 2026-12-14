@@ -57,3 +57,31 @@ fn isolated_worker_seccomp_rlimit_as_kills_oom_and_hang_plugins() {
     assert_eq!(res.1, 0);
     let _ = fs::remove_dir_all(&dir as &Path);
 }
+
+#[test]
+fn isolated_worker_rejects_oversized_stdin_header_without_oom() {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_helo"))
+        .env("HELO_SANDBOX_WORKER", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn sandbox worker");
+    let mut hdr = Vec::with_capacity(32);
+    hdr.extend_from_slice(&0u32.to_le_bytes());
+    hdr.extend_from_slice(&1000i64.to_le_bytes());
+    hdr.extend_from_slice(&65536i64.to_le_bytes());
+    hdr.extend_from_slice(&4u32.to_le_bytes());
+    hdr.extend_from_slice(&0u32.to_le_bytes());
+    hdr.extend_from_slice(&(512u32 * 1024 * 1024).to_le_bytes());
+    child.stdin.take().unwrap().write_all(&hdr).unwrap();
+    let mut out = Vec::new();
+    child.stdout.take().unwrap().read_to_end(&mut out).unwrap();
+    let st = child.wait().unwrap();
+    assert!(st.success());
+    assert!(out.len() >= 5 && out[0] == 0);
+    let len = u32::from_le_bytes(out[1..5].try_into().unwrap()) as usize;
+    let msg = String::from_utf8_lossy(&out[5..5 + len]);
+    assert!(msg.contains("request exceeds limit"), "unexpected reply: {msg}");
+}

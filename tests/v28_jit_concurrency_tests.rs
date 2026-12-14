@@ -3,7 +3,7 @@
 use std::time::Instant;
 use helonium::codegen::jit::{emit_verified_hosted_blob, execute_verified_hosted_module, VerifiedJitBlob};
 use helonium::codegen::Target;
-use helonium::check_source;
+use helonium::check_source_verified;
 
 fn percentile_us(sorted: &[u64], num: usize, den: usize) -> u64 {
     if sorted.is_empty() { return 0; }
@@ -45,8 +45,8 @@ fn v28_concurrent_hosted_jit_scaling_and_latency() {
         "    while i < 100000 { acc = (acc * 1103515245 + 12345 + i) % 2147483647; i += 1; }\n",
         "    assert_eq(acc == 0, false); 0\n}\n"
     );
-    let (_, fast_ir) = check_source(fast_src).expect("check fast");
-    let (_, work_ir) = check_source(work_src).expect("check work");
+    let (_, fast_ir) = check_source_verified(fast_src).expect("check fast");
+    let (_, work_ir) = check_source_verified(work_src).expect("check work");
     let fast_blob = emit_verified_hosted_blob(&fast_ir, Target::host()).expect("emit fast");
     let work_blob = emit_verified_hosted_blob(&work_ir, Target::host()).expect("emit work");
 

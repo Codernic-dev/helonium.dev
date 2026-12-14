@@ -81,6 +81,15 @@ fn try_reclaim_ephemeral_arenas() {
     }
 }
 
+/// Opaque IR module produced exclusively by the verified Helonium compiler pipeline.
+/// Cannot be constructed or mutated outside the crate.
+pub struct VerifiedIr(crate::ir::IrModule);
+
+impl VerifiedIr {
+    pub(crate) fn from_checked(ir: crate::ir::IrModule) -> Self { Self(ir) }
+    pub fn ir(&self) -> &crate::ir::IrModule { &self.0 }
+}
+
 /// Opaque native JIT blob emitted directly by the Helonium compiler pipeline.
 /// Cannot be constructed outside the crate from arbitrary bytes.
 #[derive(Clone)]
@@ -90,7 +99,11 @@ impl VerifiedJitBlob {
     pub fn as_bytes(&self) -> &[u8] { &self.0 }
 }
 
-pub fn emit_verified_hosted_blob(ir: &crate::ir::IrModule, target: crate::codegen::Target) -> Result<VerifiedJitBlob, String> {
+pub fn emit_verified_hosted_blob(ir: &VerifiedIr, target: crate::codegen::Target) -> Result<VerifiedJitBlob, String> {
+    emit_hosted_blob(&ir.0, target).map(VerifiedJitBlob)
+}
+
+pub(crate) fn emit_verified_hosted_blob_from_ir(ir: &crate::ir::IrModule, target: crate::codegen::Target) -> Result<VerifiedJitBlob, String> {
     emit_hosted_blob(ir, target).map(VerifiedJitBlob)
 }
 

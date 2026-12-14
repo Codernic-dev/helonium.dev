@@ -41,6 +41,26 @@ jobs:
           HELO_PACKAGES_DIR="$PWD/packages" ./target/release/helo test examples/saas_platform/backend --all
           (cd examples/saas_platform/frontend && HELO_PACKAGES_DIR="$PWD/../../../packages" ../../../target/release/helo ui verify . --json)
 
+  cross-os-runtime:
+    name: Runtime & Sandbox Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    env:
+      HELO_PACKAGES_DIR: ${{ github.workspace }}/packages
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Library unit tests
+        run: cargo test --lib --no-fail-fast
+      - name: Core runtime, borrow, JIT & sandbox conformance tests
+        run: |
+          cargo test --test v01_basics_tests --test v28_jit_concurrency_tests --test v29_borrow_soundness_tests --test v29_jit_chaos_reentrancy_tests --test v29_plugin_hostile_sandbox_tests --test v30_borrow_differential_tests --no-fail-fast
+
   wiki-and-editors:
     name: VitePress Wiki & Tree-sitter C11
     runs-on: ubuntu-latest

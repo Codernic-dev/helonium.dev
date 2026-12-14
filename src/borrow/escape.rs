@@ -121,13 +121,14 @@ impl<'a> BorrowChecker<'a> {
             self.loans = saved_loans.to_vec();
         }
         self.expire_loans(self.step_of(eid));
-        self.apply_closure_captures(eid, closure_sp, pre_states, hold_until);
+        self.apply_closure_captures(eid, closure_sp, saved_loans, pre_states, hold_until);
     }
 
     fn apply_closure_captures(
         &mut self,
         eid: ExprId,
         closure_sp: Span,
+        saved_loans: &[Loan],
         pre_states: &[MoveState],
         hold_until: u32,
     ) {
@@ -149,6 +150,15 @@ impl<'a> BorrowChecker<'a> {
                 let idx = cap.outer_local.0 as usize;
                 if matches!(pre_states.get(idx), Some(MoveState::Moved(_))) || matches!(self.states[idx], MoveState::Valid) {
                     self.consume_or_copy_local(cap.outer_local, closure_sp);
+                    if let Some(origin_sp) = self.ref_origins[idx] {
+                        for &loan in saved_loans {
+                            if loan.span == origin_sp {
+                                let mut ext = loan;
+                                ext.expires_at = ext.expires_at.max(hold);
+                                Self::merge_branch_loans(&mut self.loans, &[ext]);
+                            }
+                        }
+                    }
                 }
             }
         }

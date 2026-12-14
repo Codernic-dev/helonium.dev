@@ -3,7 +3,7 @@
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
-use helonium::check_source;
+use helonium::check_source_verified;
 use helonium::codegen::jit::{active_host_execs, emit_verified_hosted_blob, execute_verified_hosted_module, map_verified_module};
 use helonium::codegen::Target;
 use helonium::rt::plugin_sandbox::{record_trap, PluginTrap, SandboxGuard};
@@ -20,8 +20,8 @@ fn sustained_multithread_jit_load_reclaims_epochs_without_idle_stop() {
         "}\n",
     );
     let slow_src = "#[capabilities(time)]\nfn main() -> i64 { async::sleep_ms(220); 0 }\n";
-    let (_, alloc_ir) = check_source(alloc_src).expect("check alloc");
-    let (_, slow_ir) = check_source(slow_src).expect("check slow");
+    let (_, alloc_ir) = check_source_verified(alloc_src).expect("check alloc");
+    let (_, slow_ir) = check_source_verified(slow_src).expect("check slow");
     let alloc_blob = Arc::new(emit_verified_hosted_blob(&alloc_ir, Target::host()).expect("alloc blob"));
     let slow_blob = Arc::new(emit_verified_hosted_blob(&slow_ir, Target::host()).expect("slow blob"));
 
@@ -48,7 +48,7 @@ fn sustained_multithread_jit_load_reclaims_epochs_without_idle_stop() {
 #[test]
 fn concurrent_mapped_module_drops_and_trapped_exits_stay_isolated() {
     let src = "fn main() -> i64 { let x = 21 + 21; assert_eq(x, 42); 0 }\n";
-    let (_, ir) = check_source(src).expect("check ok");
+    let (_, ir) = check_source_verified(src).expect("check ok");
     let blob = Arc::new(emit_verified_hosted_blob(&ir, Target::host()).expect("blob"));
     std::thread::scope(|s| {
         for tid in 0..8 {

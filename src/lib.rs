@@ -14,6 +14,7 @@ pub mod lib_project;
 pub use lib_project::*;
 pub mod lib_universal;
 pub use lib_universal::*;
+pub use codegen::jit::{VerifiedIr, VerifiedJitBlob};
 pub use verify::{
     verify_batch_parallel, verify_files_in_memory, verify_source_in_memory, VerifyOptions,
     VerifyReport,
@@ -99,6 +100,19 @@ pub fn check_source_with_opts(
 
 pub fn check_source(src: &str) -> Result<(CompileTimings, IrModule), Vec<Diagnostic>> {
     check_source_with_opts(src, &[], crate::coc::CAP_ALL)
+}
+
+pub fn check_source_verified_with_opts(
+    src: &str,
+    features: &[&str],
+    cap_mask: u32,
+) -> Result<(CompileTimings, VerifiedIr), Vec<Diagnostic>> {
+    let (timings, ir_mod) = check_source_with_opts(src, features, cap_mask)?;
+    Ok((timings, VerifiedIr::from_checked(ir_mod)))
+}
+
+pub fn check_source_verified(src: &str) -> Result<(CompileTimings, VerifiedIr), Vec<Diagnostic>> {
+    check_source_verified_with_opts(src, &[], crate::coc::CAP_ALL)
 }
 
 pub fn compile_source(src: &str, target: Target) -> Result<CompileArtifact, Vec<Diagnostic>> {

@@ -9,7 +9,7 @@ use crate::rt::plugin_sandbox::SandboxGuard;
 pub use crate::rt::plugin_os_worker::call_plugin_isolated;
 
 #[cfg(unix)]
-fn apply_rlimits(max_ticks: i64, max_bytes: i64) {
+fn apply_rlimits(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     #[repr(C)]
     struct RLimit { rlim_cur: u64, rlim_max: u64 }
     extern "C" { fn setrlimit(resource: i32, rlp: *const RLimit) -> i32; }
@@ -26,16 +26,24 @@ fn apply_rlimits(max_ticks: i64, max_bytes: i64) {
     let cpu = RLimit { rlim_cur: cpu_secs, rlim_max: cpu_secs };
     let nofile = RLimit { rlim_cur: 8, rlim_max: 8 };
     let core = RLimit { rlim_cur: 0, rlim_max: 0 };
-    unsafe { setrlimit(RLIMIT_CPU, &cpu); setrlimit(RLIMIT_NOFILE, &nofile); setrlimit(RLIMIT_CORE, &core); }
+    let ok_base = unsafe {
+        setrlimit(RLIMIT_CPU, &cpu) == 0
+            && setrlimit(RLIMIT_NOFILE, &nofile) == 0
+            && setrlimit(RLIMIT_CORE, &core) == 0
+    };
+    if !ok_base { return Err("SandboxError: setrlimit failed".into()); }
     #[cfg(target_os = "linux")]
     {
         const RLIMIT_AS: i32 = 9;
         let mem = (384u64 * 1024 * 1024).saturating_add((max_bytes.max(0) as u64).clamp(16 * 1024 * 1024, 512 * 1024 * 1024));
         let as_lim = RLimit { rlim_cur: mem, rlim_max: mem };
-        unsafe { setrlimit(RLIMIT_AS, &as_lim); }
+        if unsafe { setrlimit(RLIMIT_AS, &as_lim) } != 0 {
+            return Err("SandboxError: setrlimit(RLIMIT_AS) failed".into());
+        }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = max_bytes;
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -54,7 +62,7 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         };
         return Err(msg);
     }
-    apply_rlimits(max_ticks, max_bytes);
+    apply_rlimits(max_ticks, max_bytes)?;
     Ok(())
 }
 
@@ -63,7 +71,7 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     #[repr(C)] struct SockFilter { code: u16, jt: u8, jf: u8, k: u32 }
     #[repr(C)] struct SockFprog { len: u16, filter: *const SockFilter }
     extern "C" { fn prctl(option: i32, a2: usize, a3: usize, a4: usize, a5: usize) -> i32; }
-    apply_rlimits(max_ticks, max_bytes);
+    apply_rlimits(max_ticks, max_bytes)?;
     #[cfg(target_arch = "x86_64")]
     const ARCH: (u32, u32, &[u32]) = (0xc000_003e, 9, &[0, 1, 5, 11, 12, 15, 20, 28, 60, 131, 202, 228, 231, 318]);
     #[cfg(target_arch = "aarch64")]
@@ -111,25 +119,46 @@ fn write_worker_reply(ok: u8, payload: &[u8]) -> i32 {
     0
 }
 
+type WorkerRequest = (u32, i64, i64, String, Vec<u8>, Vec<u8>);
+
+fn read_bounded_worker_request() -> Result<WorkerRequest, &'static [u8]> {
+    const MAX_METHOD_BYTES: usize = 4096;
+    const MAX_PART_BYTES: usize = 32 * 1024 * 1024;
+    const MAX_TOTAL_BODY: usize = 64 * 1024 * 1024;
+    let mut stdin = std::io::stdin().lock();
+    let mut hdr = [0u8; 32];
+    if stdin.read_exact(&mut hdr).is_err() { return Err(b"SandboxError: invalid worker request"); }
+    let cap_mask = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+    let max_ticks = i64::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7], hdr[8], hdr[9], hdr[10], hdr[11]]);
+    let max_bytes = i64::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15], hdr[16], hdr[17], hdr[18], hdr[19]]);
+    let m_len = u32::from_le_bytes([hdr[20], hdr[21], hdr[22], hdr[23]]) as usize;
+    let in_len = u32::from_le_bytes([hdr[24], hdr[25], hdr[26], hdr[27]]) as usize;
+    let b_len = u32::from_le_bytes([hdr[28], hdr[29], hdr[30], hdr[31]]) as usize;
+    if m_len > MAX_METHOD_BYTES || in_len > MAX_PART_BYTES || b_len > MAX_PART_BYTES {
+        return Err(b"SandboxError: request exceeds limit");
+    }
+    let total_body = match m_len.checked_add(in_len).and_then(|v| v.checked_add(b_len)) {
+        Some(n) if n <= MAX_TOTAL_BODY => n,
+        _ => return Err(b"SandboxError: request exceeds limit"),
+    };
+    let mut body = vec![0u8; total_body];
+    if stdin.read_exact(&mut body).is_err() { return Err(b"SandboxError: request size mismatch"); }
+    let mut tail = Vec::new();
+    if !matches!(stdin.take(1).read_to_end(&mut tail), Ok(0)) {
+        return Err(b"SandboxError: request size mismatch");
+    }
+    let method = String::from_utf8_lossy(&body[..m_len]).into_owned();
+    let input = body[m_len..m_len + in_len].to_vec();
+    let blob = body[m_len + in_len..].to_vec();
+    Ok((cap_mask, max_ticks, max_bytes, method, input, blob))
+}
+
 pub fn run_sandbox_worker_main() -> i32 {
-    let mut raw = Vec::new();
-    if std::io::stdin().read_to_end(&mut raw).is_err() || raw.len() < 32 {
-        return write_worker_reply(0, b"SandboxError: invalid worker request");
-    }
-    let cap_mask = u32::from_le_bytes(raw[0..4].try_into().unwrap());
-    let max_ticks = i64::from_le_bytes(raw[4..12].try_into().unwrap());
-    let max_bytes = i64::from_le_bytes(raw[12..20].try_into().unwrap());
-    let m_len = u32::from_le_bytes(raw[20..24].try_into().unwrap()) as usize;
-    let in_len = u32::from_le_bytes(raw[24..28].try_into().unwrap()) as usize;
-    let b_len = u32::from_le_bytes(raw[28..32].try_into().unwrap()) as usize;
-    let total = 32usize.checked_add(m_len).and_then(|v| v.checked_add(in_len)).and_then(|v| v.checked_add(b_len));
-    if total != Some(raw.len()) {
-        return write_worker_reply(0, b"SandboxError: request size mismatch");
-    }
-    let method = String::from_utf8_lossy(&raw[32..32 + m_len]).into_owned();
-    let input = raw[32 + m_len..32 + m_len + in_len].to_vec();
-    let blob = &raw[32 + m_len + in_len..];
-    let mapped = match MappedJitModule::map_verified_blob(blob) {
+    let (cap_mask, max_ticks, max_bytes, method, input, blob) = match read_bounded_worker_request() {
+        Ok(req) => req,
+        Err(msg) => return write_worker_reply(0, msg),
+    };
+    let mapped = match MappedJitModule::map_verified_blob(&blob) {
         Ok(m) => m,
         Err(e) => return write_worker_reply(0, e.as_bytes()),
     };

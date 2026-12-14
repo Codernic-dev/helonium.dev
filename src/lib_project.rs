@@ -107,7 +107,7 @@ pub fn compile_verified_project_hosted_jit(
     let total_start = Instant::now();
     let (project, mut timings, ir_mod, report) = check_project_mode(path, mode)?;
     let t4 = Instant::now();
-    let blob = codegen::jit::emit_verified_hosted_blob(&ir_mod, Target::host()).map_err(|msg| ProjectCompileError {
+    let blob = codegen::jit::emit_verified_hosted_blob_from_ir(&ir_mod, Target::host()).map_err(|msg| ProjectCompileError {
         source_map: project.source_map, diags: vec![Diagnostic::error("E0601", crate::span::Span::new(0, 0), msg)],
     })?;
     timings.codegen = t4.elapsed();
