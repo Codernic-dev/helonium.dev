@@ -178,4 +178,5 @@ pub fn run_licm_with(func: &mut IrFunc, summaries: &FuncSummaries) {
         if !skipped_overlap { break; }
     }
     super::licm_sink::sink_loop_stores(func, summaries);
+    super::licm_promo::promote_loop_accumulators(func, summaries);
 }

@@ -125,6 +125,7 @@ pub fn decode_and_verify_hplug_v3(
     if expected_pk.is_some_and(|exp| signed_flag == 0 || exp != &pubkey) {
         return Err("v3 capsule signer pubkey is not trusted".to_string());
     }
+    if count == 0 { return Err("v3 capsule has no slices".to_string()); }
     if count > 1024 { return Err("v3 capsule slice count exceeds limit".to_string()); }
     let dir_bytes = count.checked_mul(DIR_ENTRY_LEN_V3).ok_or("v3 dir overflow")?;
     let dir_end = HEADER_LEN_V3.checked_add(dir_bytes).ok_or("v3 dir overflow")?;

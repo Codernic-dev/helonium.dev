@@ -114,6 +114,11 @@ fn worker_rejects_wasm_magic_even_with_valid_jit_offsets_in_raw_ipc() {
 
 #[test]
 fn v3_capsule_rejects_excessive_slice_count_and_accepts_native_slice_mapping() {
+    let mut empty = vec![0u8; 148];
+    empty[0..8].copy_from_slice(b"HPLG\x03\x00\x00\x00");
+    let err_zero = decode_and_verify_hplug_v3(&empty, None, None).expect_err("must reject 0 slices");
+    assert!(err_zero.contains("no slices"), "got: {err_zero}");
+
     let mut bad = vec![0u8; 148];
     bad[0..8].copy_from_slice(b"HPLG\x03\x00\x00\x00");
     bad[44..48].copy_from_slice(&1025u32.to_le_bytes());

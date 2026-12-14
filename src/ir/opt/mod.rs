@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 pub mod bce;
+mod bce_facts;
 mod bce_range;
 pub mod cfg;
 pub mod const_cse;
@@ -11,6 +12,8 @@ pub mod dse;
 mod dse_cfg;
 pub mod func_attrs;
 mod func_param_attrs;
+mod func_ret_attrs;
+mod func_ret_domain;
 pub mod gvn_iv;
 mod gvn_reassoc;
 mod gvn_state;
@@ -18,6 +21,7 @@ pub mod inline;
 pub mod iv_elim;
 pub mod licm;
 mod licm_mem;
+mod licm_promo;
 mod licm_sink;
 pub mod mem2reg;
 pub mod regalloc;
@@ -48,20 +52,28 @@ fn post_inline_opt(f: &mut IrFunc, summaries: &FuncSummaries) {
     mem2reg::promote_stack_slots(f);
     dse::eliminate_dead_stores_with(f, summaries);
     devirt::run_devirt(f);
-    if bce::eliminate_bounds_checks(f) {
+    if bce::eliminate_bounds_checks_with(f, summaries) {
         dead::eliminate_dead_insts_with(f, summaries);
     }
     licm::run_licm_with(f, summaries);
     if unswitch::run_loop_unswitch(f) {
         dead::eliminate_dead_insts_with(f, summaries);
+        mem2reg::promote_stack_slots(f);
         licm::run_licm_with(f, summaries);
     }
     gvn_iv::run_gvn_iv_with(f, summaries);
     tco::run_tail_call_opt(f);
     gvn_iv::run_gvn_iv_with(f, summaries);
-    if bce::eliminate_bounds_checks(f) {
+    if bce::eliminate_bounds_checks_with(f, summaries) {
         dead::eliminate_dead_insts_with(f, summaries);
         licm::run_licm_with(f, summaries);
+    }
+    if f.insts.iter().any(|i| matches!(i, crate::ir::Inst::StackAddr { .. })) {
+        dead::eliminate_dead_insts_with(f, summaries);
+        sroa::run_sroa(f);
+        mem2reg::promote_stack_slots(f);
+        licm::run_licm_with(f, summaries);
+        gvn_iv::run_gvn_iv_with(f, summaries);
     }
     unroll::run_unroll_and_peephole(f);
     iv_elim::eliminate_redundant_ivs(f);

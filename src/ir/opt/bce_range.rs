@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::bce::FuncFacts;
-use super::cfg::{inst_def, BasicBlock};
+use super::bce_facts::{same_len, FuncFacts};
+use super::cfg::BasicBlock;
 use super::dom::DomTree;
 use crate::ir::{Inst, IrBinOp, IrUnOp, VReg};
 use std::collections::HashMap;
@@ -33,19 +33,6 @@ pub(super) fn decompose_offset(facts: &FuncFacts, insts: &[Inst], mut v: VReg) -
         }
     }
     (v, off, earliest)
-}
-
-pub(super) fn same_len(facts: &FuncFacts, insts: &[Inst], a: VReg, b: VReg, start: usize, end: usize) -> bool {
-    if a == b && !insts[start..end].iter().any(|i| inst_def(i) == Some(a)) { return true; }
-    facts.len_origins.get(&a).is_some_and(|&slot| {
-        if facts.len_origins.get(&b) != Some(&slot) { return false; }
-        let addrs = facts.slot_addrs.get(&slot);
-        !insts[start..end].iter().any(|i| match *i {
-            Inst::Store64 { addr, .. } => addrs.is_some_and(|s| s.contains(&addr)),
-            Inst::Call { .. } | Inst::CallIndirect { .. } | Inst::RtCall { .. } | Inst::Spawn { .. } => true,
-            _ => false,
-        })
-    })
 }
 
 #[derive(Clone, Default)]
@@ -165,9 +152,21 @@ pub(super) fn collect_dom_facts(
 ) -> Vec<DomFacts> {
     let mut out = vec![DomFacts::default(); blocks.len()];
     if !blocks.is_empty() {
-        walk_dom(0, DomFacts::default(), RangeCtx { facts, insts }, blocks, dom, &mut out);
+        let mut init = DomFacts::default();
+        for &r in &facts.nonneg_regs { init.lower_bounds.insert(r, 0); }
+        walk_dom(0, init, RangeCtx { facts, insts }, blocks, dom, &mut out);
     }
     out
+}
+
+fn rem_proves_safe(
+    facts: &FuncFacts, insts: &[Inst], df: &DomFacts, base: VReg, len: VReg, trap_pos: usize,
+) -> bool {
+    if facts.def_counts.get(&base) != Some(&1) { return false; }
+    let Some(&dp) = facts.def_pos.get(&base) else { return false; };
+    let Inst::BinOp { op: IrBinOp::Rem, lhs, rhs, .. } = insts[dp] else { return false; };
+    let rhs_pos = df.lower_bounds.get(&rhs).is_some_and(|&lb| lb >= 1);
+    rhs_pos && facts.nonneg_regs.contains(&lhs) && dp < trap_pos && same_len(facts, insts, len, rhs, dp, trap_pos)
 }
 
 pub(super) fn dom_proves_safe(
@@ -180,6 +179,7 @@ pub(super) fn dom_proves_safe(
         df.lower_bounds.get(&base).is_some_and(|&lb| lb.checked_add(k).is_some_and(|v| v >= 0))
     };
     if !nonneg_ok { return false; }
+    if k == 0 && rem_proves_safe(facts, insts, df, base, len, trap_pos) { return true; }
     for (&(ub_base, ub_len), &(max_off, guard_pos)) in &df.upper_bounds {
         if ub_base != base || k > max_off { continue; }
         let (s, e) = if guard_pos < trap_pos { (guard_pos, trap_pos) } else { (0, insts.len()) };

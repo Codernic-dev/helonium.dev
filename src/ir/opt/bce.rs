@@ -1,19 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::bce_range::{collect_dom_facts, decompose_offset, dom_proves_safe, same_len};
+use super::bce_facts::{analyze_func, is_nonneg_before_loop, same_len, FuncFacts};
+use super::bce_range::{collect_dom_facts, decompose_offset, dom_proves_safe};
 use super::cfg::{build_blocks, inst_def, BasicBlock};
 use super::dom::build_dom_tree;
+use super::func_attrs::FuncSummaries;
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
 use std::collections::{HashMap, HashSet};
-
-pub(super) struct FuncFacts {
-    pub param_count: u32,
-    pub def_counts: HashMap<VReg, u32>,
-    pub def_pos: HashMap<VReg, usize>,
-    pub consts: HashMap<VReg, i64>,
-    pub len_origins: HashMap<VReg, u32>,
-    pub slot_addrs: HashMap<u32, HashSet<VReg>>,
-}
 
 struct WhileLoop {
     idx_var: VReg, len_var: VReg, max_offset: i64,
@@ -36,55 +29,6 @@ fn match_bounds_trap(facts: &FuncFacts, insts: &[Inst], pos: usize) -> Option<Tr
         _ => false,
     };
     exit_ok.then_some(TrapMatch { idx, len, branch_pos: pos + 3, ok_lbl })
-}
-
-fn analyze_func(func: &IrFunc) -> FuncFacts {
-    let (mut def_counts, mut def_pos, mut stack_offs) = (HashMap::new(), HashMap::new(), HashMap::new());
-    let mut slot_addrs: HashMap<u32, HashSet<VReg>> = HashMap::new();
-    for (pos, inst) in func.insts.iter().enumerate() {
-        if let Some(d) = inst_def(inst) { *def_counts.entry(d).or_insert(0) += 1; def_pos.insert(d, pos); }
-        if let Inst::StackAddr { dst, byte_offset } = *inst {
-            stack_offs.insert(dst, byte_offset);
-            slot_addrs.entry(byte_offset).or_default().insert(dst);
-        }
-    }
-    let (mut consts, mut len_origins, mut copies) = (HashMap::new(), HashMap::new(), Vec::new());
-    for inst in &func.insts {
-        let single = |d: VReg| def_counts.get(&d) == Some(&1) && d.0 >= func.param_count;
-        match *inst {
-            Inst::ConstInt { dst, val } if single(dst) => { consts.insert(dst, val); }
-            Inst::Load64 { dst, addr, offset: 8 } if single(dst) => {
-                if let Some(&s) = stack_offs.get(&addr) { len_origins.insert(dst, s); }
-            }
-            Inst::Mov { dst, src } if single(dst) => copies.push((dst, src)),
-            _ => {}
-        }
-    }
-    for _ in 0..4 {
-        for &(d, s) in &copies {
-            if let Some(&slot) = len_origins.get(&s) { len_origins.insert(d, slot); }
-        }
-    }
-    FuncFacts { param_count: func.param_count, def_counts, def_pos, consts, len_origins, slot_addrs }
-}
-
-fn is_nonneg_before_loop(insts: &[Inst], var: VReg, loop_start: usize, loop_end: usize) -> bool {
-    let (mut consts, mut seen_nonneg) = (HashMap::new(), false);
-    for (i, inst) in insts.iter().enumerate() {
-        if i >= loop_start && i < loop_end { continue; }
-        match *inst {
-            Inst::ConstInt { dst, val } => {
-                consts.insert(dst, val);
-                if dst == var { if val < 0 { return false; } else { seen_nonneg = true; } }
-            }
-            Inst::Mov { dst, src } if dst == var => {
-                if consts.get(&src).is_some_and(|&v| v >= 0) { seen_nonneg = true; } else { return false; }
-            }
-            _ if inst_def(inst) == Some(var) => return false,
-            _ => {}
-        }
-    }
-    seen_nonneg
 }
 
 fn find_while_loops(facts: &FuncFacts, insts: &[Inst], blocks: &[BasicBlock]) -> Vec<WhileLoop> {
@@ -160,7 +104,11 @@ fn dominates(idom: &[usize], a: usize, mut b: usize) -> bool {
 }
 
 pub fn eliminate_bounds_checks(func: &mut IrFunc) -> bool {
-    let facts = analyze_func(func);
+    eliminate_bounds_checks_with(func, &FuncSummaries::new())
+}
+
+pub fn eliminate_bounds_checks_with(func: &mut IrFunc, summaries: &FuncSummaries) -> bool {
+    let facts = analyze_func(func, summaries);
     let blocks = build_blocks(&func.insts);
     let dom = build_dom_tree(&blocks);
     let dom_facts = collect_dom_facts(&facts, &func.insts, &blocks, &dom);
@@ -177,7 +125,7 @@ pub fn eliminate_bounds_checks(func: &mut IrFunc) -> bool {
                     dominates(&dom.idom, lp.body_blk, b_idx) && blk.start >= lp.body_start && blk.end <= lp.lend
                         && base == lp.idx_var && k >= 0 && k <= lp.max_offset
                         && same_len(&facts, &func.insts, tm.len, lp.len_var, lp.check_start, lp.lend)
-                        && is_nonneg_before_loop(&func.insts, lp.idx_var, lp.lstart, lp.lend)
+                        && is_nonneg_before_loop(&facts, summaries, func, lp.idx_var, lp.lstart, lp.lend)
                         && body_preserves_index(&func.insts, lp.body_start, p, lp.lend, lp.idx_var)
                 });
                 if hit_checked || hit_dom || hit_loop { to_rewrite.push((tm.branch_pos, tm.ok_lbl)); }

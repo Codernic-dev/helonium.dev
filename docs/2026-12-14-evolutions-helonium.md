@@ -1089,4 +1089,55 @@ Converged all Cycle 12 verified IR optimizer improvements (`StackAddr + BinOp` E
 - Explore inter-procedural range/non-negative return summaries (`func_attrs.rs` + `bce_range.rs`) and multi-exit loop sinking (`licm_sink.rs`) for vector/MatVec hot kernels.
 - Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime verification.
 
+---
+
+## 28. Cycle 16 — `helonium-core` `explore` & `converge` (2026-12-15)
+
+### Parallel Breakthrough Probes Conducted & Converged
+
+1. **Multi-Def `StackAddr` Struct-Field `mem2reg` Promotion, Multi-Exit Loop Sinking & Loop-Carried Accumulator Promotion (`src/ir/opt/`)**:
+   - Updated `src/ir/opt/mem2reg.rs` (`175` LOC): generalized stack-slot promotion to handle multi-def `StackAddr` aliases referencing disjoint 8-byte struct fields (`(root, eff_offset)`), preserving overlapping/escaped fields while promoting non-overlapping scalar struct fields to virtual registers (`local_stack_bytes` -> `0`).
+   - Refactored `src/ir/opt/licm_sink.rs` (`197` LOC) and `src/ir/opt/licm.rs` (`182` LOC), and added `src/ir/opt/licm_promo.rs` (`185` LOC): generalized `licm_sink` to multi-exit loops (including early-break jumps) via `apply_loop_exits` / `find_loop_exit_targets`, and added loop-carried `StackAddr` `Load64`/`Store64` scalar accumulator promotion into registers across unswitched loop branches.
+   - Updated `src/ir/opt/mod.rs` (`106` LOC): wired post-unswitch `mem2reg::promote_stack_slots` and post-BCE `sroa` + `mem2reg` + `licm` + `gvn_iv` cleanup when `StackAddr`s remain.
+   - Added `tests/v41_ir_mem2reg_field_tests.rs` (`197` LOC): `BENCH_V41_MEM2REG_FIELD opt_50x_us=50228 mem_ops=304->0 (-100.0%) stack_bytes=640->0 (-100.0%) loop_insts=480->496 total_insts=800->768 (-4.0%)`.
+
+2. **Inter-Procedural Non-Negative Return Summaries (`returns_nonneg`) & Modulo/Dominated BCE (`src/ir/opt/`)**:
+   - Added `src/ir/opt/func_ret_domain.rs` (`181` LOC) and `src/ir/opt/func_ret_attrs.rs` (`164` LOC), and extended `FuncSummary` in `src/ir/opt/func_attrs.rs` (`165` LOC) with `returns_nonneg: bool` (`call_returns_nonneg`) computed over a monotone interval-domain fixpoint (`Iv`, `RetState`, `refine_edge`) across branches, casts, `Rem`, slice lengths, and callee calls.
+   - Split `src/ir/opt/bce_facts.rs` (`126` LOC) from `src/ir/opt/bce.rs` (`141` LOC) and extended `src/ir/opt/bce_range.rs` (`191` LOC) with `rem_proves_safe` and `nonneg_regs` seeding from `call_returns_nonneg` so helper-returned indices and modulo-indexed loops (`lhs % len` with `lhs >= 0, len >= 1`) eliminate bounds traps.
+   - Added `tests/v41_ir_ipa_bce_range_tests.rs` (`199` LOC): `BENCH_V41_IPA_BCE opt_50x_us=40215 traps=64->0 (-100.0%) total_insts=1540->1092 (-29.1%) loop_insts=1312->864 (-34.1%)`.
+
+3. **Ed25519 Small-Order Hardening, v3 Capsule / UI Emitter Validation & OS Sandbox Parity (`src/rt/`, `src/codegen/ui/`, `tests/`)**:
+   - Updated `src/rt/crypto/ed25519.rs` (`158` LOC): rejects small-order public keys (`8 * A == IDENTITY`) during signature verification.
+   - Updated `src/rt/plugin_capsule_v3.rs` (`198` LOC) and `src/codegen/ui/protocol.rs` (`148` LOC): rejects 0-slice v3 capsules (`"v3 capsule has no slices"`) and rejects `ARCH_WASM32`-only v3 capsules in `run_hplug_emitter`.
+   - Updated `src/rt/plugin_os_sandbox_linux.rs` (`188` LOC): added Landlock ABI v6 `scoped` (`LANDLOCK_SCOPE_ALL_V6`) handling, plus `mmap` `MAP_EXECUTABLE` / `MAP_HUGETLB` / `MAP_DROPPABLE` / `MAP_FIXED_NOREPLACE` coverage and blocked syscall numbers `165`, `246`, `320`, and `447` in `tests/v34_sandbox_wx_landlock_tests.rs` (`147` LOC).
+   - Updated `src/rt/plugin_os_sandbox_win.rs` (`105` LOC) and `src/rt/plugin_os_sandbox.rs` (`166` LOC): added `WinJobUiRestrictions` (`JOB_UILIMIT_ALL = 0x0000_00FF`, `SetInformationJobObject` class `4`) with layout/flag unit tests, and expanded `tests/v33_sandbox_provenance_tests.rs` (`143` LOC) with 0-slice rejection and forged-identity signature tests.
+
+### Post-Edit Converge Verification
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `381` passed (`107` result blocks), `0` failed, `0` ignored |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v41_ir_ipa_bce_range_tests --test v41_ir_mem2reg_field_tests --test v40_ir_bce_range_tests --test v40_ir_licm_dse_alias_tests --test v39_ir_unswitch_tests --test v39_ir_nocapture_readonly_tests --test v35_ir_post_bce_licm_tests --test v34_sandbox_wx_landlock_tests --test v29_plugin_hostile_sandbox_tests --test v33_sandbox_provenance_tests -- --nocapture` | `51` passed (`4 + 6 + 7 + 6 + 5 + 4 + 4 + 3 + 8 + 4`), `0` failed |
+| `cargo test --lib plugin_os_sandbox --quiet` | `3` passed, `0` failed |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
+| `cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json src/ir/opt/` | `32 / 32` passing (`0` violations) |
+| `codernic-pirsig-audit --json tests/` | `94 / 94` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/` | `580 / 597` passing (`17` pre-existing OS/FFI/Metal failing files, `145` violations; `0` violations in all modified/added IR-opt and sandbox files) |
+
+### Dead-Ends & Remaining Gaps
+
+- Direct `git worktree add -b exp/... scratch/wt/...` inside the sandbox remains blocked by `.git/refs/heads/exp/...` lock creation; `share` subagent workspaces were used instead during `explore`.
+- `v04_sovereign_tests` can exhibit a pre-existing parallel race when run concurrently in the full test binary (`ockham::tape_push` / `examples/ai_guard_app` shared state), passing `4/4` cleanly in isolation and `381/381` in full `cargo test`.
+- `aarch64-unknown-linux-gnu` and `aarch64-apple-darwin` target crates are not installed on this x86_64 Linux host, requiring native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime execution.
+
+### Next-Cycle Recommendations & Targets
+
+- Explore inter-procedural upper-bound return summaries (`returns_lt_arg`, e.g., clamped index `< arg_len`) in `src/ir/opt/func_ret_attrs.rs` + `src/ir/opt/bce_range.rs` for zero-trap helper-indexed kernels without dominating `idx < a.len()` guards.
+- Explore loop vectorization / SIMD widening or register-pressure-aware unroll heuristics for promoted scalar accumulators.
+- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime execution.
+
+
 

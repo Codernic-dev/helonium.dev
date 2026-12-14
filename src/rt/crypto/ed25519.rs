@@ -149,6 +149,7 @@ pub fn verify(pubkey: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     let s_bytes = copy_arr32(&sig_arr[32..]);
     if !sc_is_canonical(&s_bytes) { return false; }
     let Some(a_pt) = ExtPoint::from_bytes(&pk_arr) else { return false; };
+    if a_pt.double().double().double().ct_eq(&ExtPoint::IDENTITY) { return false; }
     let Some(r_pt) = ExtPoint::from_bytes(&r_bytes) else { return false; };
     let k_scalar = sc_reduce64(&sha512_parts(&[&r_bytes, &pk_arr, msg]));
     let sb = ExtPoint::basepoint().scalar_mul(&s_bytes);

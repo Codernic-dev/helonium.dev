@@ -125,10 +125,13 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         fn CloseHandle(h: isize) -> i32;
     }
     let info = win::build_win_job_extended(max_ticks, max_bytes);
+    let ui = win::build_win_job_ui_restrictions();
+    let ui_sz = std::mem::size_of::<win::WinJobUiRestrictions>() as u32;
     let job = unsafe { CreateJobObjectW(0, 0) };
     if job == 0 { return Err("SandboxError: CreateJobObjectW failed".into()); }
     let sz = std::mem::size_of::<win::WinJobExtended>() as u32;
-    if unsafe { SetInformationJobObject(job, 9, std::ptr::addr_of!(info) as usize, sz) } == 0 {
+    if unsafe { (SetInformationJobObject(job, 9, std::ptr::addr_of!(info) as usize, sz) != 0
+        && SetInformationJobObject(job, 4, std::ptr::addr_of!(ui) as usize, ui_sz) != 0) as i32 } == 0 {
         unsafe { CloseHandle(job); }
         return Err("SandboxError: SetInformationJobObject failed".into());
     }

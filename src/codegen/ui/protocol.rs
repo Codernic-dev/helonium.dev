@@ -93,6 +93,9 @@ pub fn run_hplug_emitter(hplug_path: &Path, request_json: &str) -> Result<Vec<Em
         let cap = crate::rt::plugin_capsule_v3::decode_v3_with_env_trust(&bytes, None)?;
         let sel = crate::rt::plugin_capsule_v3::select_slice_for_host(&cap)
             .ok_or_else(|| "no compatible host slice in v3 emitter capsule".to_string())?;
+        if sel.kind == crate::rt::plugin_capsule_v3::ARCH_WASM32 {
+            return Err("v3 emitter capsule has no native JIT slice for host".to_string());
+        }
         (cap.cap_mask, sel.bytes)
     } else {
         let cap = crate::rt::plugin_capsule::decode_and_verify_hplug(&bytes, None)?;

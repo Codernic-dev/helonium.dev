@@ -68,6 +68,10 @@ mod linux_wx_sandbox {
         for (label, prot, flags) in [
             ("PROT_EXEC", 0x07u64, 0x22u64),
             ("MAP_FIXED", 0x03, 0x32),
+            ("MAP_EXECUTABLE", 0x03, 0x1022),
+            ("MAP_HUGETLB", 0x03, 0x40022),
+            ("MAP_DROPPABLE", 0x03, 0x2a),
+            ("MAP_FIXED_NOREPLACE", 0x03, 0x10_0022),
             ("exotic prot", 0x0b, 0x22),
             ("high-32 prot", 0x1_0000_0003, 0x22),
             ("high-32 flags", 0x03, 0x1_0000_0022),
@@ -82,8 +86,8 @@ mod linux_wx_sandbox {
     #[test]
     fn isolated_worker_kills_mprotect_and_dangerous_syscalls() {
         let blocked_nrs = [
-            10u32, 25, 30, 41, 42, 56, 57, 58, 59, 101, 157, 257, 298, 310, 311, 319, 321, 322,
-            323, 329, 425, 426, 427, 434, 435, 437, 444,
+            10u32, 25, 30, 41, 42, 56, 57, 58, 59, 101, 157, 165, 246, 257, 298, 310, 311, 319, 320,
+            321, 322, 323, 329, 425, 426, 427, 434, 435, 437, 444, 447,
         ];
         for nr in blocked_nrs {
             let blob = wrap_jit_blob(&x86_64_syscall_nr_code(nr));
@@ -124,8 +128,20 @@ fn v3_capsule_rejects_tampered_native_slice_and_untrusted_signer() {
         .expect_err("wrong trusted pubkey must fail");
     assert!(err_pk.contains("not trusted"), "got: {err_pk}");
 
-    let mut tampered = signed;
+    let mut tampered = signed.clone();
     let last = tampered.len() - 1;
     tampered[last] ^= 0xff;
     assert!(verify_and_map_hplug(&tampered, Some(&[0x55; 32])).is_err());
+
+    let mut forged = signed;
+    forged[48] = 1;
+    let mut id_pt = [0u8; 32];
+    id_pt[0] = 1;
+    forged[52..84].copy_from_slice(&id_pt);
+    forged[84..116].copy_from_slice(&id_pt);
+    forged[116..148].fill(0);
+    assert!(decode_and_verify_hplug_v3(&forged, Some(&[0x55; 32]), None).is_err());
+    forged[52..84].fill(0);
+    forged[84..116].fill(0);
+    assert!(decode_and_verify_hplug_v3(&forged, Some(&[0x55; 32]), None).is_err());
 }

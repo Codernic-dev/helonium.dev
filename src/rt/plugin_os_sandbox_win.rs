@@ -5,6 +5,7 @@ pub(super) const JOB_LIMIT_ACTIVE_PROCESS: u32 = 0x0000_0008;
 pub(super) const JOB_LIMIT_PROCESS_MEMORY: u32 = 0x0000_0100;
 pub(super) const JOB_LIMIT_DIE_ON_UNHANDLED_EXCEPTION: u32 = 0x0000_0400;
 pub(super) const JOB_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+pub(super) const JOB_UILIMIT_ALL: u32 = 0x0000_00FF;
 
 pub(super) const JOB_LIMIT_FLAGS: u32 = JOB_LIMIT_PROCESS_TIME
     | JOB_LIMIT_ACTIVE_PROCESS
@@ -50,6 +51,15 @@ pub(super) struct WinJobExtended {
     pub(super) peak_job_mem: usize,
 }
 
+#[repr(C)]
+pub(super) struct WinJobUiRestrictions {
+    pub(super) ui_restrictions_class: u32,
+}
+
+pub(super) fn build_win_job_ui_restrictions() -> WinJobUiRestrictions {
+    WinJobUiRestrictions { ui_restrictions_class: JOB_UILIMIT_ALL }
+}
+
 pub(super) fn build_win_job_extended(max_ticks: i64, max_bytes: i64) -> WinJobExtended {
     let cpu_secs = (max_ticks.max(1) / 500_000).clamp(2, 30);
     let mem = (384usize * 1024 * 1024)
@@ -80,6 +90,8 @@ mod tests {
     fn windows_job_object_flags_and_bounds_enforce_isolation() {
         assert_eq!(std::mem::size_of::<WinJobBasic>(), 64);
         assert_eq!(std::mem::size_of::<WinJobExtended>(), 144);
+        assert_eq!(std::mem::size_of::<WinJobUiRestrictions>(), 4);
+        assert_eq!(build_win_job_ui_restrictions().ui_restrictions_class, JOB_UILIMIT_ALL);
         let info = build_win_job_extended(1_000_000, 64 * 1024 * 1024);
         assert_eq!(info.basic.ws.active_proc_limit, 1);
         assert_eq!(info.basic.time.per_proc_user_time, 20_000_000);

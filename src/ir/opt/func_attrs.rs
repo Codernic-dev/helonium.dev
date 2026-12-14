@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use super::cfg::mutates_memory;
 use super::func_param_attrs::scan_param_uses;
+use super::func_ret_attrs::func_returns_nonneg;
 use super::stack_alias::{build_stack_alias_info, count_global_defs, is_non_escaped_addr, StackAliasInfo};
 use crate::ir::{FuncId, Inst, IrFunc, IrModule};
 
@@ -13,11 +14,12 @@ pub struct FuncSummary {
     pub writes_mem: bool,
     pub readonly_args: u64,
     pub nocapture_args: u64,
+    pub returns_nonneg: bool,
 }
 
 impl FuncSummary {
     pub const fn unknown() -> Self {
-        Self { is_pure: false, writes_mem: true, readonly_args: 0, nocapture_args: 0 }
+        Self { is_pure: false, writes_mem: true, readonly_args: 0, nocapture_args: 0, returns_nonneg: false }
     }
 }
 
@@ -30,6 +32,12 @@ struct LocalEffects {
     local_nocap: u64,
     local_ro: u64,
     param_calls: Vec<(FuncId, usize, u64)>,
+    alias: StackAliasInfo,
+    has_ret_val: bool,
+}
+
+pub fn call_returns_nonneg(func: FuncId, summaries: &FuncSummaries) -> bool {
+    summaries.get(&func).copied().unwrap_or_else(FuncSummary::unknown).returns_nonneg
 }
 
 pub fn call_writes_mem(func: FuncId, summaries: &FuncSummaries) -> bool {
@@ -91,6 +99,7 @@ fn scan_local_effects(func: &IrFunc) -> LocalEffects {
     let global_defs = count_global_defs(&func.insts);
     let alias = build_stack_alias_info(&func.insts, &global_defs);
     let (local_nocap, local_ro, param_calls) = scan_param_uses(func);
+    let has_ret_val = func.insts.iter().any(|i| matches!(i, Inst::Ret { val: Some(_) }));
     let mut eff = LocalEffects {
         writes_non_local: false,
         reads_non_local: false,
@@ -98,14 +107,19 @@ fn scan_local_effects(func: &IrFunc) -> LocalEffects {
         local_nocap,
         local_ro,
         param_calls,
+        alias: StackAliasInfo { stack_regs: HashMap::new(), escaped_bases: Default::default(), all_bases: Vec::new(), consts: HashMap::new() },
+        has_ret_val,
     };
     for inst in &func.insts {
         record_inst_effect(inst, &alias, &mut eff);
     }
+    eff.alias = alias;
     eff
 }
 
-fn step_summary(eff: &LocalEffects, summaries: &FuncSummaries) -> FuncSummary {
+fn step_summary(
+    func: &IrFunc, eff: &LocalEffects, summaries: &FuncSummaries, check_ret: bool,
+) -> FuncSummary {
     let writes_mem = eff.writes_non_local
         || eff.callees.iter().any(|&c| call_writes_mem(c, summaries));
     let is_pure = !writes_mem
@@ -116,7 +130,9 @@ fn step_summary(eff: &LocalEffects, summaries: &FuncSummaries) -> FuncSummary {
         if !call_arg_is_nocapture(callee, arg_idx, summaries) { nocapture_args &= !mask; }
         if !call_arg_is_readonly(callee, arg_idx, summaries) { readonly_args &= !mask; }
     }
-    FuncSummary { is_pure, writes_mem, readonly_args: readonly_args & nocapture_args, nocapture_args }
+    let prev_ret = summaries.get(&func.id).is_some_and(|s| s.returns_nonneg);
+    let returns_nonneg = prev_ret && (!check_ret || func_returns_nonneg(func, &eff.alias, summaries));
+    FuncSummary { is_pure, writes_mem, readonly_args: readonly_args & nocapture_args, nocapture_args, returns_nonneg }
 }
 
 pub fn summarize_module(ir: &IrModule) -> FuncSummaries {
@@ -127,14 +143,22 @@ pub fn summarize_module(ir: &IrModule) -> FuncSummaries {
         let is_pure = !writes_mem && !eff.reads_non_local;
         summaries.insert(*id, FuncSummary {
             is_pure, writes_mem, readonly_args: eff.local_ro, nocapture_args: eff.local_nocap,
+            returns_nonneg: eff.has_ret_val,
         });
     }
+    let mut check_ret = true;
     for _ in 0..=effects.len() {
-        let mut changed = false;
-        for (id, eff) in &effects {
-            let next = step_summary(eff, &summaries);
-            if next != summaries[id] { summaries.insert(*id, next); changed = true; }
+        let (mut changed, mut ret_flipped) = (false, false);
+        for (func, (id, eff)) in ir.funcs.iter().zip(&effects) {
+            let prev = summaries[id];
+            let next = step_summary(func, eff, &summaries, check_ret);
+            if next != prev {
+                if prev.returns_nonneg && !next.returns_nonneg { ret_flipped = true; }
+                summaries.insert(*id, next);
+                changed = true;
+            }
         }
+        check_ret = ret_flipped;
         if !changed { break; }
     }
     summaries
