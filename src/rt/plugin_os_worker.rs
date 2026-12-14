@@ -147,7 +147,10 @@ fn run_worker_io(
 }
 
 pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks: i64, max_bytes: i64) -> u64 {
-    let Some((blob, cap_mask)) = get_plugin_blob(handle) else { return 0; };
+    let Some((blob, cap_mask)) = get_plugin_blob(handle) else {
+        plugin_sandbox::set_last_trap("SandboxError: isolated worker requires native JIT plugin".into());
+        return 0;
+    };
     let Some(exe) = resolve_worker_exe() else {
         plugin_sandbox::set_last_trap("SandboxError: helo worker binary not found".into());
         return 0;

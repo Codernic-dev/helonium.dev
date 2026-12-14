@@ -108,6 +108,10 @@ pub(crate) fn emit_verified_hosted_blob_from_ir(ir: &crate::ir::IrModule, target
     emit_hosted_blob(ir, target).map(VerifiedJitBlob)
 }
 
+pub(crate) fn verified_blob_from_cached_bytes(bytes: Vec<u8>) -> VerifiedJitBlob {
+    VerifiedJitBlob(bytes)
+}
+
 pub fn execute_verified_hosted_module(blob: &VerifiedJitBlob) -> Result<i32, String> {
     let _guard = HostExecGuard::enter();
     let _watchdog = crate::sys_limits::MemoryWatchdog::start_for_host();
@@ -120,6 +124,15 @@ pub fn map_verified_module(blob: &VerifiedJitBlob) -> Result<MappedJitModule, St
 }
 
 pub fn verify_and_map_hplug(bytes: &[u8], expected_abi: Option<&[u8; 32]>) -> Result<MappedJitModule, String> {
+    if bytes.starts_with(crate::rt::plugin_capsule_v3::HPLUG_MAGIC_V3) {
+        let cap = crate::rt::plugin_capsule_v3::decode_v3_with_env_trust(bytes, expected_abi)?;
+        let sel = crate::rt::plugin_capsule_v3::select_slice_for_host(&cap)
+            .ok_or_else(|| "no compatible slice in v3 capsule".to_string())?;
+        if sel.kind == crate::rt::plugin_capsule_v3::ARCH_WASM32 {
+            return Err("v3 capsule has no native JIT slice for host".to_string());
+        }
+        return MappedJitModule::map_verified_blob(&sel.bytes);
+    }
     let cap = crate::rt::plugin_capsule::decode_and_verify_hplug(bytes, expected_abi)?;
     MappedJitModule::map_verified_blob(&cap.blob)
 }

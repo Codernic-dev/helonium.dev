@@ -150,6 +150,7 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         fn SetInformationJobObject(job: isize, class: u32, info: usize, len: u32) -> i32;
         fn AssignProcessToJobObject(job: isize, proc_h: isize) -> i32;
         fn GetCurrentProcess() -> isize;
+        fn CloseHandle(h: isize) -> i32;
     }
     let cpu_secs = ((max_ticks.max(1) / 500_000).clamp(2, 30)) as i64;
     let mem = (384usize * 1024 * 1024).saturating_add((max_bytes.max(0) as usize).clamp(16 * 1024 * 1024, 512 * 1024 * 1024));
@@ -165,9 +166,11 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     if job == 0 { return Err("SandboxError: CreateJobObjectW failed".into()); }
     let sz = std::mem::size_of::<WinJobExtended>() as u32;
     if unsafe { SetInformationJobObject(job, 9, std::ptr::addr_of!(info) as usize, sz) } == 0 {
+        unsafe { CloseHandle(job); }
         return Err("SandboxError: SetInformationJobObject failed".into());
     }
     if unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) } == 0 {
+        unsafe { CloseHandle(job); }
         return Err("SandboxError: AssignProcessToJobObject failed".into());
     }
     Ok(())
@@ -187,14 +190,11 @@ pub fn run_sandbox_worker_main() -> i32 {
         Ok(m) => m,
         Err(e) => return write_worker_reply(0, e.as_bytes()),
     };
-    if let Err(e) = apply_kernel_sandbox(max_ticks, max_bytes) {
-        return write_worker_reply(0, e.as_bytes());
-    }
+    if let Err(e) = apply_kernel_sandbox(max_ticks, max_bytes) { return write_worker_reply(0, e.as_bytes()); }
     let in_h = alloc_bytes_buf(input);
-    let guard = SandboxGuard::enter(cap_mask, max_ticks, max_bytes.max(0) as usize, method, 0, 0, in_h);
+    let guard = SandboxGuard::enter(cap_mask, max_ticks, usize::try_from(max_bytes).unwrap_or(usize::MAX), method, 0, 0, in_h);
     let _ = mapped.execute();
     let out = guard.finish();
     if let Some(t) = out.trapped { return write_worker_reply(0, t.message().as_bytes()); }
-    let ret = out.ret_bytes_handle.map(read_bytes_buf).unwrap_or_default();
-    write_worker_reply(1, &ret)
+    write_worker_reply(1, &out.ret_bytes_handle.map(read_bytes_buf).unwrap_or_default())
 }

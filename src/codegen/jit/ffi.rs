@@ -70,6 +70,9 @@ fn validate_code_offset(blob: &[u8], hdr_off: usize, label: &str, allow_zero: bo
 }
 
 fn validate_blob_header(blob: &[u8]) -> Result<(usize, usize), String> {
+    if blob.starts_with(b"\0asm") {
+        return Err("corrupt hosted native module: WASM bytecode cannot be mapped as native JIT".into());
+    }
     if blob.len() < JIT_HEADER_BYTES {
         return Err("corrupt hosted native module (< 40 bytes)".into());
     }
@@ -136,6 +139,12 @@ impl MappedJitModule {
     ) -> Result<Self, String> {
         let base = super::pages::alloc_jit_rwx_pages(total_size)?;
         let mem = base + JIT_GUARD_PAGE;
+        if let Err(e) = protect_none_pages(base, JIT_GUARD_PAGE)
+            .and_then(|()| protect_none_pages(mem + alloc_size, JIT_GUARD_PAGE))
+        {
+            free_jit_pages(base, total_size);
+            return Err(e);
+        }
         super::pages::jit_write_protect(false);
         write_blob_and_symbols(mem, blob);
         super::pages::jit_write_protect(true);

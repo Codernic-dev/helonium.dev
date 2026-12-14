@@ -141,7 +141,10 @@ pub fn reload_plugin(handle: u64, new_path: &str) -> bool {
 
 pub fn get_plugin_blob(handle: u64) -> Option<(Vec<u8>, u32)> {
     let g = plugins().lock().unwrap_or_else(|e| e.into_inner());
-    g.get(handle as usize).and_then(|x| x.as_ref()).map(|e| (e.blob.clone(), e.cap_mask))
+    g.get(handle as usize).and_then(|x| x.as_ref()).and_then(|e| match &e.backend {
+        PluginBackend::NativeJit(_) => Some((e.blob.clone(), e.cap_mask)),
+        PluginBackend::WasmVm(_) => None,
+    })
 }
 
 pub fn get_plugin_entry(handle: u64) -> Option<(Arc<MappedJitModule>, u32)> {

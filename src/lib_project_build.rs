@@ -4,27 +4,64 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::codegen::{self, Target};
-use crate::ir;
-use crate::lib_project::{check_project_mode, resolve_port_abi};
-use crate::loader::{BuildMode, TestFilter};
+use crate::ir::{self, IrModule};
+use crate::lib_project::{check_project_mode, finish_loaded_pipeline, resolve_port_abi};
+use crate::loader::{self, BuildMode, TestFilter};
 use crate::oracle::OracleReport;
+use crate::project_disk_cache::{self, CachedProjectBuild, ProjectCacheSpec};
 use crate::span::{Diagnostic, SourceMap};
 use crate::{rt, CompileArtifact, CompileTimings, ProjectCompileError};
 
+fn cache_timings(hit: &CachedProjectBuild, total: std::time::Duration) -> CompileTimings {
+    CompileTimings { lines: hit.lines, func_count: hit.func_count, tree_shake: hit.tree_shake.clone(), total, ..Default::default() }
+}
+
+fn artifact_from_cache(
+    hit: CachedProjectBuild, total: std::time::Duration,
+) -> (CompileArtifact, OracleReport, String) {
+    let timings = cache_timings(&hit, total);
+    let ir = IrModule { funcs: Vec::new(), main_func: None, strings: Vec::new(), uses_rt: hit.uses_rt };
+    (CompileArtifact { binary: hit.payload, ir, timings }, hit.report, hit.project_name)
+}
+
+fn jit_from_cache(
+    hit: CachedProjectBuild, total: std::time::Duration,
+) -> (CompileTimings, codegen::jit::VerifiedJitBlob, OracleReport) {
+    let timings = cache_timings(&hit, total);
+    let blob = codegen::jit::verified_blob_from_cached_bytes(hit.payload);
+    (timings, blob, hit.report)
+}
+
 pub fn compile_project_with_mode(
-    path: &Path,
-    target: Target,
-    debug: bool,
-    hosted: Option<bool>,
+    path: &Path, target: Target, debug: bool, hosted: Option<bool>,
 ) -> Result<(CompileArtifact, OracleReport, String), ProjectCompileError> {
     let total_start = Instant::now();
-    let (project, mut timings, ir_mod, report) = check_project_mode(path, BuildMode::Prod)?;
+    let spec = ProjectCacheSpec::binary(target, debug, hosted);
+    if let Some(hit) = project_disk_cache::get_fast(path, &spec) {
+        return Ok(artifact_from_cache(hit, total_start.elapsed()));
+    }
+    let t0 = Instant::now();
+    let project = loader::load_project_from_path(path, BuildMode::Prod)
+        .map_err(|(source_map, diags)| ProjectCompileError { source_map, diags })?;
+    let load_dur = t0.elapsed();
+    let pkey = project_disk_cache::compute_project_key(&project, &spec);
+    if let Some(hit) = project_disk_cache::get_by_key(&pkey) {
+        let _ = project_disk_cache::put(path, &spec, &project, &pkey, &hit);
+        return Ok(artifact_from_cache(hit, total_start.elapsed()));
+    }
+    let (project, mut timings, ir_mod, report) = finish_loaded_pipeline(project, load_dur, total_start)?;
     let t4 = Instant::now();
     let binary = codegen::emit_executable_with_mode(&ir_mod, target, debug, hosted).map_err(|msg| {
-        ProjectCompileError { source_map: project.source_map, diags: vec![Diagnostic::error("E0601", crate::span::Span::new(0, 0), msg)] }
+        ProjectCompileError { source_map: project.source_map.clone(), diags: vec![Diagnostic::error("E0601", crate::span::Span::new(0, 0), msg)] }
     })?;
     timings.codegen = t4.elapsed();
     timings.total = total_start.elapsed();
+    let cached = CachedProjectBuild {
+        payload: binary.clone(), uses_rt: ir_mod.uses_rt, lines: timings.lines,
+        func_count: timings.func_count, tree_shake: timings.tree_shake.clone(),
+        project_name: project.project_name.clone(), report: report.clone(),
+    };
+    let _ = project_disk_cache::put(path, &spec, &project, &pkey, &cached);
     Ok((CompileArtifact { binary, ir: ir_mod, timings }, report, project.project_name))
 }
 
@@ -40,17 +77,35 @@ pub fn compile_project(
 }
 
 pub fn compile_verified_project_hosted_jit(
-    path: &Path,
-    mode: BuildMode,
+    path: &Path, mode: BuildMode,
 ) -> Result<(CompileTimings, codegen::jit::VerifiedJitBlob, OracleReport), ProjectCompileError> {
     let total_start = Instant::now();
-    let (project, mut timings, ir_mod, report) = check_project_mode(path, mode)?;
+    let spec = ProjectCacheSpec::hosted_jit(mode);
+    if let Some(hit) = project_disk_cache::get_fast(path, &spec) {
+        return Ok(jit_from_cache(hit, total_start.elapsed()));
+    }
+    let t0 = Instant::now();
+    let project = loader::load_project_from_path(path, mode)
+        .map_err(|(source_map, diags)| ProjectCompileError { source_map, diags })?;
+    let load_dur = t0.elapsed();
+    let pkey = project_disk_cache::compute_project_key(&project, &spec);
+    if let Some(hit) = project_disk_cache::get_by_key(&pkey) {
+        let _ = project_disk_cache::put(path, &spec, &project, &pkey, &hit);
+        return Ok(jit_from_cache(hit, total_start.elapsed()));
+    }
+    let (project, mut timings, ir_mod, report) = finish_loaded_pipeline(project, load_dur, total_start)?;
     let t4 = Instant::now();
     let blob = codegen::jit::emit_verified_hosted_blob_from_ir(&ir_mod, Target::host()).map_err(|msg| ProjectCompileError {
-        source_map: project.source_map, diags: vec![Diagnostic::error("E0601", crate::span::Span::new(0, 0), msg)],
+        source_map: project.source_map.clone(), diags: vec![Diagnostic::error("E0601", crate::span::Span::new(0, 0), msg)],
     })?;
     timings.codegen = t4.elapsed();
     timings.total = total_start.elapsed();
+    let cached = CachedProjectBuild {
+        payload: blob.as_bytes().to_vec(), uses_rt: ir_mod.uses_rt, lines: timings.lines,
+        func_count: timings.func_count, tree_shake: timings.tree_shake.clone(),
+        project_name: project.project_name.clone(), report: report.clone(),
+    };
+    let _ = project_disk_cache::put(path, &spec, &project, &pkey, &cached);
     Ok((timings, blob, report))
 }
 
