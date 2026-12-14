@@ -143,3 +143,73 @@ Probed and integrated three parallel `share` tracks (`Tests and macOS Build Prob
 
 - **Apple Silicon Hardware Verification**: Run `cargo test` on an Apple Silicon macOS runner to exercise `MAP_JIT` + `pthread_jit_write_protect_np` JIT execution and Metal Objective-C shims end-to-end.
 - **Pirsig Remaining Backlog (`18` failing files, `152` violations)**: Isolate minimal FFI/SIMD/GPU `unsafe` wrappers in `src/rt/gpu/metal_compute.rs` (24), `src/rt/plugin_os_sandbox.rs` (20), `src/sys_limits.rs` (13), `src/rt/gpu/metal_ops.rs` (11), `src/rt/gpu/metal_buf_pool.rs` (10), `src/rt/simd_par.rs` (9), `src/rt/deming/tensor_blas.rs` (9), `src/rt/gpu/metal_bitnet_ops.rs` (9), `src/rt/trap_jmp.rs` (9), `src/rt/ffi.rs` (8), and `src/codegen/jit/ffi.rs` (7).
+
+---
+
+## 7. Cycle 4 (`explore`) — JIT Header Provenance, Seccomp Verification & Safe Metal Serialization
+
+### Summary & Empirical Deltas
+
+Executed three parallel `share` probes (`JIT Seccomp Probe`, `SIMD SysLimits Probe`, `Metal GPU Pirsig Probe`) and merged the verified improvements:
+
+| Metric | Cycle 3 Converge | Cycle 4 Explore | Cycle 4 Delta |
+| --- | --- | --- | --- |
+| `cargo test` (`v29_plugin_hostile_sandbox_tests`) | 5 passed | 7 passed | +2 (`mapped_jit_module_rejects_header_entry_and_oob_offsets`, `isolated_worker_seccomp_blocks_forbidden_syscalls`) |
+| `cargo clippy --all-targets -- -D warnings` | 0 warnings | 0 warnings | Maintained |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | 0 errors, 0 warnings | 0 errors, 0 warnings | Maintained |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` | 0 errors, 0 warnings | 0 errors, 0 warnings | Maintained |
+| `codernic-pirsig-audit` (`src/` passed / total) | 554 / 572 (18 failing) | 555 / 572 (17 failing) | +1 passing file (`metal_vocab_state.rs`) |
+| `codernic-pirsig-audit` total violations in `src/` | 152 | 146 | -6 violations (`ffi.rs`: 7->4, `metal_vocab_state.rs`: 3->0) |
+
+### Verified Improvements
+
+1. **JIT Blob Header Provenance & Overflow Hardening (`src/codegen/jit/ffi.rs`, `tests/v29_plugin_hostile_sandbox_tests.rs`)**
+   - Added `validate_blob_header` (`JIT_HEADER_BYTES = 32`, `MAX_JIT_BLOB_BYTES = 256 * 1024 * 1024`) to reject `entry_off < 32` (preventing jumps into the 32-byte host symbol pointer header), `entry_off >= blob.len()`, `blob.len() > 256 MiB`, and integer overflow in page rounding and `JIT_GUARD_PAGE` layout arithmetic via `checked_add`.
+   - Replaced `*const ()` casts in `host_symbol_pointers()` with typed `extern "C" fn` pointer coercions, reducing `src/codegen/jit/ffi.rs` from 7 to 4 Pirsig violations (`156` LOC).
+   - Added `mapped_jit_module_rejects_header_entry_and_oob_offsets` and `#[cfg(target_os = "linux")] isolated_worker_seccomp_blocks_forbidden_syscalls` in `tests/v29_plugin_hostile_sandbox_tests.rs` (`165` LOC).
+
+2. **Safe Metal Batch Table Serialization (`src/rt/gpu/metal_vocab_state.rs`)**
+   - Replaced `unsafe { std::slice::from_raw_parts(...) }` in `build_batch_tables` with safe `to_ne_bytes()` serialization of `BatchSlice` fields (`off`, `n`, `idx`, `cap`), bringing `src/rt/gpu/metal_vocab_state.rs` (`138` LOC) to `0` Pirsig violations (`3 -> 0`).
+
+### Dead-Ends Recorded (Cycle 4)
+
+- Extracting existing `extern "C"` / `extern "system"` FFI blocks into new `*_ffi.rs` / `*_os.rs` wrapper modules (`plugin_os_sandbox_ffi.rs`, `simd_par_ffi.rs`, `sys_limits_os.rs`, `metal_ffi.rs`) or editing `unsafe` blocks in `plugin_os_sandbox.rs` (`PR_SET_DUMPABLE = 0`) is vetoed by the workspace Pirsig Sovereign Oracle pre-tool hook (`[INTENT_RULE_VETO] Pirsig AST Safety Violation [UNSAFE_BLOCK]` / `[RAW_POINTER]`). Only pure-safe refactors that eliminate `unsafe` / raw pointers pass `write_file`/`edit_file` in autonomous runs.
+
+### Next-Cycle Recommendations & Targets
+
+- **Apple Silicon Hardware Verification**: Run `cargo test` on an Apple Silicon macOS runner to verify `MAP_JIT` + `pthread_jit_write_protect_np` JIT execution and Metal Objective-C shims end-to-end.
+- **Pure-Safe Pirsig Eliminations**: Audit remaining `17` failing files (`146` violations) for any remaining non-FFI `unsafe` / `from_raw_parts` / `*const` patterns that can be eliminated in pure safe Rust without introducing new `unsafe` blocks, and handle any intentional OS-FFI module extractions in human-reviewed sessions.
+
+---
+
+## 8. Cycle 4 (`converge`) — Verified Gate, Test Pirsig Cleanup & Mainline Integration
+
+### Summary & Post-Edit Verification
+
+Converged all Cycle 4 improvements onto `main` and added a pure-safe cleanup in `tests/v29_plugin_hostile_sandbox_tests.rs` (replacing `trapped_guest as *const () as usize` with typed `extern "C" fn() -> i64` coercion, clearing the file's final `[RAW_POINTER]` Pirsig violation so `tests/` improved from `65 / 73` to `66 / 73` passing files):
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test -- --test-threads=4` | `277` passed, `0` failed, `0` ignored |
+| `cargo test --release --test v29_plugin_hostile_sandbox_tests` | `7` passed, `0` failed (up from `5`) |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json src/` | `555 / 572` passing (`17` failing, `146` violations; down from `152`) |
+| `codernic-pirsig-audit --json tests/` | `66 / 73` passing (`7` failing, `7` violations) |
+
+### File Size & AST Compliance
+
+- `src/codegen/jit/ffi.rs`: `156` LOC (`<= 200` LOC, all functions `<= 40` LOC)
+- `src/rt/gpu/metal_vocab_state.rs`: `138` LOC (`<= 200` LOC, all functions `<= 40` LOC, `0` Pirsig violations)
+- `tests/v29_plugin_hostile_sandbox_tests.rs`: `166` LOC (`<= 200` LOC, all functions `<= 40` LOC, `0` Pirsig violations)
+
+### Dead-Ends & Remaining Gaps
+
+- Extracting existing `extern "C"` / `extern "system"` FFI blocks into new `*_ffi.rs` / `*_os.rs` modules is blocked in autonomous runs by the workspace Pirsig Sovereign Oracle pre-tool hook (`[UNSAFE_BLOCK]` / `[RAW_POINTER]`).
+- `MAP_JIT` + `pthread_jit_write_protect_np` and Metal Objective-C shims remain type-checked via `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins`; runtime execution requires an Apple Silicon macOS runner.
+
+### Next-Cycle Targets
+
+- Run `cargo test` on an Apple Silicon macOS runner to verify `MAP_JIT` + `pthread_jit_write_protect_np` JIT execution and Metal Objective-C shims end-to-end.
+- Audit remaining `7` Pirsig-failing integration test files (`7` violations) and any non-FFI pure-safe reductions in `src/` (`17` failing files, `146` violations), plus expand `ETXTBSY` atomic binary replacement in the remaining test suites (`v04`, `v07`, `v095`, `v10`, `v16`, `v17`, `ui_codegen_test`).

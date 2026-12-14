@@ -4,10 +4,10 @@ pub use super::pages::{alloc_rw_pages, free_jit_pages, protect_none_pages, prote
 use crate::rt::{helo_rt_call, helo_rt_exit, helo_rt_stdout_write};
 
 pub fn host_symbol_pointers() -> (u64, u64, u64) {
-    let rt_ptr = helo_rt_call as *const () as usize as u64;
-    let wr_ptr = helo_rt_stdout_write as *const () as usize as u64;
-    let ex_ptr = helo_rt_exit as *const () as usize as u64;
-    (rt_ptr, wr_ptr, ex_ptr)
+    let rt_fn: unsafe extern "C" fn(u64, usize, usize) -> u64 = helo_rt_call;
+    let wr_fn: unsafe extern "C" fn(usize, usize) = helo_rt_stdout_write;
+    let ex_fn: extern "C" fn(i64) = helo_rt_exit;
+    (rt_fn as usize as u64, wr_fn as usize as u64, ex_fn as usize as u64)
 }
 
 union EntryThunk {
@@ -53,6 +53,30 @@ pub unsafe fn execute_hosted_module(blob: &[u8]) -> Result<i32, String> {
 }
 
 pub const JIT_GUARD_PAGE: usize = 0x4000;
+pub const JIT_HEADER_BYTES: usize = 32;
+pub const MAX_JIT_BLOB_BYTES: usize = 256 * 1024 * 1024;
+
+fn validate_blob_header(blob: &[u8]) -> Result<(usize, usize), String> {
+    if blob.len() < 40 {
+        return Err("corrupt hosted native module (< 40 bytes)".into());
+    }
+    if blob.len() > MAX_JIT_BLOB_BYTES {
+        return Err("corrupt hosted native module: blob exceeds 256 MiB limit".into());
+    }
+    let mut off_bytes = [0u8; 8];
+    off_bytes.copy_from_slice(&blob[24..32]);
+    let entry_off = usize::try_from(u64::from_le_bytes(off_bytes))
+        .map_err(|_| "corrupt hosted native module: entry offset overflow".to_string())?;
+    if entry_off < JIT_HEADER_BYTES || entry_off >= blob.len() {
+        return Err("corrupt hosted native module: entry offset out of bounds".into());
+    }
+    let alloc_size = blob
+        .len()
+        .checked_add(0x3fff)
+        .map(|n| n & !0x3fff)
+        .ok_or_else(|| "corrupt hosted native module: size overflow".to_string())?;
+    Ok((entry_off, alloc_size))
+}
 
 pub struct MappedJitModule {
     base_addr: usize,
@@ -74,13 +98,11 @@ impl MappedJitModule {
     /// # Safety
     /// Caller must ensure `blob` contains valid Helonium-emitted native machine code matching the host ABI.
     pub unsafe fn map_blob(blob: &[u8]) -> Result<Self, String> {
-        if blob.len() < 40 { return Err("corrupt hosted native module (< 40 bytes)".into()); }
-        let mut off_bytes = [0u8; 8];
-        off_bytes.copy_from_slice(&blob[24..32]);
-        let entry_off = u64::from_le_bytes(off_bytes) as usize;
-        if entry_off >= blob.len() { return Err("corrupt hosted native module: entry offset out of bounds".into()); }
-        let alloc_size = (blob.len() + 0x3fff) & !0x3fff;
-        let total_size = JIT_GUARD_PAGE + alloc_size + JIT_GUARD_PAGE;
+        let (entry_off, alloc_size) = validate_blob_header(blob)?;
+        let total_size = JIT_GUARD_PAGE
+            .checked_add(alloc_size)
+            .and_then(|n| n.checked_add(JIT_GUARD_PAGE))
+            .ok_or_else(|| "corrupt hosted native module: guard layout overflow".to_string())?;
         let base = alloc_rw_pages(total_size)?;
         match write_blob_header_and_rx(base, alloc_size, blob) {
             Ok(mem) => Ok(Self { base_addr: base, total_size, addr: mem, size: alloc_size, entry_off }),

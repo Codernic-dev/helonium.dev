@@ -62,9 +62,15 @@ pub fn build_batch_tables(dm: u32, df: u32, nl: u32) -> Option<(u32, u32, u32)> 
     cs.push(BatchSlice { off: nl * dm, n: nl * dm, idx: 1, cap: 1.25 });
     cs.push(BatchSlice { off: 2 * nl * dm, n: dm, idx: 1, cap: 1.25 });
     let up = |v: &[BatchSlice]| -> Option<u32> {
-        let h = buf_alloc(std::mem::size_of_val(v))?;
-        let raw = unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) };
-        if upload_bytes(h, raw) { Some(h) } else { buf_free(h); None }
+        let mut raw = Vec::with_capacity(std::mem::size_of_val(v));
+        for s in v {
+            raw.extend_from_slice(&s.off.to_ne_bytes());
+            raw.extend_from_slice(&s.n.to_ne_bytes());
+            raw.extend_from_slice(&s.idx.to_ne_bytes());
+            raw.extend_from_slice(&s.cap.to_ne_bytes());
+        }
+        let h = buf_alloc(raw.len())?;
+        if upload_bytes(h, &raw) { Some(h) } else { buf_free(h); None }
     };
     Some((up(&qs)?, up(&ss)?, up(&cs)?))
 }

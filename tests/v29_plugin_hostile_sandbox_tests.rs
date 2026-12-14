@@ -117,7 +117,50 @@ fn trap_jmp_unwinds_guest_exit_and_returns_sentinel() {
         42
     }
     let guard = SandboxGuard::enter(0, 1000, 65536, "trap_jmp_test".into(), 0, 0, 0);
-    let rc = helonium::rt::trap_jmp::call_jit_fn0_trapped(trapped_guest as *const () as usize);
+    let entry: extern "C" fn() -> i64 = trapped_guest;
+    let rc = helonium::rt::trap_jmp::call_jit_fn0_trapped(entry as usize);
     let _ = guard.finish();
     assert_eq!(rc, i32::MIN);
+}
+
+#[test]
+fn mapped_jit_module_rejects_header_entry_and_oob_offsets() {
+    use helonium::codegen::jit::MappedJitModule;
+    assert!(unsafe { MappedJitModule::map_blob(&[0u8; 39]) }.is_err());
+    for bad_off in [0u64, 16, 24, 31, 40, 1024] {
+        let mut blob = vec![0u8; 40];
+        blob[24..32].copy_from_slice(&bad_off.to_le_bytes());
+        assert!(
+            unsafe { MappedJitModule::map_blob(&blob) }.is_err(),
+            "expected map_blob to reject entry_off={bad_off}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn isolated_worker_seccomp_blocks_forbidden_syscalls() {
+    std::env::set_var("HELO_SANDBOX_WORKER_BIN", env!("CARGO_BIN_EXE_helo"));
+    let dir = host_tmp("worker_seccomp_block");
+    let fs_dir = dir.join("fs_pkg");
+    fs::create_dir_all(fs_dir.join("src")).unwrap();
+    fs::write(fs_dir.join("codernic-manifest.json"), r#"{"schema":"https://codernic.dev/schemas/manifest-v2.json","name":"fsp","version":"0.1.0","package_type":"application","capabilities":["fs"]}"#).unwrap();
+    fs::write(
+        fs_dir.join("src/main.hl"),
+        "#[capabilities(fs)]\nfn main() -> i64 {\n    let _ = fs::exists(\"/etc/passwd\");\n    0\n}\n",
+    )
+    .unwrap();
+    let main_src = format!(
+        "use adapters::t::D;\nuse ports::t::Tool;\nfn main() {{\n    let _d = D {{}};\n    let inp = Bytes::new();\n    let p = Plugin::<Tool>::load(\"{}\");\n    let out = p.call_isolated(\"probe\", &inp, 100000, 65536);\n    assert_eq(out.len(), 0);\n    assert_eq(p.last_trap().contains(\"Killed\") || p.last_trap().len() > 0, true);\n}}\n",
+        dir.join("seccomp_probe.hplug").to_string_lossy().replace('\\', "/")
+    );
+    fs::write(dir.join("src/main.hl"), main_src).unwrap();
+    fs::write(
+        dir.join("seccomp_probe.hplug"),
+        build_plugin_capsule_signed(&fs_dir, Some(&dir), Some("Tool"), None).unwrap().0,
+    )
+    .unwrap();
+    let res = run_project_jit(&dir, vec![]).expect("isolated seccomp probe run");
+    assert_eq!(res.1, 0);
+    let _ = fs::remove_dir_all(&dir as &Path);
 }
