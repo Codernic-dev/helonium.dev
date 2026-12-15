@@ -3,14 +3,15 @@
 use std::collections::HashMap;
 
 use super::blob::FixupKind;
-use super::encoding::enc_add_imm12;
-use super::inst_mem::{allocated_reg, lookup_vloc};
+use super::encoding::{emit_mov_imm64, enc_add_imm12, enc_ldr64_reg, enc_ldr64_uimm};
+use super::inst_mem::{allocated_reg, emit_load_vreg, lookup_vloc};
 use super::loop_accum_arm64::EmitStateArm64;
 use super::loop_simd_arm64::{enc_eor_16b, enc_fmov_x_d};
 use super::loop_unroll_arm64::{
     emit_b_placeholder, emit_preheader_bound_arm64, emit_scalar_tail_arm64,
     emit_unroll_guard_arm64, UnrollCand,
 };
+use crate::codegen::simd_map_match::PtrSrc;
 use crate::ir::opt::regalloc::VLoc;
 use crate::ir::{Inst, IrFloatOp, IrFunc, ScalarKind, VReg};
 
@@ -132,4 +133,31 @@ pub(super) fn try_emit_simd_f64_arm64(
     let scalar_off = st.words.len() * 4;
     emit_scalar_tail_arm64(f, cand, scalar_off, st, vreg_base);
     Some(cand.end_idx)
+}
+
+#[inline]
+pub(super) fn enc_stp_q_post(qt1: u32, qt2: u32, rn: u32, imm16: u32) -> u32 {
+    0xac80_0000 | ((imm16 & 0x7f) << 15) | (qt2 << 10) | (rn << 5) | qt1
+}
+#[inline]
+pub(super) fn enc_sub_2d(vd: u32, vn: u32, vm: u32) -> u32 { 0x6ee0_8400 | (vm << 16) | (vn << 5) | vd }
+#[inline]
+pub(super) fn enc_fsub_2d(vd: u32, vn: u32, vm: u32) -> u32 { 0x4ee0_d400 | (vm << 16) | (vn << 5) | vd }
+#[inline]
+pub(super) fn enc_fmul_2d(vd: u32, vn: u32, vm: u32) -> u32 { 0x6e60_dc00 | (vm << 16) | (vn << 5) | vd }
+
+pub(super) fn load_ptr_src_arm64(words: &mut Vec<u32>, vreg_base: u32, src: PtrSrc, scratch: u32) -> u32 {
+    match src {
+        PtrSrc::Direct(v) => allocated_reg(v).unwrap_or_else(|| { emit_load_vreg(words, vreg_base, scratch, v); scratch }),
+        PtrSrc::Load64 { base, offset } => {
+            let bh = allocated_reg(base).unwrap_or_else(|| { emit_load_vreg(words, vreg_base, scratch, base); scratch });
+            if offset >= 0 && offset % 8 == 0 && (offset as u32 / 8) < 4096 {
+                words.push(enc_ldr64_uimm(scratch, bh, offset as u32 / 8));
+            } else {
+                emit_mov_imm64(words, 16, offset as i64 as u64);
+                words.push(enc_ldr64_reg(scratch, bh, 16));
+            }
+            scratch
+        }
+    }
 }

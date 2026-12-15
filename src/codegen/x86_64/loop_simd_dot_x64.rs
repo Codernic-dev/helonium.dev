@@ -120,3 +120,14 @@ pub(super) fn try_emit_simd_dot_x64(
     emit_scalar_tail(f, cand, scalar_off, st, ctx, opt);
     Some(cand.end_idx)
 }
+
+pub(super) fn emit_i64_mul_ymm(code: &mut Vec<u8>, dst: u8, lhs: u8, rhs: u8) {
+    emit_vpmuludq_ymm(code, 8, lhs, rhs);
+    emit_vpsrlq_ymm_imm(code, 9, lhs, 32);
+    emit_vpsrlq_ymm_imm(code, 10, rhs, 32);
+    emit_vpmuludq_ymm(code, 9, 9, rhs);
+    emit_vpmuludq_ymm(code, 10, lhs, 10);
+    emit_vpaddq_ymm(code, 9, 9, 10);
+    emit_vpsllq_ymm_imm(code, 9, 9, 32);
+    emit_vpaddq_ymm(code, dst, 8, 9);
+}

@@ -42,7 +42,7 @@ pub mod unroll;
 pub mod unswitch;
 
 use self::func_attrs::{summarize_module_with, FuncSummaries, RetMode};
-use crate::ir::{IrFunc, IrModule};
+use crate::ir::{Inst, IrFunc, IrModule};
 use std::sync::Arc;
 
 fn pre_inline_opt(f: &mut IrFunc, summaries: &FuncSummaries) {
@@ -95,11 +95,28 @@ fn post_inline_opt(f: &mut IrFunc, summaries: &FuncSummaries) {
     dead::eliminate_dead_insts_with(f, summaries);
 }
 
+fn has_module_calls(ir: &IrModule) -> bool {
+    ir.funcs.iter().any(|f| {
+        f.insts.iter().any(|i| matches!(i, Inst::Call { .. } | Inst::CallPair { .. }))
+    })
+}
+
 pub fn optimize_module(ir: &mut IrModule) {
-    let pre_summaries = Arc::new(summarize_module_with(ir, RetMode::None));
+    let pre_calls = has_module_calls(ir);
+    let pre_summaries = Arc::new(if pre_calls {
+        summarize_module_with(ir, RetMode::None)
+    } else {
+        FuncSummaries::default()
+    });
     pool::par_each_func(&mut ir.funcs, &pre_summaries, pre_inline_opt);
-    inline::inline_small_calls(ir);
-    sret_sroa::run_sret_sroa(ir);
-    let post_summaries = Arc::new(summarize_module_with(ir, RetMode::Called));
+    if pre_calls {
+        inline::inline_small_calls(ir);
+        sret_sroa::run_sret_sroa(ir);
+    }
+    let post_summaries = if pre_calls && has_module_calls(ir) {
+        Arc::new(summarize_module_with(ir, RetMode::Called))
+    } else {
+        Arc::new(FuncSummaries::default())
+    };
     pool::par_each_func(&mut ir.funcs, &post_summaries, post_inline_opt);
 }

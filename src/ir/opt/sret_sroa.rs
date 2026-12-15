@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{rewrite_def, rewrite_uses};
+use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::{FuncSummaries, FuncSummary};
 use super::sret_analyze::{
     analyze_callee, collect_addr_taken, collect_caller_plans, CalleeSretInfo, CallerPlan,
 };
 use super::stack_alias::{build_stack_alias_info_with, count_global_defs, eff_offset, stack_root};
 use crate::ir::{FuncId, Inst, IrFunc, IrModule, VReg};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-fn is_written_in_entry(insts: &[Inst], target_eff: u32, sret_regs: &HashMap<VReg, i64>) -> bool {
+fn is_written_in_entry(insts: &[Inst], target_eff: u32, sret_regs: &FastMap<VReg, i64>) -> bool {
     for inst in insts {
         match *inst {
             Inst::Label(_) | Inst::Jump(_) | Inst::Branch { .. } | Inst::Ret { .. } | Inst::Exit { .. } => {
@@ -40,7 +41,7 @@ fn shift_vregs_drop_param0(f: &mut IrFunc) {
     f.vreg_count = f.vreg_count.saturating_sub(1);
 }
 
-fn sorted_live_offs(live_offs: &HashSet<u32>) -> Vec<u32> {
+fn sorted_live_offs(live_offs: &FastSet<u32>) -> Vec<u32> {
     let mut v: Vec<u32> = live_offs.iter().copied().collect();
     v.sort_unstable();
     v
@@ -85,7 +86,7 @@ fn promote_callee_to_regs(f: &mut IrFunc, info: &CalleeSretInfo, offs: &[u32]) {
 }
 
 fn rewrite_const_loads(
-    ir: &mut IrModule, plans: &HashMap<FuncId, CallerPlan>, cands: &HashMap<FuncId, CalleeSretInfo>,
+    ir: &mut IrModule, plans: &FastMap<FuncId, CallerPlan>, cands: &FastMap<FuncId, CalleeSretInfo>,
 ) {
     if plans.values().all(|p| p.const_offs.is_empty()) { return; }
     let mut sum: FuncSummaries = HashMap::new();
@@ -93,9 +94,14 @@ fn rewrite_const_loads(
         sum.insert(fid, FuncSummary { nocapture_args: 1, ..FuncSummary::unknown() });
     }
     for caller in &mut ir.funcs {
+        if !caller.insts.iter().any(|i| matches!(
+            i, Inst::Call { dst: None, func, .. } if plans.get(func).is_some_and(|p| !p.const_offs.is_empty())
+        )) {
+            continue;
+        }
         let defs = count_global_defs(&caller.insts);
         let alias = build_stack_alias_info_with(&caller.insts, &defs, &sum);
-        let mut root_map: HashMap<u32, (u32, FuncId)> = HashMap::new();
+        let mut root_map: FastMap<u32, (u32, FuncId)> = FastMap::default();
         for inst in &caller.insts {
             if let Inst::Call { dst: None, func, args } = inst {
                 if plans.get(func).is_some_and(|p| !p.const_offs.is_empty()) {
@@ -123,7 +129,7 @@ fn rewrite_const_loads(
     }
 }
 
-fn rewrite_caller_sites(caller: &mut IrFunc, plans: &HashMap<FuncId, CallerPlan>) {
+fn rewrite_caller_sites(caller: &mut IrFunc, plans: &FastMap<FuncId, CallerPlan>) {
     let has_promoted = caller.insts.iter().any(|i| {
         matches!(i, Inst::Call { dst: None, func, .. } if plans.contains_key(func))
     });
@@ -162,8 +168,12 @@ fn rewrite_caller_sites(caller: &mut IrFunc, plans: &HashMap<FuncId, CallerPlan>
 }
 
 pub fn run_sret_sroa(ir: &mut IrModule) {
+    let any_cand = ir.funcs.iter().any(|f| {
+        !f.is_main && f.param_count > 0 && f.insts.iter().any(|i| matches!(i, Inst::Store64 { .. }))
+    });
+    if !any_cand { return; }
     let addr_taken = collect_addr_taken(ir);
-    let cands: HashMap<FuncId, CalleeSretInfo> = ir.funcs.iter()
+    let cands: FastMap<FuncId, CalleeSretInfo> = ir.funcs.iter()
         .filter_map(|f| analyze_callee(f, &addr_taken).map(|info| (f.id, info)))
         .collect();
     if cands.is_empty() { return; }

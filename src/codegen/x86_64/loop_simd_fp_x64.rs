@@ -6,13 +6,14 @@ use super::fn_prologue::FnCtxX64;
 use super::loop_accum_x64::pick_bound_reg;
 use super::loop_simd_x64::{
     avx2_supported, emit_vmovq_to_gpr, emit_vmovq_to_xmm, emit_win64_restore_xmm,
-    emit_win64_save_xmm,
+    emit_win64_save_xmm, resolve_ptr_x64,
 };
 use super::loop_unroll_x64::{
     emit_preheader_bound, emit_scalar_tail, emit_unroll_guard, EmitStateX64, UnrollCand,
 };
 use super::module::OsAbi;
-use super::regalloc_x64::lookup_vloc;
+use super::regalloc_x64::{emit_load_vreg_x64, lookup_vloc};
+use crate::codegen::simd_map_match::{PtrSrc, SimdMapKind};
 use crate::ir::opt::regalloc::VLoc;
 use crate::ir::{Inst, IrFloatOp, IrFunc, ScalarKind, VReg};
 
@@ -126,4 +127,41 @@ pub(super) fn try_emit_simd_f64_x64(
     let scalar_off = st.code.len();
     emit_scalar_tail(f, cand, scalar_off, st, ctx, opt);
     Some(cand.end_idx)
+}
+
+pub(super) fn emit_vmov_sib_x64(
+    code: &mut Vec<u8>, kind: SimdMapKind, is_store: bool, reg_iv: (u8, u8), base: u8, disp: i8,
+) {
+    let (ymm_reg, iv_hw) = reg_iv;
+    let b1 = (u8::from(ymm_reg < 8) << 7) | (u8::from(iv_hw < 8) << 6) | (u8::from(base < 8) << 5) | 0x01;
+    let (pp, op) = match (kind, is_store) {
+        (SimdMapKind::I64, false) => (0x7e, 0x6f), (SimdMapKind::I64, true) => (0x7e, 0x7f),
+        (SimdMapKind::F64, false) => (0x7d, 0x10), (SimdMapKind::F64, true) => (0x7d, 0x11),
+        (SimdMapKind::F32, false) => (0x7c, 0x10), (SimdMapKind::F32, true) => (0x7c, 0x11),
+    };
+    let (need_disp, sib_sc) = (disp != 0 || (base & 7) == 5, if kind == SimdMapKind::F32 { 0x80 } else { 0xc0 });
+    let modrm = (if need_disp { 0x40 } else { 0x00 }) | ((ymm_reg & 7) << 3) | 0x04;
+    code.extend_from_slice(&[0xc4, b1, pp, op, modrm, sib_sc | ((iv_hw & 7) << 3) | (base & 7)]);
+    if need_disp { code.push(disp as u8); }
+}
+
+pub(super) fn emit_vex_256_0f(code: &mut Vec<u8>, pp66: bool, op: u8, dst: u8, s1: u8, s2: u8) {
+    let b1 = (u8::from(dst < 8) << 7) | 0x40 | (u8::from(s2 < 8) << 5) | 0x01;
+    let b2 = ((!s1 & 0x0f) << 3) | if pp66 { 0x05 } else { 0x04 };
+    code.extend_from_slice(&[0xc4, b1, b2, op, 0xc0 | ((dst & 7) << 3) | (s2 & 7)]);
+}
+
+pub(super) fn load_ptr_src_x64(code: &mut Vec<u8>, stack: u32, src: PtrSrc, scratch: u8, force: bool) -> u8 {
+    match src {
+        PtrSrc::Direct(v) if force => { emit_load_vreg_x64(code, stack, scratch, v); scratch }
+        PtrSrc::Direct(v) => resolve_ptr_x64(code, stack, v, scratch),
+        PtrSrc::Load64 { base, offset } => {
+            let bh = resolve_ptr_x64(code, stack, base, scratch);
+            let rex = 0x48 | if scratch >= 8 { 4 } else { 0 } | u8::from(bh >= 8);
+            code.extend_from_slice(&[rex, 0x8b, 0x80 | ((scratch & 7) << 3) | (bh & 7)]);
+            if (bh & 7) == 4 { code.push(0x24); }
+            code.extend_from_slice(&offset.to_le_bytes());
+            scratch
+        }
+    }
 }

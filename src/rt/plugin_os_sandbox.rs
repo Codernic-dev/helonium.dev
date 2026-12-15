@@ -57,11 +57,13 @@ pub(crate) fn child_phys_footprint_bytes(_pid: u32) -> Result<Option<u64>, i32> 
 #[cfg(target_os = "macos")]
 fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     extern "C" {
+        fn close(fd: i32) -> i32;
         fn sandbox_init(profile: *const u8, flags: u64, errorbuf: *mut *mut u8) -> i32;
         fn sandbox_free_error(errorbuf: *mut u8);
     }
     const PROF: &[u8] = b"(version 1)\n(deny default)\n(allow process-info*)\n(allow sysctl-read)\n\0";
     apply_rlimits(max_ticks, max_bytes)?;
+    for fd in 3..4096 { unsafe { close(fd); } }
     let mut err: *mut u8 = std::ptr::null_mut();
     if unsafe { sandbox_init(PROF.as_ptr(), 0, &mut err) } != 0 {
         let msg = if err.is_null() { "sandbox_init failed".into() } else {

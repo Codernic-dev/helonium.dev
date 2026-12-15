@@ -134,3 +134,15 @@ pub(super) fn try_emit_simd_dot_arm64(
     emit_scalar_tail_arm64(f, cand, scalar_off, st, vreg_base);
     Some(cand.end_idx)
 }
+
+pub(super) fn emit_neon_mul64_map(words: &mut Vec<u32>, vd: u32, va: u32, vb: u32) {
+    words.push(enc_uzp1_4s(16, va, va));
+    words.push(enc_uzp2_4s(17, va, va));
+    words.push(enc_uzp1_4s(18, vb, vb));
+    words.push(enc_uzp2_4s(19, vb, vb));
+    words.push(enc_umull_2d(20, 17, 18));
+    words.push(enc_umlal_2d(20, 16, 19));
+    words.push(enc_shl_2d_32(20, 20));
+    words.push(enc_umull_2d(vd, 16, 18));
+    words.push(enc_add_2d(vd, vd, 20));
+}

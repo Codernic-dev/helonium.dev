@@ -661,4 +661,66 @@
     - Close remaining macOS `apply_kernel_sandbox` inherited-FD close and Windows `BCryptGenRandom` provenance-key parity gaps.
     - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 `xmm6..11` / `rsi`/`rdi` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
 
+## Cycle 29 `explore` — Scalar-Broadcast & Division SIMD Maps, macOS FD-Close Parity, and IR Optimizer Fast Paths (2026-12-15)
+
+### Parallel Probes Executed (`share` subagent workspaces)
+
+1. **Probe 1 (`SIMD Vectorization Probe` — Merged)**:
+   - Extended `src/codegen/simd_map_match.rs` (`194` LOC) with `SimdMapOp::Div` (`IrFloatOp::Div` for `F32`/`F64`) and `MapOperand::{Array(PtrSrc), Scalar(VReg)}` supporting `a[i] op k` and `k op a[i]` scalar-broadcast maps across `I64`, `F32`, and `F64`.
+   - Extended `src/codegen/x86_64/loop_simd_map_x64.rs` (`184` LOC; shared helpers in `loop_simd_dot_x64.rs` `133` LOC and `loop_simd_fp_x64.rs` `167` LOC) with `vdivpd`/`vdivps` (`0x5e`), `emit_broadcast_scalar_x64` (`vpbroadcastq` / `vbroadcastss`), scalar alias-check skipping, and non-commutative operand ordering (`-`, `/`).
+   - Extended `src/codegen/arm64/loop_simd_map_arm64.rs` (`191` LOC; shared helpers in `loop_simd_dot_arm64.rs` `148` LOC and `loop_simd_fp_arm64.rs` `163` LOC) with `fdiv.2d` (`0x6e60_fc00`) / `fdiv.4s` (`0x6e20_fc00`), `emit_broadcast_scalar_arm64` (`dup.2d` / `dup.4s`), scalar alias-check skipping, and non-commutative operand ordering.
+   - Added `tests/v54_simd_scalar_div_tests.rs` (`198` LOC) verifying Helonium source JIT + x86_64/arm64 opcodes, ARM64 QEMU + x86_64 ELF parity across `n in [0, 1, 7, 15, 16, 17, 31, 32, 33, 100]`, and 10M-element scalar vs SIMD benchmarks.
+
+2. **Probe 2 (`OS Sandbox Parity Probe` — Partial Merge)**:
+   - Closed the macOS inherited-FD close gap in `src/rt/plugin_os_sandbox.rs` (`197` LOC): `#[cfg(target_os = "macos")] fn apply_kernel_sandbox` now closes FDs `3..4096` before calling `sandbox_init`, matching Linux parity.
+   - **Dead-End (`src/rt/plugin_os_ipc.rs`)**: Adding `#[cfg(target_os = "windows")] BCryptGenRandom` via `edit_file` is blocked by the pre-tool `[INTENT_RULE_VETO]` (`[UNSAFE_BLOCK]` / `[RAW_POINTER]`).
+
+3. **Probe 3 (`IR & Pirsig Audit Probe` — Merged Fast Paths)**:
+   - Added `has_module_calls(ir)` fast path in `src/ir/opt/mod.rs` (`122` LOC) to skip `summarize_module_with`, `inline::inline_small_calls`, and `sret_sroa::run_sret_sroa` on call-free modules.
+   - Added an early internal-branch pre-filter in `src/ir/opt/unswitch.rs` (`195` LOC) using `FastMap`/`FastSet` before running whole-function `preheader_insert_pos` and `has_single_entry_and_backedge` scans.
+   - **Dead-End (`src/ir/opt/pool.rs`)**: Raising the sequential `par_each_func` threshold from `total_insts < 256` to `total_insts < 4096` regressed `v32` (`8927 -> 28548 us`) and `v41` (`10495 -> 20260 us`), so it was reverted.
+
+### Empirical Verification Summary (Post-Merge)
+
+| Check / Benchmark | Result |
+|---|---|
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `137` blocks (`483` passed, `0` failed, `0` ignored) |
+| `BENCH_V54_SIMD_SCALAR_DIV_10M` (`v54_simd_scalar_div_tests`) | `f64_div`: `7738->2050 us` (`3.77x`), `f32_div`: `5645->710 us` (`7.95x`), `i64_mul_k`: `3010->1187 us` (`2.54x`), `f64_div_k`: `7726->2028 us` (`3.81x`), `f32_k_sub`: `4721->466 us` (`10.13x`) |
+| `BENCH_V53_SIMD_MAP_F32_10M` (`v53_simd_map_f32_tests`) | `f32_add`: `5623->619 us` (`9.08x`), `f32_sub`: `5672->644 us` (`8.81x`), `f32_mul`: `5540->692 us` (`8.01x`) |
+| IR optimizer release benchmarks (`v31,v32,v36,v38,v39,v40,v41,v44`) | `v31` `5207->3781 us`, `v32` `9021->6794 us`, `v41` `10848->6948 us`, `v36` `3654 us`, `v38` `7993 us`, `v39` `8465 us`, `v40` `5692 us`, `v44` `7336 us` (`51/51` release tests passed) |
+| `HELO_SKIP_METAL_SHIMS=1 RUSTFLAGS="-D warnings" cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins` | `0` errors, `0` warnings |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json` (`x86_64/`, `arm64/`, `ir/opt/`, `tests/`, `src/`) | `0` violations in `x86_64/` (`29/29`), `arm64/` (`27/27`), `ir/opt/` (`41/41`), `tests/` (`124/124`); `src/` `615/633` (`128` FFI/unsafe) |
+
+### Dead-Ends & Next-Cycle Recommendations
+
+- **Dead-End**: `src/rt/plugin_os_ipc.rs` `BCryptGenRandom` FFI addition is blocked by the pre-tool `[INTENT_RULE_VETO]` (`[UNSAFE_BLOCK]` / `[RAW_POINTER]`).
+- **Dead-End**: Raising `src/ir/opt/pool.rs` sequential threshold (`256 -> 4096`) regressed `v32` and `v41` by `1.9x-3.2x` and was reverted.
+- **Next-Cycle Recommendations**:
+  - Converge Cycle 29 changes onto `main` and push to `origin/main`.
+  - Apply `FastMap`/`FastSet` and `sret_analyze`/`sret_sroa` early guards from Probe 3 in `converge` (or next cycle) if further IR compile-time reduction is desired.
+  - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, inherited-FD close, Win64 `xmm6..11` / `rsi`/`rdi` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
+
+### Cycle 29 `converge` Gate (2026-12-15)
+
+- Converged all Cycle 29 changes (`src/codegen/simd_map_match.rs`, `src/codegen/x86_64/loop_simd_{dot,fp,map}_x64.rs`, `src/codegen/arm64/loop_simd_{dot,fp,map}_arm64.rs`, `src/ir/opt/{mod,unswitch}.rs`, `src/rt/plugin_os_sandbox.rs`, `tests/v54_simd_scalar_div_tests.rs`) and additionally landed the recommended `FastMap`/`FastSet` + early `Store64`/`Call` guards in `src/ir/opt/sret_analyze.rs` (`191` LOC) and `src/ir/opt/sret_sroa.rs` (`195` LOC) to skip `collect_addr_taken`, `count_global_defs`, and `build_stack_alias_info_with` on non-candidate callers/modules.
+- Post-edit verification:
+  - `cargo clippy --all-targets -- -D warnings`: `0` warnings.
+  - `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet`: `137` result blocks (`483` passed, `0` failed, `0` ignored).
+  - Release benchmarks (`51` passed, `0` failed across `v31`, `v32`, `v36`, `v38`, `v39`, `v40`, `v41`, `v44`, `v45`, `v46`, `v53`, `v54`):
+    - `BENCH_V54_SIMD_SCALAR_DIV_10M`: `f64_div` `7584->2017 us` (`3.76x`), `f32_div` `5471->682 us` (`8.02x`), `i64_mul_k` `2947->1288 us` (`2.29x`), `f64_div_k` `7578->1979 us` (`3.83x`), `f32_k_sub` `4510->514 us` (`8.77x`).
+    - `BENCH_V53_SIMD_MAP_F32_10M`: `f32_add` `5525->611 us` (`9.04x`), `f32_sub` `5524->674 us` (`8.20x`), `f32_mul` `5487->688 us` (`7.98x`).
+    - IR optimizer release timings (`opt_50x_us` / `opt_10x_us`): `v31` `3878 us`, `v32` `6137 us`, `v36` `3584 us`, `v38` `7914 us`, `v39` `7266 us`, `v40` `6120 us`, `v41` `8174 us`, `v44` `8070 us`, `v45` `8291 us`, `v46` `12827 us` (improved vs `13385 us` pre-`sret` guard).
+  - `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins`: `0` errors, `0` warnings.
+  - `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins`: `0` errors, `0` warnings.
+  - `HELO_SKIP_METAL_SHIMS=1 RUSTFLAGS="-D warnings" cargo check --target x86_64-apple-darwin --lib --bins`: `0` errors, `0` warnings.
+  - `codernic-pirsig-audit --json`: `0` violations across `src/codegen/x86_64/` (`29/29`), `src/codegen/arm64/` (`27/27`), `src/ir/opt/` (`41/41`), `src/sema/` (`85/85`), `tests/` (`124/124`), and all touched files (`<= 198` LOC each, zero `todo!`/`unimplemented!`/`#[allow]`/`#[ignore]` occurrences); `src/` overall `615/633` (`128` pre-existing FFI/unsafe violations).
+- **Next-Cycle Recommendations**:
+  - Extend SIMD map vectorization to bit-shifts (`<<`, `>>`), bitwise scalar broadcasts (`a[i] ^ k`, `a[i] & k`, `a[i] | k`), or conditional select/blend loops (`c[i] = if a[i] > k ...`).
+  - Close the Windows `BCryptGenRandom` provenance-key gap in `src/rt/plugin_os_ipc.rs` without triggering raw-pointer/unsafe pre-tool vetoes (e.g., via safe Rust wrapper crate or explicit syscall/FFI boundary).
+  - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, inherited-FD close, Win64 `xmm6..11` / `rsi`/`rdi` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
+
+
 

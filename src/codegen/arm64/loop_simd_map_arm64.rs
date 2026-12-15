@@ -4,59 +4,33 @@ use std::collections::HashMap;
 
 use super::blob::FixupKind;
 use super::encoding::{
-    emit_mov_imm64, enc_add_imm12, enc_add_reg, enc_cmp_reg, enc_ldr64_reg, enc_ldr64_uimm,
-    enc_orr_mov, enc_sub_reg,
+    emit_mov_imm64, enc_add_imm12, enc_add_reg, enc_cmp_reg, enc_orr_mov, enc_sub_reg,
 };
 use super::inst_mem::{allocated_reg, emit_load_vreg};
 use super::loop_accum_arm64::EmitStateArm64;
-use super::loop_simd_arm64::enc_add_2d;
-use super::loop_simd_dot_arm64::{enc_shl_2d_32, enc_umlal_2d, enc_umull_2d, enc_uzp1_4s, enc_uzp2_4s};
-use super::loop_simd_fp_arm64::{enc_fadd_2d, enc_ldp_q_post};
+use super::loop_simd_arm64::{enc_add_2d, enc_dup_2d};
+use super::loop_simd_dot_arm64::emit_neon_mul64_map;
+use super::loop_simd_fp_arm64::{
+    enc_fadd_2d, enc_fmul_2d, enc_fsub_2d, enc_ldp_q_post, enc_stp_q_post, enc_sub_2d,
+    load_ptr_src_arm64,
+};
 use super::loop_simd_xor_arm64::enc_bit_16b;
 use super::loop_unroll_arm64::{
     emit_b_cond_placeholder, emit_b_placeholder, emit_preheader_bound_arm64,
     emit_scalar_tail_arm64, emit_unroll_guard_arm64, LoopBounds, UnrollCand,
 };
-use crate::codegen::simd_map_match::{match_simd_map_loop, PtrSrc, SimdMapKind, SimdMapMatch, SimdMapOp};
+use crate::codegen::simd_map_match::{
+    match_simd_map_loop, MapOperand, PtrSrc, SimdMapKind, SimdMapMatch, SimdMapOp,
+};
 use crate::ir::{IrBinOp, IrFunc, VReg};
 
-#[inline]
-fn enc_stp_q_post(qt1: u32, qt2: u32, rn: u32, imm16: u32) -> u32 {
-    0xac80_0000 | ((imm16 & 0x7f) << 15) | (qt2 << 10) | (rn << 5) | qt1
-}
-#[inline]
-fn enc_sub_2d(vd: u32, vn: u32, vm: u32) -> u32 { 0x6ee0_8400 | (vm << 16) | (vn << 5) | vd }
-#[inline]
-fn enc_fsub_2d(vd: u32, vn: u32, vm: u32) -> u32 { 0x4ee0_d400 | (vm << 16) | (vn << 5) | vd }
-#[inline]
-fn enc_fmul_2d(vd: u32, vn: u32, vm: u32) -> u32 { 0x6e60_dc00 | (vm << 16) | (vn << 5) | vd }
-
-fn emit_neon_mul64_map(words: &mut Vec<u32>, vd: u32, va: u32, vb: u32) {
-    words.push(enc_uzp1_4s(16, va, va));
-    words.push(enc_uzp2_4s(17, va, va));
-    words.push(enc_uzp1_4s(18, vb, vb));
-    words.push(enc_uzp2_4s(19, vb, vb));
-    words.push(enc_umull_2d(20, 17, 18));
-    words.push(enc_umlal_2d(20, 16, 19));
-    words.push(enc_shl_2d_32(20, 20));
-    words.push(enc_umull_2d(vd, 16, 18));
-    words.push(enc_add_2d(vd, vd, 20));
-}
-
-fn load_ptr_src_arm64(words: &mut Vec<u32>, vreg_base: u32, src: PtrSrc, scratch: u32) -> u32 {
-    match src {
-        PtrSrc::Direct(v) => allocated_reg(v).unwrap_or_else(|| { emit_load_vreg(words, vreg_base, scratch, v); scratch }),
-        PtrSrc::Load64 { base, offset } => {
-            let bh = allocated_reg(base).unwrap_or_else(|| { emit_load_vreg(words, vreg_base, scratch, base); scratch });
-            if offset >= 0 && offset % 8 == 0 && (offset as u32 / 8) < 4096 {
-                words.push(enc_ldr64_uimm(scratch, bh, offset as u32 / 8));
-            } else {
-                emit_mov_imm64(words, 16, offset as i64 as u64);
-                words.push(enc_ldr64_reg(scratch, bh, 16));
-            }
-            scratch
-        }
-    }
+fn emit_broadcast_scalar_arm64(
+    words: &mut Vec<u32>, vreg_base: u32, consts: &HashMap<VReg, i64>, kind: SimdMapKind, v: VReg,
+) {
+    if let Some(&c) = consts.get(&v) { emit_mov_imm64(words, 13, c as u64); }
+    else if let Some(r) = allocated_reg(v) { if r != 13 { words.push(enc_orr_mov(13, r)); } }
+    else { emit_load_vreg(words, vreg_base, 13, v); }
+    words.push(if kind == SimdMapKind::F32 { 0x4e04_0c00 | (13 << 5) | 7 } else { enc_dup_2d(7, 13) });
 }
 
 fn emit_span_bytes_arm64(
@@ -111,26 +85,37 @@ fn emit_slot_alias_arm64(
 }
 
 fn emit_map_body_arm64(words: &mut Vec<u32>, m: SimdMapMatch, iv_hw: u32) {
-    words.push(enc_ldp_q_post(0, 1, 9, 2));
-    words.push(enc_ldp_q_post(2, 3, 9, 2));
-    words.push(enc_ldp_q_post(4, 5, 10, 2));
-    words.push(enc_ldp_q_post(6, 7, 10, 2));
+    let (has_lhs, has_rhs) = (matches!(m.lhs, MapOperand::Array(_)), matches!(m.rhs, MapOperand::Array(_)));
+    let arr_reg = if has_lhs { 9 } else { 10 };
+    words.push(enc_ldp_q_post(0, 1, arr_reg, 2));
+    words.push(enc_ldp_q_post(2, 3, arr_reg, 2));
+    if has_lhs && has_rhs {
+        words.push(enc_ldp_q_post(4, 5, 10, 2));
+        words.push(enc_ldp_q_post(6, 7, 10, 2));
+    }
     for k in 0..4u32 {
+        let (vn, vm) = match (has_lhs, has_rhs) {
+            (true, true) => (k, k + 4),
+            (true, false) => (k, 7),
+            (false, _) => (7, k),
+        };
         let w = match (m.kind, m.op) {
-            (SimdMapKind::I64, SimdMapOp::Add) => Some(enc_add_2d(k, k, k + 4)),
-            (SimdMapKind::I64, SimdMapOp::Sub) => Some(enc_sub_2d(k, k, k + 4)),
-            (SimdMapKind::I64, SimdMapOp::BitAnd) => Some(enc_bit_16b(IrBinOp::BitAnd, k, k, k + 4)),
-            (SimdMapKind::I64, SimdMapOp::BitOr) => Some(enc_bit_16b(IrBinOp::BitOr, k, k, k + 4)),
-            (SimdMapKind::I64, SimdMapOp::BitXor) => Some(enc_bit_16b(IrBinOp::BitXor, k, k, k + 4)),
-            (SimdMapKind::F64, SimdMapOp::Add) => Some(enc_fadd_2d(k, k, k + 4)),
-            (SimdMapKind::F64, SimdMapOp::Sub) => Some(enc_fsub_2d(k, k, k + 4)),
-            (SimdMapKind::F64, SimdMapOp::Mul) => Some(enc_fmul_2d(k, k, k + 4)),
-            (SimdMapKind::F32, SimdMapOp::Add) => Some(0x4e20_d400 | ((k + 4) << 16) | (k << 5) | k),
-            (SimdMapKind::F32, SimdMapOp::Sub) => Some(0x4ea0_d400 | ((k + 4) << 16) | (k << 5) | k),
-            (SimdMapKind::F32, SimdMapOp::Mul) => Some(0x6e20_dc00 | ((k + 4) << 16) | (k << 5) | k),
+            (SimdMapKind::I64, SimdMapOp::Add) => Some(enc_add_2d(k, vn, vm)),
+            (SimdMapKind::I64, SimdMapOp::Sub) => Some(enc_sub_2d(k, vn, vm)),
+            (SimdMapKind::I64, SimdMapOp::BitAnd) => Some(enc_bit_16b(IrBinOp::BitAnd, k, vn, vm)),
+            (SimdMapKind::I64, SimdMapOp::BitOr) => Some(enc_bit_16b(IrBinOp::BitOr, k, vn, vm)),
+            (SimdMapKind::I64, SimdMapOp::BitXor) => Some(enc_bit_16b(IrBinOp::BitXor, k, vn, vm)),
+            (SimdMapKind::F64, SimdMapOp::Add) => Some(enc_fadd_2d(k, vn, vm)),
+            (SimdMapKind::F64, SimdMapOp::Sub) => Some(enc_fsub_2d(k, vn, vm)),
+            (SimdMapKind::F64, SimdMapOp::Mul) => Some(enc_fmul_2d(k, vn, vm)),
+            (SimdMapKind::F64, SimdMapOp::Div) => Some(0x6e60_fc00 | (vm << 16) | (vn << 5) | k),
+            (SimdMapKind::F32, SimdMapOp::Add) => Some(0x4e20_d400 | (vm << 16) | (vn << 5) | k),
+            (SimdMapKind::F32, SimdMapOp::Sub) => Some(0x4ea0_d400 | (vm << 16) | (vn << 5) | k),
+            (SimdMapKind::F32, SimdMapOp::Mul) => Some(0x6e20_dc00 | (vm << 16) | (vn << 5) | k),
+            (SimdMapKind::F32, SimdMapOp::Div) => Some(0x6e20_fc00 | (vm << 16) | (vn << 5) | k),
             _ => None,
         };
-        if let Some(word) = w { words.push(word); } else { emit_neon_mul64_map(words, k, k, k + 4); }
+        if let Some(word) = w { words.push(word); } else { emit_neon_mul64_map(words, k, vn, vm); }
     }
     words.push(enc_stp_q_post(0, 1, 11, 2));
     words.push(enc_stp_q_post(2, 3, 11, 2));
@@ -144,22 +129,31 @@ fn check_alias_and_setup_arm64(
     let mut guard_idxs = Vec::new();
     let (pc_hw, is_f32) = (load_ptr_src_arm64(words, vreg_base, m.dst_ptr, 15), m.kind == SimdMapKind::F32);
     emit_span_bytes_arm64(words, vreg_base, consts, &cand.bounds, iv_hw, is_f32, &mut guard_idxs);
-    if m.lhs_ptr != m.dst_ptr { emit_alias_pair_arm64(words, vreg_base, m.lhs_ptr, pc_hw, &mut guard_idxs); }
-    if m.rhs_ptr != m.dst_ptr && m.rhs_ptr != m.lhs_ptr {
-        emit_alias_pair_arm64(words, vreg_base, m.rhs_ptr, pc_hw, &mut guard_idxs);
+    if let MapOperand::Array(p) = m.lhs {
+        if p != m.dst_ptr { emit_alias_pair_arm64(words, vreg_base, p, pc_hw, &mut guard_idxs); }
     }
-    for ps in [m.lhs_ptr, m.rhs_ptr, m.dst_ptr] {
-        if let PtrSrc::Load64 { base, offset } = ps {
+    if let MapOperand::Array(p) = m.rhs {
+        if p != m.dst_ptr && m.rhs != m.lhs { emit_alias_pair_arm64(words, vreg_base, p, pc_hw, &mut guard_idxs); }
+    }
+    for op in [m.lhs, m.rhs, MapOperand::Array(m.dst_ptr)] {
+        if let MapOperand::Array(PtrSrc::Load64 { base, offset }) = op {
             emit_slot_alias_arm64(words, vreg_base, (base, offset), pc_hw, iv_hw, is_f32, &mut guard_idxs);
         }
     }
-    let pa_hw = if m.lhs_ptr == m.dst_ptr { pc_hw } else { load_ptr_src_arm64(words, vreg_base, m.lhs_ptr, 13) };
-    let pb_hw = if m.rhs_ptr == m.lhs_ptr { pa_hw }
-        else if m.rhs_ptr == m.dst_ptr { pc_hw }
-        else { load_ptr_src_arm64(words, vreg_base, m.rhs_ptr, 14) };
     let add_base = if is_f32 { 0x8b00_0800 } else { 0x8b00_0c00 };
-    words.push(add_base | 9 | (iv_hw << 16) | (pa_hw << 5));
-    words.push(add_base | 10 | (iv_hw << 16) | (pb_hw << 5));
+    let pa_hw = match m.lhs {
+        MapOperand::Array(p) if p == m.dst_ptr => Some(pc_hw),
+        MapOperand::Array(p) => Some(load_ptr_src_arm64(words, vreg_base, p, 13)),
+        MapOperand::Scalar(_) => None,
+    };
+    let pb_hw = match m.rhs {
+        MapOperand::Array(_) if m.rhs == m.lhs => pa_hw,
+        MapOperand::Array(p) if p == m.dst_ptr => Some(pc_hw),
+        MapOperand::Array(p) => Some(load_ptr_src_arm64(words, vreg_base, p, 14)),
+        MapOperand::Scalar(_) => None,
+    };
+    if let Some(pa) = pa_hw { words.push(add_base | 9 | (iv_hw << 16) | (pa << 5)); }
+    if let Some(pb) = pb_hw { words.push(add_base | 10 | (iv_hw << 16) | (pb << 5)); }
     words.push(add_base | 11 | (iv_hw << 16) | (pc_hw << 5));
     guard_idxs
 }
@@ -179,6 +173,9 @@ pub(super) fn try_emit_simd_map_arm64(
         guard_idxs.push(d);
     }
     guard_idxs.extend(emit_unroll_guard_arm64(st.words, vreg_base, consts, &cand.bounds, adj, Some(17)));
+    for op in [m.lhs, m.rhs] {
+        if let MapOperand::Scalar(v) = op { emit_broadcast_scalar_arm64(st.words, vreg_base, consts, m.kind, v); }
+    }
     guard_idxs.extend(check_alias_and_setup_arm64(st.words, vreg_base, consts, cand, m, iv_hw));
     let simd_hdr_off = st.words.len() * 4;
     guard_idxs.extend(emit_unroll_guard_arm64(st.words, vreg_base, consts, &cand.bounds, adj, Some(17)));

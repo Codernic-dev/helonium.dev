@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{HashMap, HashSet};
-
 use super::cfg::{inst_def, push_uses, rewrite_def, rewrite_uses};
+use super::fast_hash::{FastMap, FastSet};
 use super::licm::{find_inner_loops, preheader_insert_pos};
 use crate::ir::{Inst, IrFunc, LabelId, VReg};
 
@@ -33,7 +32,7 @@ fn ensure_label_count(func: &mut IrFunc) {
     }
 }
 
-fn collect_internal_labels(slice: &[Inst]) -> HashSet<LabelId> {
+fn collect_internal_labels(slice: &[Inst]) -> FastSet<LabelId> {
     slice.iter().filter_map(|ins| if let Inst::Label(l) = *ins { Some(l) } else { None }).collect()
 }
 
@@ -42,7 +41,7 @@ fn has_single_entry_and_backedge(
     start: usize,
     end: usize,
     insert_pos: usize,
-    internal_labels: &HashSet<LabelId>,
+    internal_labels: &FastSet<LabelId>,
 ) -> bool {
     let Inst::Label(hdr) = insts[start] else { return false; };
     let internal_backedge = insts[start..end].iter().any(|ins| match *ins {
@@ -73,17 +72,19 @@ fn has_single_entry_and_backedge(
 
 fn find_candidate(insts: &[Inst]) -> Option<UnswitchCandidate> {
     for (start, end) in find_inner_loops(insts) {
-        if end - start + 1 > MAX_LOOP_INSTS {
-            continue;
-        }
+        if end - start + 1 > MAX_LOOP_INSTS { continue; }
+        let sl = &insts[start..=end];
+        if !sl[1..sl.len() - 1].iter().any(|ins| matches!(*ins, Inst::Branch { then_lbl, else_lbl, .. }
+            if then_lbl != else_lbl && sl.iter().any(|i| matches!(*i, Inst::Label(l) if l == then_lbl))
+                && sl.iter().any(|i| matches!(*i, Inst::Label(l) if l == else_lbl)))) { continue; }
         let Some(insert_pos) = preheader_insert_pos(insts, start, end) else {
             continue;
         };
-        let internal_labels = collect_internal_labels(&insts[start..=end]);
+        let internal_labels = collect_internal_labels(sl);
         if !has_single_entry_and_backedge(insts, start, end, insert_pos, &internal_labels) {
             continue;
         }
-        let loop_defs: HashSet<VReg> = insts[start..=end].iter().filter_map(inst_def).collect();
+        let loop_defs: FastSet<VReg> = sl.iter().filter_map(inst_def).collect();
         for (offset, ins) in insts[start + 1..end].iter().enumerate() {
             if let Inst::Branch { cond, then_lbl, else_lbl } = *ins {
                 if then_lbl != else_lbl
@@ -107,7 +108,7 @@ fn find_candidate(insts: &[Inst]) -> Option<UnswitchCandidate> {
     None
 }
 
-fn remap_inst_labels(inst: &mut Inst, remap: &HashMap<LabelId, LabelId>) {
+fn remap_inst_labels(inst: &mut Inst, remap: &FastMap<LabelId, LabelId>) {
     match inst {
         Inst::Label(l) | Inst::Jump(l) => if let Some(&nl) = remap.get(l) { *l = nl; },
         Inst::Branch { then_lbl, else_lbl, .. } => {
@@ -119,7 +120,7 @@ fn remap_inst_labels(inst: &mut Inst, remap: &HashMap<LabelId, LabelId>) {
 }
 
 fn rename_loop_local_vregs(func: &mut IrFunc, cand: &UnswitchCandidate, body: &mut [Inst]) {
-    let (mut outside, mut uses) = (HashSet::new(), Vec::new());
+    let (mut outside, mut uses) = (FastSet::default(), Vec::new());
     for (i, ins) in func.insts.iter().enumerate() {
         if i >= cand.start && i <= cand.end { continue; }
         if let Some(d) = inst_def(ins) { outside.insert(d); }
@@ -127,7 +128,7 @@ fn rename_loop_local_vregs(func: &mut IrFunc, cand: &UnswitchCandidate, body: &m
         push_uses(ins, &mut uses);
         outside.extend(uses.iter().copied());
     }
-    let mut vmap = HashMap::new();
+    let mut vmap = FastMap::default();
     for ins in body.iter() {
         if let Some(d) = inst_def(ins) {
             if !outside.contains(&d) {
@@ -143,7 +144,7 @@ fn rename_loop_local_vregs(func: &mut IrFunc, cand: &UnswitchCandidate, body: &m
 }
 
 fn clone_false_loop(func: &mut IrFunc, cand: &UnswitchCandidate) -> (LabelId, Vec<Inst>) {
-    let mut remap = HashMap::new();
+    let mut remap = FastMap::default();
     for ins in &func.insts[cand.start..=cand.end] {
         if let Inst::Label(l) = *ins {
             remap.entry(l).or_insert_with(|| { let id = LabelId(func.label_count); func.label_count += 1; id });
