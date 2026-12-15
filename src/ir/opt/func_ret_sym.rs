@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
 use std::hash::Hash;
+
+use super::fast_hash::FastMap;
 
 use super::func_attrs::{
     call_returns_lt_arg, call_returns_lt_slice_len, call_returns_nonneg, call_writes_mem, FuncSummaries,
@@ -10,7 +11,7 @@ use super::func_ret_domain::{Iv, RetState, SymInfo};
 use super::stack_alias::StackAliasInfo;
 use crate::ir::{FuncId, IrBinOp, VReg};
 
-fn join_iv_map<K: Eq + Hash>(dst: &mut HashMap<K, Iv>, src: &HashMap<K, Iv>, widen: bool) {
+fn join_iv_map<K: Eq + Hash>(dst: &mut FastMap<K, Iv>, src: &FastMap<K, Iv>, widen: bool) {
     dst.retain(|k, v| {
         let Some(&ov) = src.get(k) else { return false; };
         let j = v.join(ov);
@@ -19,7 +20,7 @@ fn join_iv_map<K: Eq + Hash>(dst: &mut HashMap<K, Iv>, src: &HashMap<K, Iv>, wid
     });
 }
 
-fn join_lo_map(dst: &mut HashMap<u32, i64>, src: &HashMap<u32, i64>, widen: bool) {
+fn join_lo_map(dst: &mut FastMap<u32, i64>, src: &FastMap<u32, i64>, widen: bool) {
     dst.retain(|k, v| {
         let Some(&ov) = src.get(k) else { return false; };
         let m = (*v).min(ov);
@@ -40,7 +41,7 @@ fn merge_sym(ss: SymInfo, os: SymInfo, slt: (u64, u64), olt: (u64, u64)) -> SymI
 }
 
 fn join_sym_maps(st: &mut RetState, other: &RetState) {
-    let mut v_joined = HashMap::new();
+    let mut v_joined = FastMap::default();
     for &k in st.syms.keys().chain(st.ivs.keys()) {
         if v_joined.contains_key(&k) || (!other.syms.contains_key(&k) && !other.ivs.contains_key(&k)) { continue; }
         let s = merge_sym(st.sym(k), other.sym(k), st.eff_lt(k), other.eff_lt(k));
@@ -74,8 +75,7 @@ fn refine_sym_cmp(st: &mut RetState, op: IrBinOp, lhs: VReg, rhs: VReg) {
         }
         IrBinOp::Le => {
             let ((rlp, rls), mut ls) = (st.eff_lt(rhs), st.sym(lhs));
-            ls.lt_params |= rlp;
-            ls.lt_slice_len |= rls;
+            ls.lt_params |= rlp; ls.lt_slice_len |= rls;
             st.set_sym(lhs, ls);
         }
         IrBinOp::Eq => {
@@ -163,8 +163,8 @@ pub(super) fn step_sym_binop(op: IrBinOp, st: &RetState, lhs: VReg, rhs: VReg) -
 }
 
 pub(super) fn invalidate_escaped(st: &mut RetState, alias: &StackAliasInfo) {
-    st.slots.retain(|&(r, _), _| !alias.escaped_bases.contains(&r));
-    st.slot_syms.retain(|&(r, _), _| !alias.escaped_bases.contains(&r));
+    if !st.slots.is_empty() { st.slots.retain(|&(r, _), _| !alias.escaped_bases.contains(&r)); }
+    if !st.slot_syms.is_empty() { st.slot_syms.retain(|&(r, _), _| !alias.escaped_bases.contains(&r)); }
 }
 
 pub(super) fn step_sym_call(

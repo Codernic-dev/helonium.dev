@@ -65,16 +65,19 @@ struct LocTable {
     locs: Vec<LocKey>,
     loc_map: FastMap<LocKey, usize>,
     stack_mask: BitSet,
+    ptr_locs: FastMap<VReg, Vec<usize>>,
 }
 
 fn collect_locs(insts: &[Inst], mem: &FuncMemInfo) -> LocTable {
-    let (mut locs, mut loc_map) = (Vec::new(), FastMap::default());
+    let (mut locs, mut loc_map, mut ptr_locs) = (Vec::new(), FastMap::default(), FastMap::<VReg, Vec<usize>>::default());
     for ins in insts {
         if let Inst::Store64 { addr, offset, .. } = *ins {
             let k = loc_key(addr, offset, mem);
             if let std::collections::hash_map::Entry::Vacant(e) = loc_map.entry(k) {
-                e.insert(locs.len());
+                let id = locs.len();
+                e.insert(id);
                 locs.push(k);
+                if let LocKey::Ptr(a, _) = k { ptr_locs.entry(a).or_default().push(id); }
             }
         }
     }
@@ -82,12 +85,12 @@ fn collect_locs(insts: &[Inst], mem: &FuncMemInfo) -> LocTable {
     for (id, &loc) in locs.iter().enumerate() {
         if matches!(loc, LocKey::Stack(..)) { stack_mask.insert(id); }
     }
-    LocTable { locs, loc_map, stack_mask }
+    LocTable { locs, loc_map, stack_mask, ptr_locs }
 }
 
-fn kill_ptr_vreg(state: &mut BitSet, locs: &[LocKey], v: VReg) {
-    for (id, &loc) in locs.iter().enumerate() {
-        if matches!(loc, LocKey::Ptr(a, _) if a == v) { state.remove(id); }
+fn kill_ptr_vreg(state: &mut BitSet, ptr_locs: &FastMap<VReg, Vec<usize>>, v: VReg) {
+    if let Some(ids) = ptr_locs.get(&v) {
+        for &id in ids { state.remove(id); }
     }
 }
 
@@ -98,7 +101,7 @@ fn kill_call_locs(state: &mut BitSet, table: &LocTable, args: &[VReg], dst: Opti
             if call_passes_stack_root(args, root, &mem.alias) { state.remove(id); }
         }
     }
-    if let Some(d) = dst { kill_ptr_vreg(state, &table.locs, d); }
+    if let Some(d) = dst { kill_ptr_vreg(state, &table.ptr_locs, d); }
 }
 
 fn kill_elem_read_locs(state: &mut BitSet, table: &LocTable, ptr: VReg, dst: VReg, mem: &FuncMemInfo) {
@@ -113,11 +116,7 @@ fn kill_elem_read_locs(state: &mut BitSet, table: &LocTable, ptr: VReg, dst: VRe
 }
 
 fn step_backward(
-    inst: &Inst,
-    state: &mut BitSet,
-    table: &LocTable,
-    mem: &FuncMemInfo,
-    summaries: &FuncSummaries,
+    inst: &Inst, state: &mut BitSet, table: &LocTable, mem: &FuncMemInfo, summaries: &FuncSummaries,
 ) -> bool {
     match *inst {
         Inst::Store64 { addr, offset, .. } => {
@@ -134,12 +133,12 @@ fn step_backward(
         }
         Inst::Ret { .. } | Inst::RetPair { .. } | Inst::Exit { .. } => state.words.copy_from_slice(&table.stack_mask.words),
         Inst::Call { func, .. } | Inst::CallPair { func, .. } if call_is_pure(func, summaries) => {
-            for d in inst_defs(inst).into_iter().flatten() { kill_ptr_vreg(state, &table.locs, d); }
+            for d in inst_defs(inst).into_iter().flatten() { kill_ptr_vreg(state, &table.ptr_locs, d); }
         }
         Inst::Call { ref args, dst, .. } => kill_call_locs(state, table, args, dst, mem),
         Inst::CallPair { ref args, dst0, dst1, .. } => {
             kill_call_locs(state, table, args, Some(dst0), mem);
-            kill_ptr_vreg(state, &table.locs, dst1);
+            kill_ptr_vreg(state, &table.ptr_locs, dst1);
         }
         Inst::LoadElem { dst, ptr, .. } => kill_elem_read_locs(state, table, ptr, dst, mem),
         Inst::StoreElem { .. } => {}
@@ -147,9 +146,9 @@ fn step_backward(
         | Inst::Spawn { .. } | Inst::SimdOp { .. } | Inst::PrintInt { .. }
         | Inst::PrintBool { .. } | Inst::PrintStr { .. } => {
             state.intersect_from(&table.stack_mask);
-            for d in inst_defs(inst).into_iter().flatten() { kill_ptr_vreg(state, &table.locs, d); }
+            for d in inst_defs(inst).into_iter().flatten() { kill_ptr_vreg(state, &table.ptr_locs, d); }
         }
-        _ => for d in inst_defs(inst).into_iter().flatten() { kill_ptr_vreg(state, &table.locs, d); },
+        _ => for d in inst_defs(inst).into_iter().flatten() { kill_ptr_vreg(state, &table.ptr_locs, d); },
     }
     false
 }

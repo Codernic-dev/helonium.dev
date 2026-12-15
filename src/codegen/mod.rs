@@ -15,6 +15,7 @@ pub mod pe;
 pub mod rt_guard;
 pub mod shared_lib;
 pub(crate) mod simd_map_match;
+pub(crate) mod simd_select_match;
 pub mod spirv;
 pub mod ui;
 pub mod wasm32;
@@ -147,11 +148,7 @@ fn emit_native_target(ir: &IrModule, target: Target, debug: bool) -> Result<Vec<
     }
 }
 
-pub fn emit_executable_with_opts(
-    ir: &IrModule,
-    target: Target,
-    debug: bool,
-) -> Result<Vec<u8>, String> {
+pub fn emit_executable_with_opts(ir: &IrModule, target: Target, debug: bool) -> Result<Vec<u8>, String> {
     emit_executable_with_mode(ir, target, debug, None)
 }
 

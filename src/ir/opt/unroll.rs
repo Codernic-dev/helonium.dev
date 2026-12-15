@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
-
 use super::cfg::inst_def;
+use super::fast_hash::FastMap;
 use crate::ir::{Inst, IrBinOp, IrFunc, VReg};
 
-fn global_def_counts(func: &IrFunc) -> HashMap<VReg, usize> {
-    let mut counts = HashMap::new();
+fn global_def_counts(func: &IrFunc) -> FastMap<VReg, usize> {
+    let mut counts = FastMap::default();
     for ins in &func.insts {
         if let Some(d) = inst_def(ins) {
             *counts.entry(d).or_insert(0) += 1;
@@ -18,7 +17,7 @@ fn global_def_counts(func: &IrFunc) -> HashMap<VReg, usize> {
 fn peephole_identities(func: &mut IrFunc) {
     if !func.insts.iter().any(|i| matches!(i, Inst::ConstInt { val: 0 | 1, .. })) { return; }
     let defs = global_def_counts(func);
-    let mut consts: HashMap<VReg, i64> = HashMap::new();
+    let mut consts: FastMap<VReg, i64> = FastMap::default();
     for inst in &func.insts {
         if let Inst::ConstInt { dst, val } = *inst {
             if defs.get(&dst).copied().unwrap_or(0) == 1 {

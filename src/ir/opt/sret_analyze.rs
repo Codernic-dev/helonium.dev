@@ -5,7 +5,6 @@ use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::{FuncSummaries, FuncSummary};
 use super::stack_alias::{build_stack_alias_info_with, count_global_defs, eff_offset, stack_root, StackAliasInfo};
 use crate::ir::{FuncId, Inst, IrBinOp, IrFunc, IrModule, VReg};
-use std::collections::HashMap;
 
 pub struct CalleeSretInfo {
     pub sret_regs: FastMap<VReg, i64>,
@@ -58,7 +57,7 @@ fn build_sret_regs(insts: &[Inst], defs: &FastMap<VReg, usize>) -> Option<(FastM
     }
     let mut regs = FastMap::default();
     regs.insert(VReg(0), 0i64);
-    while insts.iter().any(|i| step_sret_reg(i, defs, &consts, &mut regs)) {}
+    while insts.iter().fold(false, |c, i| c | step_sret_reg(i, defs, &consts, &mut regs)) {}
     Some((regs, consts))
 }
 
@@ -153,7 +152,7 @@ fn check_root_uses(
 pub fn collect_caller_plans(
     ir: &IrModule, cands: &FastMap<FuncId, CalleeSretInfo>,
 ) -> FastMap<FuncId, CallerPlan> {
-    let mut sum: FuncSummaries = HashMap::new();
+    let mut sum: FuncSummaries = FastMap::default();
     for &fid in cands.keys() {
         sum.insert(fid, FuncSummary { nocapture_args: 1, ..FuncSummary::unknown() });
     }

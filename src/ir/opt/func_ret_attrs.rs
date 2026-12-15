@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
+use super::fast_hash::FastMap;
 
 use super::cfg::{build_blocks, BasicBlock};
 use super::func_attrs::FuncSummaries;
@@ -34,9 +34,9 @@ fn push_edge(
 fn run_block(
     blk: &BasicBlock, func: &IrFunc, alias: &StackAliasInfo, summaries: &FuncSummaries,
     in_st: &RetState,
-) -> (RetState, HashMap<VReg, CondExpr>, bool, RetSummary) {
+) -> (RetState, FastMap<VReg, CondExpr>, bool, RetSummary) {
     let track_conds = blk.end > blk.start && matches!(func.insts[blk.end - 1], Inst::Branch { .. });
-    let (mut st, mut conds) = (in_st.clone(), HashMap::new());
+    let (mut st, mut conds) = (in_st.clone(), FastMap::default());
     let (mut seen_ret, mut ret) = (false, RetSummary { nonneg: true, lt_arg: u64::MAX, lt_slice_len: u64::MAX });
     for inst in &func.insts[blk.start..blk.end] {
         if let Inst::Ret { val } = *inst {

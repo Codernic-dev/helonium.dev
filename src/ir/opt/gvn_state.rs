@@ -154,30 +154,36 @@ impl GvnState {
     }
 
     pub fn kill_aliasing_mem(&mut self, base: VReg, off: i64, alias: &StackAliasInfo) {
-        self.mem.retain(|&(kb, ko), _| !ptrs_may_alias(kb, ko, base, off, alias));
-        self.cse.retain(|k, _| match k {
-            GvnKey::Load64(a, o) => !ptrs_may_alias(*a, *o as i64, base, off, alias),
-            GvnKey::LoadElem(p, _, _) => is_non_escaped_root(base, alias).is_some() || is_non_escaped_root(*p, alias).is_some(),
-            _ => true,
-        });
+        if !self.mem.is_empty() { self.mem.retain(|&(kb, ko), _| !ptrs_may_alias(kb, ko, base, off, alias)); }
+        if !self.cse.is_empty() {
+            self.cse.retain(|k, _| match k {
+                GvnKey::Load64(a, o) => !ptrs_may_alias(*a, *o as i64, base, off, alias),
+                GvnKey::LoadElem(p, _, _) => is_non_escaped_root(base, alias).is_some() || is_non_escaped_root(*p, alias).is_some(),
+                _ => true,
+            });
+        }
     }
 
     pub fn kill_opaque_mem(&mut self, alias: &StackAliasInfo) {
-        self.mem.retain(|&(kb, _), _| is_non_escaped_root(kb, alias).is_some());
-        self.cse.retain(|k, _| match k {
-            GvnKey::Load64(a, _) => is_non_escaped_root(*a, alias).is_some(),
-            GvnKey::LoadElem(_, _, _) => false,
-            _ => true,
-        });
+        if !self.mem.is_empty() { self.mem.retain(|&(kb, _), _| is_non_escaped_root(kb, alias).is_some()); }
+        if !self.cse.is_empty() {
+            self.cse.retain(|k, _| match k {
+                GvnKey::Load64(a, _) => is_non_escaped_root(*a, alias).is_some(),
+                GvnKey::LoadElem(_, _, _) => false,
+                _ => true,
+            });
+        }
     }
 
     pub fn kill_call_mem(&mut self, func: FuncId, args: &[VReg], alias: &StackAliasInfo, summaries: &FuncSummaries) {
         if !call_writes_mem(func, summaries) { return; }
-        self.mem.retain(|&(kb, _), _| !call_clobbers_addr(func, args, kb, alias, summaries));
-        self.cse.retain(|k, _| match k {
-            GvnKey::Load64(a, _) => !call_clobbers_addr(func, args, *a, alias, summaries),
-            GvnKey::LoadElem(_, _, _) => false,
-            _ => true,
-        });
+        if !self.mem.is_empty() { self.mem.retain(|&(kb, _), _| !call_clobbers_addr(func, args, kb, alias, summaries)); }
+        if !self.cse.is_empty() {
+            self.cse.retain(|k, _| match k {
+                GvnKey::Load64(a, _) => !call_clobbers_addr(func, args, *a, alias, summaries),
+                GvnKey::LoadElem(_, _, _) => false,
+                _ => true,
+            });
+        }
     }
 }

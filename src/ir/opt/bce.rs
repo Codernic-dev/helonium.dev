@@ -5,9 +5,9 @@ use super::bce_ipa::{decompose_offset, record_call_upper_bounds};
 use super::bce_range::{collect_dom_facts, dom_proves_safe, RangeCtx};
 use super::cfg::{build_blocks, inst_def, BasicBlock};
 use super::dom::build_dom_tree;
+use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::FuncSummaries;
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
-use std::collections::{HashMap, HashSet};
 
 struct WhileLoop {
     idx_var: VReg, len_var: VReg, max_offset: i64,
@@ -67,7 +67,7 @@ fn find_while_loops(facts: &FuncFacts, insts: &[Inst], blocks: &[BasicBlock]) ->
 }
 
 fn body_preserves_index(insts: &[Inst], start: usize, trap_pos: usize, loop_end: usize, idx_var: VReg) -> bool {
-    let mut early_lbls = HashSet::new();
+    let mut early_lbls = FastSet::default();
     for inst in &insts[start..trap_pos] {
         if let Inst::Label(l) = *inst { early_lbls.insert(l); }
         if inst_def(inst) == Some(idx_var) { return false; }
@@ -75,20 +75,20 @@ fn body_preserves_index(insts: &[Inst], start: usize, trap_pos: usize, loop_end:
             return false;
         }
     }
-    let (mut consts, mut adds) = (HashMap::new(), HashMap::new());
+    let (mut consts, mut adds) = (FastMap::default(), FastSet::default());
     for inst in &insts[..loop_end] { if let Inst::ConstInt { dst, val } = *inst { consts.insert(dst, val); } }
     for inst in &insts[trap_pos..loop_end] {
         match *inst {
             Inst::Jump(l) if early_lbls.contains(&l) => return false,
             Inst::Branch { then_lbl, else_lbl, .. } if early_lbls.contains(&then_lbl) || early_lbls.contains(&else_lbl) => return false,
             Inst::BinOp { op: IrBinOp::Add, dst, lhs, rhs }
-                if lhs == idx_var && consts.get(&rhs).is_some_and(|&k| k > 0 && k <= 8) => { adds.insert(dst, ()); }
+                if lhs == idx_var && consts.get(&rhs).is_some_and(|&k| k > 0 && k <= 8) => { adds.insert(dst); }
             _ => {}
         }
         if inst_def(inst) == Some(idx_var) {
             let direct = matches!(*inst, Inst::BinOp { op: IrBinOp::Add, lhs, rhs, .. }
                 if lhs == idx_var && consts.get(&rhs).is_some_and(|&k| k > 0 && k <= 8));
-            let via_mov = matches!(*inst, Inst::Mov { src, .. } if adds.contains_key(&src));
+            let via_mov = matches!(*inst, Inst::Mov { src, .. } if adds.contains(&src));
             if !direct && !via_mov { return false; }
         }
     }
@@ -105,7 +105,7 @@ fn dominates(idom: &[usize], a: usize, mut b: usize) -> bool {
 }
 
 pub fn eliminate_bounds_checks(func: &mut IrFunc) -> bool {
-    eliminate_bounds_checks_with(func, &FuncSummaries::new())
+    eliminate_bounds_checks_with(func, &FuncSummaries::default())
 }
 
 pub fn eliminate_bounds_checks_with(func: &mut IrFunc, summaries: &FuncSummaries) -> bool {
@@ -118,7 +118,7 @@ pub fn eliminate_bounds_checks_with(func: &mut IrFunc, summaries: &FuncSummaries
     let ctx = RangeCtx { facts: &facts, summaries, insts: &func.insts };
     let mut to_rewrite = Vec::<(usize, LabelId)>::new();
     for (b_idx, blk) in blocks.iter().enumerate() {
-        let mut checked = HashSet::<(VReg, VReg)>::new();
+        let mut checked = FastSet::<(VReg, VReg)>::default();
         let mut blk_df = dom_facts[b_idx].clone();
         for p in blk.start..blk.end {
             if let Some(tm) = match_bounds_trap(&facts, &func.insts, p) {

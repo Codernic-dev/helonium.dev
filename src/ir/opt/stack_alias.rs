@@ -113,7 +113,7 @@ fn mark_escaped_inst(
 }
 
 pub fn build_stack_alias_info(insts: &[Inst], defs: &FastMap<VReg, usize>) -> StackAliasInfo {
-    build_stack_alias_info_with(insts, defs, &FuncSummaries::new())
+    build_stack_alias_info_with(insts, defs, &FuncSummaries::default())
 }
 
 pub fn build_stack_alias_info_with(
@@ -131,8 +131,8 @@ pub fn build_stack_alias_info_with(
         }
     }
     if !stack_regs.is_empty() {
-        while insts.iter().any(|i| try_propagate_reg(i, defs, &consts, &mut stack_regs)) {}
-        while insts.iter().any(|i| try_propagate_dyn_reg(i, defs, &stack_regs, &mut dyn_stack_regs)) {}
+        while insts.iter().fold(false, |c, i| c | try_propagate_reg(i, defs, &consts, &mut stack_regs)) {}
+        while insts.iter().fold(false, |c, i| c | try_propagate_dyn_reg(i, defs, &stack_regs, &mut dyn_stack_regs)) {}
         let mut uses = Vec::new();
         for inst in insts {
             mark_escaped_inst(inst, &stack_regs, &dyn_stack_regs, summaries, &mut escaped_bases, &mut uses);
@@ -163,17 +163,10 @@ pub fn canon_stack_addr(addr: VReg, offset: i64, info: &StackAliasInfo) -> Optio
 pub fn ptrs_may_alias(a1: VReg, o1: i64, a2: VReg, o2: i64, info: &StackAliasInfo) -> bool {
     if a1 == a2 { return (o1 - o2).abs() < 8; }
     if let (Some(&(r1, c1)), Some(&(r2, c2))) = (info.stack_regs.get(&a1), info.stack_regs.get(&a2)) {
-        if r1 == r2 {
-            return ((c1 as i64 + o1) - (c2 as i64 + o2)).abs() < 8;
-        }
+        if r1 == r2 { return ((c1 as i64 + o1) - (c2 as i64 + o2)).abs() < 8; }
     }
-    if let (Some(r1), Some(r2)) = (stack_root(a1, info), stack_root(a2, info)) {
-        return r1 == r2;
-    }
-    if is_non_escaped_root(a1, info).is_some() || is_non_escaped_root(a2, info).is_some() {
-        return false;
-    }
-    true
+    if let (Some(r1), Some(r2)) = (stack_root(a1, info), stack_root(a2, info)) { return r1 == r2; }
+    !(is_non_escaped_root(a1, info).is_some() || is_non_escaped_root(a2, info).is_some())
 }
 
 pub fn call_passes_stack_root(args: &[VReg], root: u32, info: &StackAliasInfo) -> bool {

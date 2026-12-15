@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{inst_def, rewrite_uses};
+use super::fast_hash::FastSet;
 use crate::ir::{FuncId, Inst, IrFunc, IrModule, LabelId, VReg};
-use std::collections::HashSet;
 
-fn collect_spawn_targets(ir: &IrModule) -> HashSet<FuncId> {
-    let mut set = HashSet::new();
+fn collect_spawn_targets(ir: &IrModule) -> FastSet<FuncId> {
+    let mut set = FastSet::default();
     for f in &ir.funcs {
         for inst in &f.insts {
             if let Inst::Spawn { func, .. } | Inst::LoadFuncAddr { func, .. } = inst { set.insert(*func); }
@@ -14,7 +14,7 @@ fn collect_spawn_targets(ir: &IrModule) -> HashSet<FuncId> {
     set
 }
 
-fn callee_eligible(caller: &IrFunc, callee: &IrFunc, arg_len: usize, spawns: &HashSet<FuncId>) -> bool {
+fn callee_eligible(caller: &IrFunc, callee: &IrFunc, arg_len: usize, spawns: &FastSet<FuncId>) -> bool {
     if callee.id == caller.id || callee.is_main || spawns.contains(&callee.id) { return false; }
     if callee.insts.is_empty() || callee.insts.len() > 28 { return false; }
     if callee.param_count as usize != arg_len { return false; }
@@ -81,7 +81,7 @@ fn clone_func(f: &IrFunc) -> IrFunc {
     }
 }
 
-fn has_eligible_call(caller: &IrFunc, snapshot: &[Option<IrFunc>], spawns: &HashSet<FuncId>) -> bool {
+fn has_eligible_call(caller: &IrFunc, snapshot: &[Option<IrFunc>], spawns: &FastSet<FuncId>) -> bool {
     caller.insts.iter().any(|inst| {
         if let Inst::Call { func, args, .. } = inst {
             if let Some(Some(callee)) = snapshot.get(func.0 as usize) {

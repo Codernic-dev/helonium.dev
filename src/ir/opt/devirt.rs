@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
-
 use super::cfg::inst_def;
+use super::fast_hash::FastMap;
 use crate::ir::{Inst, IrBinOp, IrFunc, VReg};
 
 pub fn run_devirt(func: &mut IrFunc) {
     if !func.insts.iter().any(|i| matches!(i, Inst::Branch { .. })) { return; }
-    let mut consts: HashMap<VReg, i64> = HashMap::new();
-    let mut slot_tag: HashMap<(VReg, i32), i64> = HashMap::new();
+    let mut consts: FastMap<VReg, i64> = FastMap::default();
+    let mut slot_tag: FastMap<(VReg, i32), i64> = FastMap::default();
     for inst in &mut func.insts {
         match *inst {
             Inst::ConstInt { dst, val } => { consts.insert(dst, val); }

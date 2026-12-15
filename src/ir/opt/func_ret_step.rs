@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
+use super::fast_hash::FastMap;
 
 use super::cfg::{inst_def, mutates_memory};
 use super::func_attrs::FuncSummaries;
@@ -31,7 +31,7 @@ fn step_cast(st: &RetState, src: VReg, kind: ScalarKind) -> Iv {
 }
 
 fn record_binop_cond(
-    op: IrBinOp, dst: VReg, lhs: VReg, rhs: VReg, conds: Option<&mut HashMap<VReg, CondExpr>>,
+    op: IrBinOp, dst: VReg, lhs: VReg, rhs: VReg, conds: Option<&mut FastMap<VReg, CondExpr>>,
 ) {
     let Some(conds) = conds else { return; };
     match op {
@@ -79,7 +79,7 @@ fn step_mem_inst(inst: &Inst, alias: &StackAliasInfo, st: &mut RetState) -> bool
     }
 }
 
-fn step_mov_cast_unop(inst: &Inst, st: &mut RetState, conds: Option<&mut HashMap<VReg, CondExpr>>) -> bool {
+fn step_mov_cast_unop(inst: &Inst, st: &mut RetState, conds: Option<&mut FastMap<VReg, CondExpr>>) -> bool {
     match *inst {
         Inst::ConstInt { dst, val } => { st.set(dst, Iv::exact(val)); st.set_sym(dst, SymInfo::default()); }
         Inst::Mov { dst, src } => {
@@ -108,7 +108,7 @@ fn step_mov_cast_unop(inst: &Inst, st: &mut RetState, conds: Option<&mut HashMap
 
 pub(super) fn step_inst(
     inst: &Inst, alias: &StackAliasInfo, summaries: &FuncSummaries,
-    st: &mut RetState, mut conds: Option<&mut HashMap<VReg, CondExpr>>,
+    st: &mut RetState, mut conds: Option<&mut FastMap<VReg, CondExpr>>,
 ) {
     if let Some(d) = inst_def(inst) {
         if let Some(c) = conds.as_deref_mut() {

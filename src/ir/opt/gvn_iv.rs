@@ -140,7 +140,7 @@ fn join_entry_state(
     st
 }
 
-pub fn run_gvn_iv(func: &mut IrFunc) { run_gvn_iv_with(func, &FuncSummaries::new()); }
+pub fn run_gvn_iv(func: &mut IrFunc) { run_gvn_iv_with(func, &FuncSummaries::default()); }
 pub fn run_gvn_iv_with(func: &mut IrFunc, summaries: &FuncSummaries) { let _ = run_gvn_iv_tracked(func, summaries); }
 
 pub(super) fn run_gvn_iv_tracked(func: &mut IrFunc, summaries: &FuncSummaries) -> bool {

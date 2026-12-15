@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{HashMap, HashSet};
-
 use super::cfg::inst_def;
+use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::{call_returns_nonneg, call_writes_mem, FuncSummaries};
 use super::func_ret_domain::{is_nonneg_rt_op, is_slice_param};
 use crate::ir::{Inst, IrBinOp, IrFunc, IrUnOp, ScalarKind, VReg};
@@ -56,18 +55,18 @@ pub(super) fn same_len(
 
 pub(super) struct FuncFacts {
     pub param_count: u32,
-    pub def_counts: HashMap<VReg, u32>,
-    pub def_pos: HashMap<VReg, usize>,
-    pub consts: HashMap<VReg, i64>,
-    pub nonneg_regs: HashSet<VReg>,
-    pub len_origins: HashMap<VReg, LenOrigin>,
-    pub slice_origins: HashMap<VReg, LenOrigin>,
-    pub slot_addrs: HashMap<u32, HashSet<VReg>>,
+    pub def_counts: FastMap<VReg, u32>,
+    pub def_pos: FastMap<VReg, usize>,
+    pub consts: FastMap<VReg, i64>,
+    pub nonneg_regs: FastSet<VReg>,
+    pub len_origins: FastMap<VReg, LenOrigin>,
+    pub slice_origins: FastMap<VReg, LenOrigin>,
+    pub slot_addrs: FastMap<u32, FastSet<VReg>>,
 }
 
 fn inst_proves_nonneg(
     inst: &Inst, func: &IrFunc, facts: &FuncFacts, summaries: &FuncSummaries,
-    nonneg: &HashSet<VReg>,
+    nonneg: &FastSet<VReg>,
 ) -> bool {
     match *inst {
         Inst::ConstInt { val, .. } => val >= 0,
@@ -88,8 +87,8 @@ fn inst_proves_nonneg(
     }
 }
 
-fn seed_single_defs(func: &IrFunc, summaries: &FuncSummaries, facts: &mut FuncFacts) -> HashMap<VReg, u32> {
-    let mut stack_offs = HashMap::new();
+fn seed_single_defs(func: &IrFunc, summaries: &FuncSummaries, facts: &mut FuncFacts) -> FastMap<VReg, u32> {
+    let mut stack_offs = FastMap::default();
     for k in 0..func.param_count {
         if is_slice_param(func, VReg(k)) { facts.slice_origins.insert(VReg(k), LenOrigin::Param(k)); }
     }
@@ -111,7 +110,7 @@ fn seed_single_defs(func: &IrFunc, summaries: &FuncSummaries, facts: &mut FuncFa
 }
 
 fn propagate_origins(
-    func: &IrFunc, facts: &mut FuncFacts, stack_offs: &HashMap<VReg, u32>, unique_len_stores: &HashMap<u32, VReg>,
+    func: &IrFunc, facts: &mut FuncFacts, stack_offs: &FastMap<VReg, u32>, unique_len_stores: &FastMap<u32, VReg>,
 ) -> bool {
     let mut changed = false;
     for (&slot, &src) in unique_len_stores {
@@ -141,19 +140,19 @@ fn propagate_origins(
 }
 
 pub(super) fn analyze_func(func: &IrFunc, summaries: &FuncSummaries) -> FuncFacts {
-    let (mut def_counts, mut def_pos) = (HashMap::new(), HashMap::new());
-    let mut slot_addrs: HashMap<u32, HashSet<VReg>> = HashMap::new();
+    let (mut def_counts, mut def_pos) = (FastMap::default(), FastMap::default());
+    let mut slot_addrs: FastMap<u32, FastSet<VReg>> = FastMap::default();
     for (pos, inst) in func.insts.iter().enumerate() {
         if let Some(d) = inst_def(inst) { *def_counts.entry(d).or_insert(0) += 1; def_pos.insert(d, pos); }
         if let Inst::StackAddr { dst, byte_offset } = *inst { slot_addrs.entry(byte_offset).or_default().insert(dst); }
     }
     let mut facts = FuncFacts {
         param_count: func.param_count, def_counts, def_pos,
-        consts: HashMap::new(), nonneg_regs: HashSet::new(),
-        len_origins: HashMap::new(), slice_origins: HashMap::new(), slot_addrs,
+        consts: FastMap::default(), nonneg_regs: FastSet::default(),
+        len_origins: FastMap::default(), slice_origins: FastMap::default(), slot_addrs,
     };
     let stack_offs = seed_single_defs(func, summaries, &mut facts);
-    let mut store8_cnt: HashMap<u32, (usize, VReg)> = HashMap::new();
+    let mut store8_cnt: FastMap<u32, (usize, VReg)> = FastMap::default();
     for inst in &func.insts {
         if let Inst::Store64 { src, addr, offset } = *inst {
             if let Some(&slot) = stack_offs.get(&addr) {
@@ -162,7 +161,7 @@ pub(super) fn analyze_func(func: &IrFunc, summaries: &FuncSummaries) -> FuncFact
             }
         }
     }
-    let unique_len_stores: HashMap<u32, VReg> = store8_cnt.into_iter().filter(|&(_, (c, _))| c == 1).map(|(k, (_, s))| (k, s)).collect();
+    let unique_len_stores: FastMap<u32, VReg> = store8_cnt.into_iter().filter(|&(_, (c, _))| c == 1).map(|(k, (_, s))| (k, s)).collect();
     for _ in 0..6 {
         let mut changed = propagate_origins(func, &mut facts, &stack_offs, &unique_len_stores);
         for inst in &func.insts {

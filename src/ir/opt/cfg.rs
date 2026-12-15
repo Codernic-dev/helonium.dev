@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::fast_hash::FastMap;
+use super::fast_hash::{FastMap, FastSet};
 use crate::ir::{Inst, IrFunc, IrSimdOp, LabelId, VReg};
-use std::collections::HashSet;
 
 pub fn inst_def(inst: &Inst) -> Option<VReg> {
     match inst {
@@ -41,9 +40,7 @@ pub fn push_uses(inst: &Inst, out: &mut Vec<VReg>) {
         Inst::PrintStr { ptr, len, .. } => { out.push(*ptr); out.push(*len); }
         Inst::Ret { val } => { if let Some(v) = val { out.push(*v); } }
         Inst::RetPair { v0, v1 } => { out.push(*v0); out.push(*v1); }
-        Inst::Call { args, .. } | Inst::CallPair { args, .. } | Inst::SimdOp { args, .. } => {
-            out.extend_from_slice(args);
-        }
+        Inst::Call { args, .. } | Inst::CallPair { args, .. } | Inst::SimdOp { args, .. } => out.extend_from_slice(args),
         Inst::CallIndirect { fn_ptr, args, .. } => { out.push(*fn_ptr); out.extend_from_slice(args); }
         Inst::Spawn { flat_args, .. } => out.extend_from_slice(flat_args),
         Inst::RtCall { args, ret_slots, dst, .. } => {
@@ -72,9 +69,7 @@ pub fn rewrite_uses(inst: &mut Inst, mut map_fn: impl FnMut(VReg) -> VReg) {
         Inst::PrintStr { ptr, len, .. } => { m(ptr); m(len); }
         Inst::Ret { val: Some(v) } => m(v),
         Inst::RetPair { v0, v1 } => { m(v0); m(v1); }
-        Inst::Call { args, .. } | Inst::CallPair { args, .. } | Inst::SimdOp { args, .. } => {
-            args.iter_mut().for_each(m);
-        }
+        Inst::Call { args, .. } | Inst::CallPair { args, .. } | Inst::SimdOp { args, .. } => args.iter_mut().for_each(m),
         Inst::CallIndirect { fn_ptr, args, .. } => { m(fn_ptr); args.iter_mut().for_each(m); }
         Inst::Spawn { flat_args, .. } => flat_args.iter_mut().for_each(m),
         Inst::RtCall { args, ret_slots, dst, .. } => {
@@ -172,9 +167,9 @@ fn link_blocks(blocks: &mut [BasicBlock], insts: &[Inst], lpos: &FastMap<LabelId
     }
 }
 
-pub fn compute_liveness(func: &IrFunc, blocks: &[BasicBlock]) -> (Vec<HashSet<u32>>, Vec<HashSet<u32>>) {
+pub fn compute_liveness(func: &IrFunc, blocks: &[BasicBlock]) -> (Vec<FastSet<u32>>, Vec<FastSet<u32>>) {
     let nb = blocks.len();
-    let (mut u, mut d) = (vec![HashSet::new(); nb], vec![HashSet::new(); nb]);
+    let (mut u, mut d) = (vec![FastSet::default(); nb], vec![FastSet::default(); nb]);
     let mut uses = Vec::new();
     for (bi, blk) in blocks.iter().enumerate() {
         for inst in &func.insts[blk.start..blk.end] {
@@ -184,12 +179,12 @@ pub fn compute_liveness(func: &IrFunc, blocks: &[BasicBlock]) -> (Vec<HashSet<u3
             for dv in inst_defs(inst).into_iter().flatten() { d[bi].insert(dv.0); }
         }
     }
-    let (mut lin, mut lout) = (vec![HashSet::new(); nb], vec![HashSet::new(); nb]);
+    let (mut lin, mut lout) = (vec![FastSet::default(); nb], vec![FastSet::default(); nb]);
     let mut changed = true;
     while changed {
         changed = false;
         for bi in (0..nb).rev() {
-            let mut out = HashSet::new();
+            let mut out = FastSet::default();
             for &s in &blocks[bi].succs { out.extend(&lin[s]); }
             let mut ins = u[bi].clone();
             for v in &out { if !d[bi].contains(v) { ins.insert(*v); } }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
+use super::fast_hash::FastMap;
 
 use crate::ir::{IrBinOp, IrFunc, IrParamKind, RtOp, VReg};
 
@@ -99,12 +99,12 @@ impl SymInfo {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct RetState {
-    pub ivs: HashMap<VReg, Iv>,
-    pub slots: HashMap<(u32, i64), Iv>,
-    pub syms: HashMap<VReg, SymInfo>,
-    pub slot_syms: HashMap<(u32, i64), SymInfo>,
-    pub param_lo: HashMap<u32, i64>,
-    pub slice_len_lo: HashMap<u32, i64>,
+    pub ivs: FastMap<VReg, Iv>,
+    pub slots: FastMap<(u32, i64), Iv>,
+    pub syms: FastMap<VReg, SymInfo>,
+    pub slot_syms: FastMap<(u32, i64), SymInfo>,
+    pub param_lo: FastMap<u32, i64>,
+    pub slice_len_lo: FastMap<u32, i64>,
 }
 
 impl RetState {
@@ -135,7 +135,7 @@ impl RetState {
         Self::bump_lo(&mut self.param_lo, s.eq_params, iv.lo);
         Self::bump_lo(&mut self.slice_len_lo, s.eq_slice_len, iv.lo);
     }
-    fn bump_lo(map: &mut HashMap<u32, i64>, mut mask: u64, lo: i64) {
+    fn bump_lo(map: &mut FastMap<u32, i64>, mut mask: u64, lo: i64) {
         while mask != 0 {
             let k = mask.trailing_zeros();
             mask &= mask - 1;
@@ -180,7 +180,7 @@ fn invert_cmp(op: IrBinOp) -> IrBinOp {
 }
 
 pub(super) fn refine_edge(
-    st: &mut RetState, cond: VReg, truth: bool, conds: &HashMap<VReg, CondExpr>, depth: u8,
+    st: &mut RetState, cond: VReg, truth: bool, conds: &FastMap<VReg, CondExpr>, depth: u8,
 ) -> bool {
     if depth > 4 { return true; }
     let Some(&ce) = conds.get(&cond) else { return true; };

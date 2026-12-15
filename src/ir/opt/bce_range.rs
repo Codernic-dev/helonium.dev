@@ -4,15 +4,15 @@ use super::bce_facts::{same_len, FuncFacts, LenOrigin};
 use super::bce_ipa::{decompose_offset, is_immutable, record_call_upper_bounds, slice_ub_proves_safe, TrapQuery};
 use super::cfg::BasicBlock;
 use super::dom::DomTree;
+use super::fast_hash::FastMap;
 use super::func_attrs::FuncSummaries;
 use crate::ir::{Inst, IrBinOp, IrUnOp, VReg};
-use std::collections::HashMap;
 
 #[derive(Clone, Default)]
 pub(super) struct DomFacts {
-    pub lower_bounds: HashMap<VReg, i64>,
-    pub upper_bounds: HashMap<(VReg, VReg), (i64, usize)>,
-    pub slice_upper_bounds: HashMap<(VReg, LenOrigin), (i64, usize)>,
+    pub lower_bounds: FastMap<VReg, i64>,
+    pub upper_bounds: FastMap<(VReg, VReg), (i64, usize)>,
+    pub slice_upper_bounds: FastMap<(VReg, LenOrigin), (i64, usize)>,
 }
 
 fn is_bool_cmp(facts: &FuncFacts, insts: &[Inst], v: VReg) -> bool {

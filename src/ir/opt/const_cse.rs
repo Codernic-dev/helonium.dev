@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{build_blocks, inst_def, mutates_memory, rewrite_uses};
+use super::fast_hash::FastMap;
 use crate::ir::{Inst, IrBinOp, IrFunc, IrUnOp, ScalarKind, VReg};
-use std::collections::HashMap;
 
 #[derive(Hash, PartialEq, Eq, Clone)]
 enum CseKey {
@@ -15,32 +15,31 @@ enum CseKey {
 }
 
 struct BlockState {
-    consts: HashMap<VReg, i64>,
-    copies: HashMap<VReg, VReg>,
-    cse: HashMap<CseKey, VReg>,
-    mem: HashMap<(VReg, i32), VReg>,
+    consts: FastMap<VReg, i64>,
+    copies: FastMap<VReg, VReg>,
+    cse: FastMap<CseKey, VReg>,
+    mem: FastMap<(VReg, i32), VReg>,
 }
 
 impl BlockState {
-    fn new() -> Self {
-        Self { consts: HashMap::new(), copies: HashMap::new(), cse: HashMap::new(), mem: HashMap::new() }
-    }
+    fn new() -> Self { Self { consts: FastMap::default(), copies: FastMap::default(), cse: FastMap::default(), mem: FastMap::default() } }
 
     fn resolve(&self, mut v: VReg) -> VReg {
+        if self.copies.is_empty() { return v; }
         for _ in 0..8 { if let Some(&c) = self.copies.get(&v) { v = c; } else { break; } }
         v
     }
 
     fn kill_vreg(&mut self, v: VReg) {
         self.consts.remove(&v);
-        self.copies.retain(|&k, &mut target| k != v && target != v);
-        self.cse.retain(|k, &mut dst| dst != v && !key_uses(k, v));
-        self.mem.retain(|&(a, _), &mut val| a != v && val != v);
+        if !self.copies.is_empty() { self.copies.retain(|&k, &mut target| k != v && target != v); }
+        if !self.cse.is_empty() { self.cse.retain(|k, &mut dst| dst != v && !key_uses(k, v)); }
+        if !self.mem.is_empty() { self.mem.retain(|&(a, _), &mut val| a != v && val != v); }
     }
 
     fn kill_memory(&mut self) {
         self.mem.clear();
-        self.cse.retain(|k, _| !matches!(k, CseKey::Load64(_, _) | CseKey::LoadElem(_, _, _)));
+        if !self.cse.is_empty() { self.cse.retain(|k, _| !matches!(k, CseKey::Load64(_, _) | CseKey::LoadElem(_, _, _))); }
     }
 }
 

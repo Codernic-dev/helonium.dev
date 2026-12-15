@@ -72,7 +72,9 @@ fn dse_block_backward(
                 let ds = inst_defs(&insts[i]);
                 overwritten.retain(|&(sa, _)| !ds.contains(&Some(sa)) && is_non_escaped(sa, mem));
             }
-            _ => for d in inst_defs(&insts[i]).into_iter().flatten() { overwritten.retain(|&(sa, _)| sa != d); },
+            _ => if !overwritten.is_empty() {
+                for d in inst_defs(&insts[i]).into_iter().flatten() { overwritten.retain(|&(sa, _)| sa != d); }
+            },
         }
     }
 }
@@ -113,13 +115,15 @@ fn dse_block_forward(
                 let ds = inst_defs(inst);
                 known.retain(|&(ka, _), &mut v| !ds.contains(&Some(ka)) && !ds.contains(&Some(v)) && is_non_escaped(ka, mem));
             }
-            _ => for d in inst_defs(inst).into_iter().flatten() { known.retain(|&(ka, _), &mut v| ka != d && v != d); },
+            _ => if !known.is_empty() {
+                for d in inst_defs(inst).into_iter().flatten() { known.retain(|&(ka, _), &mut v| ka != d && v != d); }
+            },
         }
     }
 }
 
 pub fn eliminate_dead_stores(func: &mut IrFunc) {
-    eliminate_dead_stores_with(func, &FuncSummaries::new());
+    eliminate_dead_stores_with(func, &FuncSummaries::default());
 }
 
 pub fn eliminate_dead_stores_with(func: &mut IrFunc, summaries: &FuncSummaries) {

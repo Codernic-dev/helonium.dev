@@ -3,7 +3,7 @@
 use super::cfg::{inst_def, inst_defs, push_uses};
 use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::{call_is_pure, FuncSummaries};
-use super::licm_mem::{build_func_mem_info_with, is_hoistable_load, summarize_loop_mem, FuncMemInfo};
+use super::licm_mem::{build_func_mem_info_with, first_unsafe_ctrl_pos, is_hoistable_load_at, summarize_loop_mem, FuncMemInfo};
 use super::stack_alias::StackAliasInfo;
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
 
@@ -61,14 +61,17 @@ fn collect_invariant_indices(
         push_uses(ins, &mut uses);
         seen_uses.extend(uses.iter().copied());
     }
+    let unsafe_from = if slice.iter().any(|i| matches!(i, Inst::Load64 { .. } | Inst::LoadElem { .. })) {
+        first_unsafe_ctrl_pos(slice)
+    } else { 0 };
     let mut hoisted = vec![false; slice.len()];
     loop {
         let mut changed = false;
         for (idx, ins) in slice.iter().enumerate() {
             if idx == 0 || hoisted[idx] || used_before[idx] { continue; }
-            if !is_hoistable_pure(ins, summaries) && !is_hoistable_load(ins, idx, slice, mem, &lmem, summaries) {
-                continue;
-            }
+            if !is_hoistable_pure(ins, summaries)
+                && (idx > unsafe_from || !is_hoistable_load_at(ins, mem, &lmem, summaries))
+            { continue; }
             let Some(d) = inst_def(ins) else { continue; };
             if global_defs.get(&d).copied().unwrap_or(0) != 1 { continue; }
             uses.clear();
@@ -148,7 +151,7 @@ fn hoist_loop(
 }
 
 pub fn run_licm(func: &mut IrFunc) {
-    run_licm_with(func, &FuncSummaries::new());
+    run_licm_with(func, &FuncSummaries::default());
 }
 
 pub fn run_licm_with(func: &mut IrFunc, summaries: &FuncSummaries) {

@@ -152,6 +152,7 @@ fn try_emit_simd_other_x64(
         .or_else(|| super::loop_simd_fp_x64::try_emit_simd_f64_x64(f, cand, st, ctx, opt))
         .or_else(|| super::loop_simd_f32_x64::try_emit_simd_f32_x64(f, cand, st, ctx, opt))
         .or_else(|| super::loop_simd_map_x64::try_emit_simd_map_x64(f, cand, st, ctx, opt))
+        .or_else(|| super::loop_simd_select_x64::try_emit_simd_select_x64(f, cand, consts, st, ctx, opt))
 }
 
 pub(super) fn try_emit_simd_reduce_x64(

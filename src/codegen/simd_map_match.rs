@@ -14,13 +14,9 @@ pub enum SimdMapKind {
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SimdMapOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    BitAnd,
-    BitOr,
-    BitXor,
+    Add, Sub, Mul, Div,
+    BitAnd, BitOr, BitXor,
+    Shl, Shr,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -52,6 +48,8 @@ fn map_bin_op(op: IrBinOp) -> Option<SimdMapOp> {
         IrBinOp::BitAnd => Some(SimdMapOp::BitAnd),
         IrBinOp::BitOr => Some(SimdMapOp::BitOr),
         IrBinOp::BitXor => Some(SimdMapOp::BitXor),
+        IrBinOp::Shl => Some(SimdMapOp::Shl),
+        IrBinOp::Shr => Some(SimdMapOp::Shr),
         _ => None,
     }
 }

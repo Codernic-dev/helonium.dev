@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{HashMap, HashSet};
+use super::fast_hash::{FastMap, FastSet};
 
 use super::cfg::mutates_memory;
 use super::func_param_attrs::scan_param_uses;
@@ -29,7 +29,7 @@ impl FuncSummary {
     }
 }
 
-pub type FuncSummaries = HashMap<FuncId, FuncSummary>;
+pub type FuncSummaries = FastMap<FuncId, FuncSummary>;
 
 struct LocalEffects {
     writes_non_local: bool,
@@ -140,10 +140,10 @@ pub(super) enum RetMode { None, Called, All }
 
 pub(super) fn summarize_module_with(ir: &IrModule, ret_mode: RetMode) -> FuncSummaries {
     let effects: Vec<(FuncId, LocalEffects)> = ir.funcs.iter().map(|f| (f.id, scan_local_effects(f))).collect();
-    let called: HashSet<FuncId> = if ret_mode == RetMode::Called {
+    let called: FastSet<FuncId> = if ret_mode == RetMode::Called {
         effects.iter().flat_map(|(_, e)| e.callees.iter().copied()).collect()
-    } else { HashSet::new() };
-    let mut summaries: FuncSummaries = HashMap::with_capacity(effects.len());
+    } else { FastSet::default() };
+    let mut summaries: FuncSummaries = FastMap::with_capacity_and_hasher(effects.len(), Default::default());
     for (func, (id, eff)) in ir.funcs.iter().zip(&effects) {
         let want_ret = eff.has_ret_val && (ret_mode == RetMode::All || (ret_mode == RetMode::Called && called.contains(id)));
         let (returns_lt_arg, returns_lt_slice_len) = if want_ret { init_ret_masks(func) } else { (0, 0) };

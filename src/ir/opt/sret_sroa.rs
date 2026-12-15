@@ -8,7 +8,6 @@ use super::sret_analyze::{
 };
 use super::stack_alias::{build_stack_alias_info_with, count_global_defs, eff_offset, stack_root};
 use crate::ir::{FuncId, Inst, IrFunc, IrModule, VReg};
-use std::collections::HashMap;
 
 fn is_written_in_entry(insts: &[Inst], target_eff: u32, sret_regs: &FastMap<VReg, i64>) -> bool {
     for inst in insts {
@@ -89,7 +88,7 @@ fn rewrite_const_loads(
     ir: &mut IrModule, plans: &FastMap<FuncId, CallerPlan>, cands: &FastMap<FuncId, CalleeSretInfo>,
 ) {
     if plans.values().all(|p| p.const_offs.is_empty()) { return; }
-    let mut sum: FuncSummaries = HashMap::new();
+    let mut sum: FuncSummaries = FastMap::default();
     for &fid in cands.keys() {
         sum.insert(fid, FuncSummary { nocapture_args: 1, ..FuncSummary::unknown() });
     }

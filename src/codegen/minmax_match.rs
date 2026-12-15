@@ -189,4 +189,5 @@ pub(crate) fn is_straight_or_minmax(
         | Inst::LoadElem { .. } | Inst::StoreElem { .. } | Inst::SimdOp { .. })
         && inst_def(i) != Some(iv) && inst_def(i) != Some(limit));
     ok || match_minmax_core(f, hdr_idx, body_start, iv_step_start, iv, limit).is_some()
+        || crate::codegen::simd_select_match::match_simd_select_loop(f, body_start, iv_step_start, iv, limit).is_some()
 }

@@ -151,7 +151,7 @@ fn mark_live_vregs(func: &IrFunc, max_v: usize, summaries: &FuncSummaries) -> (V
 }
 
 pub fn eliminate_dead_insts(func: &mut IrFunc) {
-    eliminate_dead_insts_with(func, &FuncSummaries::new());
+    eliminate_dead_insts_with(func, &FuncSummaries::default());
 }
 
 pub fn eliminate_dead_insts_with(func: &mut IrFunc, summaries: &FuncSummaries) {
