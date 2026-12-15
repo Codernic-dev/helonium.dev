@@ -108,31 +108,41 @@ pub fn eliminate_bounds_checks(func: &mut IrFunc) -> bool {
     eliminate_bounds_checks_with(func, &FuncSummaries::default())
 }
 
+fn loop_proves_safe(
+    ctx: RangeCtx<'_>, func: &IrFunc, dom: &super::dom::DomTree, loops: &mut Option<Vec<WhileLoop>>,
+    blocks: &[BasicBlock], b_idx: usize, trap_pos: usize, base: VReg, k: i64, len: VReg,
+) -> bool {
+    let blk = &blocks[b_idx];
+    let ls = loops.get_or_insert_with(|| find_while_loops(ctx.facts, ctx.insts, blocks));
+    ls.iter().any(|lp| {
+        dominates(&dom.idom, lp.body_blk, b_idx) && blk.start >= lp.body_start && blk.end <= lp.lend
+            && base == lp.idx_var && k >= 0 && k <= lp.max_offset
+            && same_len(ctx.facts, ctx.summaries, ctx.insts, len, lp.len_var, lp.check_start, lp.lend)
+            && is_nonneg_before_loop(ctx.facts, ctx.summaries, func, lp.idx_var, lp.lstart, lp.lend)
+            && body_preserves_index(ctx.insts, lp.body_start, trap_pos, lp.lend, lp.idx_var)
+    })
+}
+
 pub fn eliminate_bounds_checks_with(func: &mut IrFunc, summaries: &FuncSummaries) -> bool {
     if !func.insts.iter().any(|i| matches!(i, Inst::Exit { .. })) { return false; }
     let facts = analyze_func(func, summaries);
     let blocks = build_blocks(&func.insts);
     let dom = build_dom_tree(&blocks);
-    let dom_facts = collect_dom_facts(&facts, summaries, &func.insts, &blocks, &dom);
-    let loops = find_while_loops(&facts, &func.insts, &blocks);
+    let mut dom_facts = collect_dom_facts(&facts, summaries, &func.insts, &blocks, &dom);
+    let mut loops: Option<Vec<WhileLoop>> = None;
     let ctx = RangeCtx { facts: &facts, summaries, insts: &func.insts };
     let mut to_rewrite = Vec::<(usize, LabelId)>::new();
     for (b_idx, blk) in blocks.iter().enumerate() {
+        if !(blk.start..blk.end).any(|p| match_bounds_trap(&facts, &func.insts, p).is_some()) { continue; }
         let mut checked = FastSet::<(VReg, VReg)>::default();
-        let mut blk_df = dom_facts[b_idx].clone();
+        let mut blk_df = std::mem::take(&mut dom_facts[b_idx]);
         for p in blk.start..blk.end {
             if let Some(tm) = match_bounds_trap(&facts, &func.insts, p) {
                 let (base, k, _) = decompose_offset(&facts, &func.insts, tm.idx);
-                let hit_checked = k == 0 && checked.contains(&(base, tm.len));
-                let hit_dom = dom_proves_safe(ctx, &blk_df, tm.idx, tm.len, p);
-                let hit_loop = loops.iter().any(|lp| {
-                    dominates(&dom.idom, lp.body_blk, b_idx) && blk.start >= lp.body_start && blk.end <= lp.lend
-                        && base == lp.idx_var && k >= 0 && k <= lp.max_offset
-                        && same_len(&facts, summaries, &func.insts, tm.len, lp.len_var, lp.check_start, lp.lend)
-                        && is_nonneg_before_loop(&facts, summaries, func, lp.idx_var, lp.lstart, lp.lend)
-                        && body_preserves_index(&func.insts, lp.body_start, p, lp.lend, lp.idx_var)
-                });
-                if hit_checked || hit_dom || hit_loop { to_rewrite.push((tm.branch_pos, tm.ok_lbl)); }
+                let safe = (k == 0 && checked.contains(&(base, tm.len)))
+                    || dom_proves_safe(ctx, &blk_df, tm.idx, tm.len, p)
+                    || loop_proves_safe(ctx, func, &dom, &mut loops, &blocks, b_idx, p, base, k, tm.len);
+                if safe { to_rewrite.push((tm.branch_pos, tm.ok_lbl)); }
                 else if k == 0 { checked.insert((base, tm.len)); }
             } else {
                 record_call_upper_bounds(ctx, p, &mut blk_df);

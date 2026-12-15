@@ -4,7 +4,7 @@ use super::cfg::{inst_def, inst_defs, push_uses};
 use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::{call_is_pure, FuncSummaries};
 use super::licm_mem::{build_func_mem_info_with, first_unsafe_ctrl_pos, is_hoistable_load_at, summarize_loop_mem, FuncMemInfo};
-use super::stack_alias::StackAliasInfo;
+use super::stack_alias::{count_global_defs, StackAliasInfo};
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
 
 fn is_hoistable_pure(inst: &Inst, summaries: &FuncSummaries) -> bool {
@@ -49,7 +49,7 @@ fn has_inner_label(slice: &[Inst], target: LabelId) -> bool {
 }
 
 fn collect_invariant_indices(
-    slice: &[Inst], global_defs: &FastMap<VReg, usize>, mem: &FuncMemInfo, summaries: &FuncSummaries,
+    slice: &[Inst], global_defs: &[u32], mem: &FuncMemInfo, summaries: &FuncSummaries,
 ) -> Vec<usize> {
     let lmem = summarize_loop_mem(slice, summaries);
     let (mut def_counts, mut seen_uses) = (FastMap::<VReg, u32>::default(), FastSet::<VReg>::default());
@@ -73,7 +73,7 @@ fn collect_invariant_indices(
                 && (idx > unsafe_from || !is_hoistable_load_at(ins, mem, &lmem, summaries))
             { continue; }
             let Some(d) = inst_def(ins) else { continue; };
-            if global_defs.get(&d).copied().unwrap_or(0) != 1 { continue; }
+            if global_defs.get(d.0 as usize).copied().unwrap_or(0) != 1 { continue; }
             uses.clear();
             push_uses(ins, &mut uses);
             if uses.iter().all(|u| def_counts.get(u).copied().unwrap_or(0) == 0) {
@@ -128,7 +128,7 @@ fn select_non_overlapping_loops(
 fn hoist_loop(
     insts: &mut Vec<Inst>,
     bounds: (usize, usize, usize),
-    global_defs: &FastMap<VReg, usize>,
+    global_defs: &[u32],
     mem: &FuncMemInfo,
     summaries: &FuncSummaries,
 ) -> bool {
@@ -161,10 +161,7 @@ pub fn run_licm_with(func: &mut IrFunc, summaries: &FuncSummaries) {
 pub(super) fn run_licm_tracked(func: &mut IrFunc, summaries: &FuncSummaries) -> bool {
     let mut loops = find_inner_loops(&func.insts);
     if loops.is_empty() { return false; }
-    let mut global_defs: FastMap<VReg, usize> = FastMap::default();
-    for ins in &func.insts {
-        if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; }
-    }
+    let global_defs = count_global_defs(&func.insts);
     let mem = if func.insts.iter().any(|i| matches!(i, Inst::StackAddr { .. })) {
         build_func_mem_info_with(&func.insts, &global_defs, summaries)
     } else {
@@ -181,9 +178,9 @@ pub(super) fn run_licm_tracked(func: &mut IrFunc, summaries: &FuncSummaries) -> 
         }
         if !skipped_overlap { break; }
     }
-    let (m_opt, l_opt) = if hoisted { (None, None) } else { (Some(&mem), Some(loops.as_slice())) };
-    let sank = super::licm_sink::sink_loop_stores_with(func, summaries, m_opt, l_opt);
-    let (m_opt2, l_opt2) = if hoisted || sank { (None, None) } else { (Some(&mem), Some(loops.as_slice())) };
-    let promo = super::licm_promo::promote_loop_accumulators_with(func, summaries, m_opt2, l_opt2);
+    let l_opt = if hoisted { None } else { Some(loops.as_slice()) };
+    let sank = super::licm_sink::sink_loop_stores_with(func, summaries, Some(&mem), l_opt);
+    let l_opt2 = if hoisted || sank { None } else { Some(loops.as_slice()) };
+    let promo = super::licm_promo::promote_loop_accumulators_with(func, summaries, Some(&mem), l_opt2);
     hoisted || sank || promo
 }

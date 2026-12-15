@@ -148,7 +148,7 @@ fn parse_v3_slices(bytes: &[u8], count: usize, dir_end: usize) -> Result<Vec<Cap
         let blake3 = read_arr32(bytes, eoff + 12);
         let end = cursor.checked_add(len).ok_or("v3 slice length overflow")?;
         let payload = bytes.get(cursor..end).ok_or("v3 slice payload truncated")?.to_vec();
-        if crate::blake3::hash_bytes(&payload) != blake3 {
+        if !super::crypto::constant_time_eq(&crate::blake3::hash_bytes(&payload), &blake3) {
             return Err("v3 capsule slice BLAKE3 integrity mismatch".to_string());
         }
         slices.push(CapsuleSlice { kind: bytes[eoff], os_mask: bytes[eoff + 1], blake3, bytes: payload });
@@ -166,7 +166,8 @@ fn verify_v3_auth(
         if !super::crypto::ed25519::verify(pubkey, &msg, sig) {
             return Err("v3 capsule Ed25519 signature verification failed".to_string());
         }
-    } else if pubkey != &[0u8; 32] || sig[32..64] != [0u8; 32] || crate::blake3::hash_bytes(&msg) != sig[0..32] {
+    } else if pubkey != &[0u8; 32] || !super::crypto::constant_time_eq(&sig[32..64], &[0u8; 32])
+        || !super::crypto::constant_time_eq(&crate::blake3::hash_bytes(&msg), &sig[0..32]) {
         return Err("v3 capsule BLAKE3 digest or padding verification failed".to_string());
     }
     if expected_abi.is_some_and(|exp| exp != &cap.abi_hash) {

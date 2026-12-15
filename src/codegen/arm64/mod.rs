@@ -24,6 +24,7 @@ pub mod loop_simd_map_arm64;
 pub mod loop_simd_minmax_arm64;
 pub mod loop_simd_select_arm64;
 pub mod loop_simd_shift_arm64;
+pub mod loop_simd_unary_fma_arm64;
 pub mod loop_simd_xor_arm64;
 pub mod loop_unroll_arm64;
 pub mod module;

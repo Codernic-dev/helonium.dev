@@ -2,7 +2,6 @@
 
 use super::cfg::{build_blocks, inst_defs, mutates_memory, rewrite_uses, BasicBlock};
 use super::dom::build_dom_tree;
-use super::fast_hash::FastMap;
 use super::func_attrs::FuncSummaries;
 use super::gvn_key::{compute_uses_left, count_defs};
 use super::gvn_reassoc::{fold_bin, fold_cast, fold_identity, reassoc_binop};
@@ -29,7 +28,9 @@ fn simplify_binop(
 
 fn simplify_inst(inst: &mut Inst, st: &mut GvnState, defs: &mut Vec<u32>, out: &mut Vec<Inst>) -> bool {
     let mut changed = false;
-    rewrite_uses(inst, |v| { let r = st.resolve(v); if r != v { changed = true; } r });
+    if st.has_copies {
+        rewrite_uses(inst, |v| { let r = st.resolve(v); if r != v { changed = true; } r });
+    }
     match *inst {
         Inst::ConstInt { dst, val } => if let Some(src) = st.get_const_cse(val) { *inst = Inst::Mov { dst, src }; return true; } else { return changed; },
         Inst::Mov { dst, src } => return changed || dst == src,
@@ -107,11 +108,21 @@ struct GvnCtx<'a> { defs: &'a mut Vec<u32>, seen: &'a mut Vec<bool>, alias: &'a 
 
 fn process_block(slice: &[Inst], st: &mut GvnState, ctx: &mut GvnCtx<'_>, out: &mut Vec<Inst>) -> bool {
     let mut changed = false;
-    for orig in slice {
+    let mut extra = Vec::new();
+    for (idx, orig) in slice.iter().enumerate() {
         let mut inst = orig.clone();
-        changed |= simplify_inst(&mut inst, st, ctx.defs, out);
+        let inst_changed = simplify_inst(&mut inst, st, ctx.defs, &mut extra);
         update_state(&inst, st, ctx.alias, ctx.summaries, ctx.seen);
-        if matches!(inst, Inst::Mov { dst, src } if dst == src) { changed = true; } else { out.push(inst); }
+        let self_mov = matches!(inst, Inst::Mov { dst, src } if dst == src);
+        if !changed && (inst_changed || self_mov || !extra.is_empty()) {
+            changed = true;
+            out.reserve(slice.len());
+            out.extend_from_slice(&slice[..idx]);
+        }
+        if changed {
+            if !extra.is_empty() { out.append(&mut extra); }
+            if !self_mov { out.push(inst); }
+        }
     }
     changed
 }
@@ -149,29 +160,38 @@ pub(super) fn run_gvn_iv_tracked(func: &mut IrFunc, summaries: &FuncSummaries) -
     let (mut defs, has_stack) = count_defs(func);
     let mut seen = vec![false; defs.len()];
     let alias = if has_stack {
-        let gdefs: FastMap<VReg, usize> = defs.iter().enumerate()
-            .filter(|&(_, &c)| c > 0).map(|(i, &c)| (VReg(i as u32), c as usize)).collect();
-        build_stack_alias_info_with(&func.insts, &gdefs, summaries)
+        build_stack_alias_info_with(&func.insts, &defs, summaries)
     } else { StackAliasInfo::default() };
     let mut changed = false;
     if blocks.len() == 1 {
         let mut st = GvnState::with_vregs(defs.len());
-        let mut out = Vec::with_capacity(func.insts.len());
+        let mut out = Vec::new();
         let mut ctx = GvnCtx { defs: &mut defs, seen: &mut seen, alias: &alias, summaries };
         changed = process_block(&func.insts, &mut st, &mut ctx, &mut out);
         if changed { func.insts = out; }
     } else {
         let dom = build_dom_tree(&blocks);
         let mut uses_left = compute_uses_left(&blocks, &dom.rpo, &dom.idom);
-        let mut out_blocks: Vec<Vec<Inst>> = blocks.iter().map(|b| Vec::with_capacity(b.end - b.start)).collect();
+        let mut out_blocks: Vec<Option<Vec<Inst>>> = vec![None; blocks.len()];
         let mut exit_states: Vec<Option<GvnState>> = vec![None; blocks.len()];
         for &b in &dom.rpo {
             let mut st = join_entry_state(b, &blocks, &dom.idom, &mut exit_states, &mut uses_left, &defs);
             let mut ctx = GvnCtx { defs: &mut defs, seen: &mut seen, alias: &alias, summaries };
-            changed |= process_block(&func.insts[blocks[b].start..blocks[b].end], &mut st, &mut ctx, &mut out_blocks[b]);
+            let mut blk_out = Vec::new();
+            if process_block(&func.insts[blocks[b].start..blocks[b].end], &mut st, &mut ctx, &mut blk_out) {
+                out_blocks[b] = Some(blk_out);
+                changed = true;
+            }
             if uses_left[b] > 0 { exit_states[b] = Some(st); }
         }
-        if changed { func.insts = out_blocks.into_iter().flatten().collect(); }
+        if changed {
+            let mut flat = Vec::with_capacity(func.insts.len());
+            for (b, blk) in blocks.iter().enumerate() {
+                if let Some(bo) = out_blocks[b].take() { flat.extend(bo); }
+                else { flat.extend_from_slice(&func.insts[blk.start..blk.end]); }
+            }
+            func.insts = flat;
+        }
     }
     func.vreg_count = defs.len() as u32;
     changed

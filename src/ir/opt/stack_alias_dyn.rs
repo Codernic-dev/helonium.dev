@@ -34,12 +34,12 @@ pub(super) fn stack_root_of(
 
 pub(super) fn try_propagate_dyn_reg(
     inst: &Inst,
-    defs: &FastMap<VReg, usize>,
+    defs: &[u32],
     stack_regs: &FastMap<VReg, (u32, u32)>,
     dyn_stack_regs: &mut FastMap<VReg, u32>,
 ) -> bool {
     let Some(dst) = inst_def(inst) else { return false; };
-    if defs.get(&dst).copied().unwrap_or(0) != 1
+    if defs.get(dst.0 as usize).copied().unwrap_or(0) != 1
         || stack_regs.contains_key(&dst)
         || dyn_stack_regs.contains_key(&dst)
     {

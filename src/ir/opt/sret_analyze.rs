@@ -29,10 +29,10 @@ pub fn collect_addr_taken(ir: &IrModule) -> FastSet<FuncId> {
 }
 
 fn step_sret_reg(
-    inst: &Inst, defs: &FastMap<VReg, usize>, consts: &FastMap<VReg, i64>, regs: &mut FastMap<VReg, i64>,
+    inst: &Inst, defs: &[u32], consts: &FastMap<VReg, i64>, regs: &mut FastMap<VReg, i64>,
 ) -> bool {
     let Some(dst) = inst_def(inst) else { return false; };
-    if defs.get(&dst).copied().unwrap_or(0) != 1 || regs.contains_key(&dst) { return false; }
+    if defs.get(dst.0 as usize).copied().unwrap_or(0) != 1 || regs.contains_key(&dst) { return false; }
     let resolved = match *inst {
         Inst::Mov { src, .. } => regs.get(&src).copied(),
         Inst::BinOp { op: IrBinOp::Add, lhs, rhs, .. } => regs.get(&lhs)
@@ -47,12 +47,12 @@ fn step_sret_reg(
     false
 }
 
-fn build_sret_regs(insts: &[Inst], defs: &FastMap<VReg, usize>) -> Option<(FastMap<VReg, i64>, FastMap<VReg, i64>)> {
-    if defs.get(&VReg(0)).copied().unwrap_or(0) != 0 { return None; }
+fn build_sret_regs(insts: &[Inst], defs: &[u32]) -> Option<(FastMap<VReg, i64>, FastMap<VReg, i64>)> {
+    if defs.first().copied().unwrap_or(0) != 0 { return None; }
     let mut consts = FastMap::default();
     for inst in insts {
         if let Inst::ConstInt { dst, val } = *inst {
-            if defs.get(&dst).copied().unwrap_or(0) == 1 { consts.insert(dst, val); }
+            if defs.get(dst.0 as usize).copied().unwrap_or(0) == 1 { consts.insert(dst, val); }
         }
     }
     let mut regs = FastMap::default();
@@ -110,6 +110,7 @@ fn find_const_fields(
 pub fn analyze_callee(f: &IrFunc, addr_taken: &FastSet<FuncId>) -> Option<CalleeSretInfo> {
     if f.is_main || addr_taken.contains(&f.id) || f.param_count == 0
         || !f.insts.iter().any(|i| matches!(i, Inst::Store64 { .. }))
+        || f.insts.iter().any(|i| matches!(i, Inst::Ret { val: Some(_) } | Inst::RetPair { .. }))
     {
         return None;
     }
@@ -151,13 +152,14 @@ fn check_root_uses(
 
 pub fn collect_caller_plans(
     ir: &IrModule, cands: &FastMap<FuncId, CalleeSretInfo>,
-) -> FastMap<FuncId, CallerPlan> {
+) -> (FastMap<FuncId, CallerPlan>, FastMap<usize, StackAliasInfo>) {
     let mut sum: FuncSummaries = FastMap::default();
     for &fid in cands.keys() {
         sum.insert(fid, FuncSummary { nocapture_args: 1, ..FuncSummary::unknown() });
     }
     let mut plans: FastMap<FuncId, Option<CallerPlan>> = FastMap::default();
-    for caller in &ir.funcs {
+    let mut aliases: FastMap<usize, StackAliasInfo> = FastMap::default();
+    for (ci, caller) in ir.funcs.iter().enumerate() {
         if !caller.insts.iter().any(|i| matches!(i, Inst::Call { dst: None, func, .. } if cands.contains_key(func))) {
             continue;
         }
@@ -185,6 +187,7 @@ pub fn collect_caller_plans(
                 });
             if !ok { plans.insert(*func, None); }
         }
+        aliases.insert(ci, alias);
     }
-    plans.into_iter().filter_map(|(k, v)| v.map(|p| (k, p))).collect()
+    (plans.into_iter().filter_map(|(k, v)| v.map(|p| (k, p))).collect(), aliases)
 }

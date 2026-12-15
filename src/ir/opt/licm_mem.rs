@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{inst_def, mutates_memory};
-use super::fast_hash::{FastMap, FastSet};
+use super::fast_hash::FastSet;
 use super::func_attrs::{call_is_pure, call_writes_mem, FuncSummaries};
 use super::licm::find_inner_loops;
 use super::stack_alias::{
-    build_stack_alias_info_with, call_clobbers_addr, is_non_escaped_root, ptrs_may_alias,
-    stack_root, StackAliasInfo,
+    build_stack_alias_info_with, call_clobbers_addr, count_global_defs, is_non_escaped_root,
+    ptrs_may_alias, stack_root, StackAliasInfo,
 };
 use crate::ir::{FuncId, Inst, IrFunc, IrSimdOp, LabelId, VReg};
 
@@ -25,7 +25,7 @@ pub struct LoopMemSummary {
 
 pub fn build_func_mem_info_with(
     insts: &[Inst],
-    global_defs: &FastMap<VReg, usize>,
+    global_defs: &[u32],
     summaries: &FuncSummaries,
 ) -> FuncMemInfo {
     FuncMemInfo { alias: build_stack_alias_info_with(insts, global_defs, summaries) }
@@ -35,8 +35,7 @@ pub fn build_opt_func_mem_info(insts: &[Inst], summaries: &FuncSummaries) -> Fun
     if !insts.iter().any(|i| matches!(i, Inst::StackAddr { .. })) {
         return FuncMemInfo { alias: StackAliasInfo::default() };
     }
-    let mut global_defs = FastMap::default();
-    for ins in insts { if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; } }
+    let global_defs = count_global_defs(insts);
     build_func_mem_info_with(insts, &global_defs, summaries)
 }
 
@@ -48,7 +47,6 @@ pub(super) fn run_loop_pass(
     let mut owned_loops;
     let mut loops = match loops_init { Some(l) => l, None => { owned_loops = find_inner_loops(&func.insts); &owned_loops } };
     if loops.is_empty() { return false; }
-    for ins in &func.insts { if let Inst::Label(l) = *ins { func.label_count = func.label_count.max(l.0 + 1); } }
     let owned_mem;
     let mem = match mem_opt { Some(m) => m, None => { owned_mem = build_opt_func_mem_info(&func.insts, summaries); &owned_mem } };
     let mut changed = false;

@@ -5,8 +5,8 @@ use super::fast_hash::FastMap;
 use super::func_attrs::FuncSummaries;
 use super::licm_mem::{build_func_mem_info_with, FuncMemInfo};
 use super::stack_alias::{
-    call_clobbers_addr, call_may_access_addr, canon_stack_addr, is_non_escaped_root, ptrs_may_alias,
-    StackAliasInfo,
+    call_clobbers_addr, call_may_access_addr, canon_stack_addr, count_global_defs,
+    is_non_escaped_root, ptrs_may_alias, StackAliasInfo,
 };
 use crate::ir::{Inst, IrFunc, VReg};
 
@@ -129,10 +129,7 @@ pub fn eliminate_dead_stores(func: &mut IrFunc) {
 pub fn eliminate_dead_stores_with(func: &mut IrFunc, summaries: &FuncSummaries) {
     if !func.insts.iter().any(|i| matches!(i, Inst::Store64 { .. })) { return; }
     let mem = if func.insts.iter().any(|i| matches!(i, Inst::StackAddr { .. })) {
-        let mut global_defs: FastMap<VReg, usize> = FastMap::default();
-        for ins in &func.insts {
-            for d in inst_defs(ins).into_iter().flatten() { *global_defs.entry(d).or_insert(0) += 1; }
-        }
+        let global_defs = count_global_defs(&func.insts);
         build_func_mem_info_with(&func.insts, &global_defs, summaries)
     } else {
         FuncMemInfo { alias: StackAliasInfo::default() }

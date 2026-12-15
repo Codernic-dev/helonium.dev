@@ -7,7 +7,7 @@ use super::fn_prologue::FnCtxX64;
 use super::loop_accum_x64::pick_bound_reg;
 use super::loop_simd_dot_x64::emit_i64_mul_ymm;
 use super::loop_simd_fp_x64::{emit_vex_256_0f, emit_vmov_sib_x64, load_ptr_src_x64};
-use super::loop_simd_shift_x64::{emit_shift_preheader_x64, emit_shift_step_x64};
+use super::loop_simd_shift_x64::{emit_i32_mul_ymm, emit_shift_preheader_x64, emit_shift_step_x64};
 use super::loop_simd_x64::{
     avx2_supported, emit_vmovq_to_xmm, emit_vpbroadcastq_ymm, emit_win64_restore_xmm,
     emit_win64_save_xmm,
@@ -31,6 +31,7 @@ fn emit_broadcast_scalar_x64(
     if mask63 { emit_alu_reg_imm32(code, 4, 0, 63); }
     emit_vmovq_to_xmm(code, 7, 0);
     if kind == SimdMapKind::F32 { code.extend_from_slice(&[0xc4, 0xe2, 0x7d, 0x18, 0xff]); }
+    else if kind == SimdMapKind::I32 { code.extend_from_slice(&[0xc4, 0xe2, 0x7d, 0x58, 0xff]); }
     else { emit_vpbroadcastq_ymm(code, 7, 7); }
 }
 
@@ -90,7 +91,7 @@ pub(super) fn emit_slot_alias_x64(
 }
 
 fn emit_map_body_x64(code: &mut Vec<u8>, m: SimdMapMatch, ptrs: [u8; 3], iv_hw: u8) {
-    let ([pa_hw, pb_hw, pc_hw], is_f32) = (ptrs, m.kind == SimdMapKind::F32);
+    let ([pa_hw, pb_hw, pc_hw], is_f32, is_32) = (ptrs, m.kind == SimdMapKind::F32, m.kind.is_32());
     let (has_lhs, has_rhs) = (matches!(m.lhs, MapOperand::Array(_)), matches!(m.rhs, MapOperand::Array(_)));
     for k in 0..4u8 {
         emit_vmov_sib_x64(code, m.kind, false, (k, iv_hw), if has_lhs { pa_hw } else { pb_hw }, (k as i8) * 32);
@@ -99,9 +100,11 @@ fn emit_map_body_x64(code: &mut Vec<u8>, m: SimdMapMatch, ptrs: [u8; 3], iv_hw: 
     let vex_op = match (m.kind, m.op) {
         (SimdMapKind::I64, SimdMapOp::Add) => Some(0xd4),
         (SimdMapKind::I64, SimdMapOp::Sub) => Some(0xfb),
-        (SimdMapKind::I64, SimdMapOp::BitAnd) => Some(0xdb),
-        (SimdMapKind::I64, SimdMapOp::BitOr) => Some(0xeb),
-        (SimdMapKind::I64, SimdMapOp::BitXor) => Some(0xef),
+        (SimdMapKind::I32, SimdMapOp::Add) => Some(0xfe),
+        (SimdMapKind::I32, SimdMapOp::Sub) => Some(0xfa),
+        (SimdMapKind::I64 | SimdMapKind::I32, SimdMapOp::BitAnd) => Some(0xdb),
+        (SimdMapKind::I64 | SimdMapKind::I32, SimdMapOp::BitOr) => Some(0xeb),
+        (SimdMapKind::I64 | SimdMapKind::I32, SimdMapOp::BitXor) => Some(0xef),
         (SimdMapKind::F64 | SimdMapKind::F32, SimdMapOp::Add) => Some(0x58),
         (SimdMapKind::F64 | SimdMapKind::F32, SimdMapOp::Sub) => Some(0x5c),
         (SimdMapKind::F64 | SimdMapKind::F32, SimdMapOp::Mul) => Some(0x59),
@@ -116,18 +119,19 @@ fn emit_map_body_x64(code: &mut Vec<u8>, m: SimdMapMatch, ptrs: [u8; 3], iv_hw: 
         };
         if let Some(op) = vex_op { emit_vex_256_0f(code, !is_f32, op, k, s1, s2); }
         else if matches!(m.op, SimdMapOp::Shl | SimdMapOp::Shr) { emit_shift_step_x64(code, m, k, s1, s2); }
+        else if m.kind == SimdMapKind::I32 { emit_i32_mul_ymm(code, k, s1, s2); }
         else { emit_i64_mul_ymm(code, k, s1, s2); }
     }
     for k in 0..4u8 { emit_vmov_sib_x64(code, m.kind, true, (k, iv_hw), pc_hw, (k as i8) * 32); }
-    emit_alu_reg_imm32(code, 0, iv_hw, if is_f32 { 32 } else { 16 });
+    emit_alu_reg_imm32(code, 0, iv_hw, if is_32 { 32 } else { 16 });
 }
 
 fn check_alias_and_resolve_x64(
     code: &mut Vec<u8>, stack: u32, opt: &X64FnOpt, cand: &UnrollCand,
     m: SimdMapMatch, iv_hw: u8, disps: &mut Vec<usize>,
 ) -> [u8; 3] {
-    let (pc_hw, is_f32) = (load_ptr_src_x64(code, stack, m.dst_ptr, 2, false), m.kind == SimdMapKind::F32);
-    emit_span_bytes_x64(code, stack, opt, &cand.bounds, iv_hw, if is_f32 { 4 } else { 8 }, disps);
+    let (pc_hw, is_32) = (load_ptr_src_x64(code, stack, m.dst_ptr, 2, false), m.kind.is_32());
+    emit_span_bytes_x64(code, stack, opt, &cand.bounds, iv_hw, if is_32 { 4 } else { 8 }, disps);
     if let MapOperand::Array(p) = m.lhs {
         if p != m.dst_ptr { emit_alias_pair_x64(code, stack, p, pc_hw, disps); }
     }
@@ -136,7 +140,7 @@ fn check_alias_and_resolve_x64(
     }
     for op in [m.lhs, m.rhs, MapOperand::Array(m.dst_ptr)] {
         if let MapOperand::Array(PtrSrc::Load64 { base, offset }) = op {
-            emit_slot_alias_x64(code, stack, (base, offset), pc_hw, iv_hw, is_f32, disps);
+            emit_slot_alias_x64(code, stack, (base, offset), pc_hw, iv_hw, is_32, disps);
         }
     }
     let pa_hw = match m.lhs {
@@ -162,19 +166,19 @@ pub(super) fn try_emit_simd_map_x64(
     if iv_hw == 4 { return None; }
     let win64 = ctx.abi == OsAbi::Windows;
     let br = pick_bound_reg(&f.insts[cand.body_start..cand.iv_step_start], None, win64).filter(|&r| r != 9)?;
-    let is_f32 = m.kind == SimdMapKind::F32;
+    let is_32 = m.kind.is_32();
     let xmm_cnt = if m.kind == SimdMapKind::I64 && m.op == SimdMapOp::Shr { 6 }
-        else if is_f32 || (m.kind == SimdMapKind::I64 && matches!(m.op, SimdMapOp::Mul | SimdMapOp::Shl)) { 5 }
+        else if is_32 || (m.kind == SimdMapKind::I64 && matches!(m.op, SimdMapOp::Mul | SimdMapOp::Shl)) { 5 }
         else { 2 };
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.code.len();
     if win64 { emit_win64_save_xmm(st.code, xmm_cnt); }
-    let step = if is_f32 { 32 } else { 16 };
+    let step = if is_32 { 32 } else { 16 };
     let adj = if cand.body_lbl.is_some() { step - 1 } else { step };
     let mut guard_disps = Vec::new();
     if let Some(d) = emit_preheader_bound(st.code, ctx.local_stack_bytes, opt, &cand.bounds, br, adj) { guard_disps.push(d); }
     guard_disps.extend(emit_unroll_guard(st.code, ctx.local_stack_bytes, opt, &cand.bounds, adj, Some(br)));
     for (is_rhs, op) in [(false, m.lhs), (true, m.rhs)] {
-        let mask63 = is_rhs && m.kind == SimdMapKind::I64 && matches!(m.op, SimdMapOp::Shl | SimdMapOp::Shr);
+        let mask63 = is_rhs && matches!(m.kind, SimdMapKind::I64 | SimdMapKind::I32) && matches!(m.op, SimdMapOp::Shl | SimdMapOp::Shr);
         if let MapOperand::Scalar(v) = op { emit_broadcast_scalar_x64(st.code, ctx.local_stack_bytes, opt, m.kind, v, mask63); }
     }
     emit_shift_preheader_x64(st.code, m);

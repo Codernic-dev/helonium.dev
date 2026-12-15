@@ -24,6 +24,7 @@ pub mod loop_simd_map_x64;
 pub mod loop_simd_minmax_x64;
 pub mod loop_simd_select_x64;
 pub mod loop_simd_shift_x64;
+pub mod loop_simd_unary_fma_x64;
 pub mod loop_simd_x64;
 pub mod loop_simd_xor_x64;
 pub mod loop_unroll_x64;

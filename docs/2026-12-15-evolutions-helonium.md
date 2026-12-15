@@ -788,6 +788,71 @@
   - Close the Windows `BCryptGenRandom` provenance-key gap in `src/rt/plugin_os_ipc.rs` via a safe wrapper boundary that avoids raw-pointer/unsafe pre-tool vetoes.
   - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, inherited-FD close, Win64 `xmm6..11` / `rsi`/`rdi` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
 
+---
+
+## Cycle 31 (`explore` Phase — 2026-12-15)
+
+### Parallel Probe Summary
+
+1. **Probe 1 (`SIMD Unary Math (sqrt/abs/neg) & FMA Vectorization` — Merged)**:
+   - Added `src/codegen/simd_unary_fma_match.rs` (`162` LOC), `src/codegen/x86_64/loop_simd_unary_fma_x64.rs` (`194` LOC), and `src/codegen/arm64/loop_simd_unary_fma_arm64.rs` (`183` LOC), and wired them into `src/codegen/mod.rs` (`198` LOC), `src/codegen/x86_64/{mod,loop_simd_x64}.rs`, and `src/codegen/arm64/{mod,loop_simd_arm64}.rs`.
+   - Vectorizes `F64` (`Inst::FloatUnOp { Sqrt, Abs, Neg }` and `Mul + Add`) and `F32` (`Inst::FloatCast { F32Sqrt, F32Abs, F32Neg }` and `Mul + Add`), emitting AVX2 `vsqrtpd`/`vsqrtps`, `vandpd`/`vandps` sign-clear masks, `vxorpd`/`vxorps` sign-flip masks, and FMA `vfmadd213*`/`vfmadd231*` (with `vmul`+`vadd` fallback when FMA is absent, using only `ymm0..=ymm5` for Win64 safety), plus ARM64 NEON `fsqrt`, `fabs`, `fneg`, and `fmla` (`v0..=v5`, `v16..=v17`, `v20..=v21`).
+   - Added `tests/v56_simd_unary_fma_tests.rs` (`199` LOC) verifying `.hl` JIT parity, `0` bounds traps, x86_64 + `/usr/bin/qemu-aarch64` parity across 13 lengths, and 10M-element benchmarks.
+
+2. **Probe 2 (`SIMD I32 Array & Min/Max Select Map Vectorization` — Merged)**:
+   - Extended `src/codegen/simd_map_match.rs` (`199` LOC) and `src/codegen/simd_select_match.rs` (`198` LOC) to support `ScalarKind::I32` (`Add, Sub, Mul, BitAnd, BitOr, BitXor, Shl, Shr` with `IntCast(I32)` wrap chains) and `I32` min/max/select map loops (`c[i] = if a[i] < b[i] { a[i] } else { b[i] }`).
+   - Updated `src/codegen/x86_64/loop_simd_{map,select,fp,shift}_x64.rs` (8x `i32` per YMM, 32 elems/iter; single-instruction `vpminsd`/`vpmaxsd`, `vpaddd`, `vpsubd`, `vpmulld`, `vpsllvd`/`vpsravd`, `vpcmpeqd`/`vpcmpgtd` + `vpblendvb`) and `src/codegen/arm64/loop_simd_{map,select,shift}_arm64.rs` (4x `i32` per Q-reg, 16 elems/iter; `smin.4s`/`smax.4s`, `add.4s`/`sub.4s`/`mul.4s`, `ushl.4s`/`sshl.4s`, `cmeq.4s`/`cmgt.4s` + `bsl.16b`).
+   - Added `tests/v56_simd_i32_minmax_tests.rs` (`197` LOC) verifying `.hl` JIT parity, x86_64 + `/usr/bin/qemu-aarch64` parity across 10 kernels x 13 lengths, and 10M-element benchmarks.
+
+3. **Probe 3 (`Security, Provenance, Multi-OS Parity & IR Optimizer Throughput` — Merged)**:
+   - Audited `src/codegen/jit/`, `src/rt/plugin_os_sandbox*.rs`, `src/rt/plugin_os_ipc.rs`, `src/rt/plugin_os_worker.rs`, and `src/rt/plugin_capsule*.rs` against `../protocols` (`SPEC-SEC-PROVENANCE-001`):
+     - Hardened `verify_worker_provenance` in `src/rt/plugin_os_ipc.rs` (`197` LOC) with `checked_add`/`checked_sub` fail-closed bounds, switched key/seed scrubbing in `plugin_os_ipc.rs`, `plugin_os_worker.rs` (`198` LOC), and `plugin_os_sandbox.rs` (`196` LOC) to `zeroize_bytes` (`black_box` + `SeqCst`), clamped 64-bit `max_bytes` before `usize` cast in `src/rt/plugin_os_sandbox_win.rs` (`93` LOC), and replaced non-constant-time `!=` digest/padding checks in `plugin_capsule.rs` / `plugin_capsule_v3.rs` with `constant_time_eq`.
+   - Eliminated redundant passes and hash allocations across 20 `src/ir/opt/*.rs` files: single-pass `build_blocks` in `cfg.rs`, flat `Vec<u32>` `count_global_defs` across 9 passes, `sret_sroa`/`sret_analyze` early guards + cached `StackAliasInfo`, `bce`/`bce_range` lazy `find_while_loops` + `std::mem::take`, `gvn_iv` `has_copies` fast path, `dse_cfg` `BitSet` reuse, and `inline` `first_eligible_call` scan.
+
+### Empirical Verification Summary (Post-Merge)
+
+| Check / Benchmark | Result |
+|---|---|
+| `cargo clippy --all-targets -- -D warnings` | `0` errors, `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `141` blocks (`495` passed, `0` failed, `0` ignored) |
+| `BENCH_V56_SIMD_UNARY_FMA_10M` (`v56_simd_unary_fma_tests`) | `f64_sqrt`: `14701->3579 us` (`4.11x`), `f64_abs`: `3369->860 us` (`3.92x`), `f64_fma`: `8775->1394 us` (`6.29x`), `f32_sqrt`: `8762->1106 us` (`7.92x`), `f32_fma`: `8723->771 us` (`11.31x`) |
+| `BENCH_V56_SIMD_I32_MINMAX_10M` (`v56_simd_i32_minmax_tests`) | `add`: `5222->718 us` (`7.27x`), `mul`: `5227->713 us` (`7.33x`), `shl`: `6143->578 us` (`10.63x`), `min`: `5800->647 us` (`8.96x`), `max`: `5684->692 us` (`8.21x`) |
+| IR optimizer release benchmarks (`v31,v32,v36,v38,v39,v40,v41,v44,v45,v46`) | `v31` `4239 us` (`inline_20x=2687 us`), `v32` `5465 us` (`-30.0%`), `v36` `3474 us` (`-27.5%`), `v38_ipa` `8610 us`, `v38_join` `3376 us`, `v39_unswitch` `6473 us`, `v40_bce` `5159 us`, `v44` `5755 us` (`-15.9%`), `v45` `8812 us`, `v46` `11970 us` |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins` | `0` errors, `0` warnings |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 RUSTFLAGS="-D warnings" cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json` (`x86_64`, `arm64`, `ir/opt`, `tests`) | `ok: true` (`32/32`, `30/30`, `41/41`, `128/128`); all 45 touched/added files `<= 199` LOC |
+
+### Dead-Ends & Next-Cycle Recommendations
+
+- **Dead-End**: Direct Win32 `BCryptGenRandom` FFI in `src/rt/plugin_os_ipc.rs` without external dependencies remains blocked by `[UNSAFE_BLOCK]` / `[RAW_POINTER]` pre-tool vetoes.
+- **Dead-End**: `F32`/`F64` `vminps`/`vminpd`/`fmin`/`fmax` shortcuts in `simd_select_match` were avoided to preserve exact IEEE NaN and `-0.0`/`+0.0` branch semantics via `vcmp*`/`vblendv*` (`fcm*`/`bsl`).
+- **Next-Cycle Recommendations**:
+  - Converge Cycle 31 changes (`45` files across `src/codegen/`, `src/ir/opt/`, `src/rt/`, and `tests/v56_*`) onto `main` and push to `origin/main`.
+  - Extend SIMD vectorization to `i32` dot-product / sum / min-max reductions or `i64`/`f64`/`f32` strided/offset loops.
+  - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, inherited-FD close, Win64 `xmm6..11` / `rsi`/`rdi` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
+
+### Cycle 31 `converge` Gate (2026-12-15)
+
+- Converged all Cycle 31 changes (`src/codegen/{mod,simd_map_match,simd_select_match,simd_unary_fma_match}.rs`, `src/codegen/x86_64/{mod,loop_simd_x64,loop_simd_map_x64,loop_simd_fp_x64,loop_simd_select_x64,loop_simd_shift_x64,loop_simd_unary_fma_x64}.rs`, `src/codegen/arm64/{mod,loop_simd_arm64,loop_simd_map_arm64,loop_simd_select_arm64,loop_simd_shift_arm64,loop_simd_unary_fma_arm64}.rs`, `src/ir/opt/*.rs`, `src/rt/{plugin_capsule,plugin_capsule_v3,plugin_os_ipc,plugin_os_sandbox,plugin_os_sandbox_win,plugin_os_worker}.rs`, `tests/v56_simd_{unary_fma,i32_minmax}_tests.rs`, and `docs/2026-12-15-evolutions-helonium.md`) onto `main`.
+- Post-merge verification:
+  - `cargo clippy --all-targets -- -D warnings`: `0` errors, `0` warnings.
+  - `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet`: `141` result blocks (`495` passed, `0` failed, `0` ignored).
+  - Release SIMD 10M benchmarks (`6` passed, `0` failed across `v56_simd_unary_fma_tests` and `v56_simd_i32_minmax_tests`):
+    - `BENCH_V56_SIMD_UNARY_FMA_10M`: `f64_sqrt` `17814->4411 us` (`4.04x`), `f64_abs` `3251->862 us` (`3.77x`), `f64_fma` `8478->1512 us` (`5.61x`), `f32_sqrt` `8124->1084 us` (`7.49x`), `f32_fma` `8356->812 us` (`10.29x`).
+    - `BENCH_V56_SIMD_I32_MINMAX_10M`: `add` `5025->651 us` (`7.72x`), `mul` `5004->659 us` (`7.59x`), `shl` `5895->655 us` (`9.00x`), `min` `5472->618 us` (`8.85x`), `max` `5501->633 us` (`8.69x`).
+  - Release IR optimizer timings (`opt_50x_us` / `opt_10x_us`, `55` passed, `0` failed across `v31`, `v32`, `v36`, `v38`, `v39`, `v40`, `v41`, `v44`, `v45`, `v46`):
+    - `v31` `4961 us` (`inline_20x=3849 us`), `v32` `7497 us`, `v36` `4816 us`, `v38_ipa` `10907 us`, `v38_join` `4351 us`, `v39_unswitch` `6902 us`, `v40_bce` `5720 us`, `v41_ipa_bce` `9437 us`, `v41_mem2reg_field` `7638 us`, `v44` `7006 us`, `v45` `8098 us`, `v46` `12337 us`.
+  - `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins`: `0` errors, `0` warnings.
+  - `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins`: `0` errors, `0` warnings.
+  - `HELO_SKIP_METAL_SHIMS=1 RUSTFLAGS="-D warnings" cargo check --target x86_64-apple-darwin --lib --bins`: `0` errors, `0` warnings.
+  - `codernic-pirsig-audit --json`: `0` violations across `src/codegen/x86_64` (`32/32`), `src/codegen/arm64` (`30/30`), `src/ir/opt` (`41/41`), and `tests` (`128/128`); `0` violations in touched `src/codegen/simd_*` and `src/rt/plugin_*` files (`src/codegen` `144/146` with 4 pre-existing `jit/{ffi,pages}.rs` FFI/unsafe violations; `src/rt` `145/158` with pre-existing `plugin_os_sandbox.rs` FFI/unsafe violations); all 45 touched/added `.rs` files `<= 199` LOC.
+- **Next-Cycle Recommendations**:
+  - Extend SIMD vectorization to `i32` dot-product / sum / min-max reductions or `i64`/`f64`/`f32` strided/offset loops.
+  - Close the Windows `BCryptGenRandom` provenance-key gap in `src/rt/plugin_os_ipc.rs` via a safe wrapper boundary that avoids raw-pointer/unsafe pre-tool vetoes.
+  - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, inherited-FD close, Win64 `xmm6..11` / `rsi`/`rdi` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
+
+
 
 
 

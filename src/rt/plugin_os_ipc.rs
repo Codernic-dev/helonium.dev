@@ -60,6 +60,7 @@ pub(crate) fn generate_prov_key() -> Result<[u8; 32], String> {
         for (idx, chunk) in seed.chunks_exact_mut(8).enumerate() {
             chunk.copy_from_slice(&RandomState::new().hash_one(idx).to_le_bytes());
         }
+        crate::rt::crypto::zeroize::zeroize_bytes(&mut seed);
         Ok(crate::blake3::hash_bytes(&seed))
     }
 }
@@ -89,8 +90,7 @@ pub(crate) fn decode_hex_32(s: &str) -> Option<[u8; 32]> {
 pub(crate) fn decode_and_zeroize_hex_32(s: String) -> Option<[u8; 32]> {
     let decoded = decode_hex_32(&s);
     let mut raw = s.into_bytes();
-    raw.fill(0);
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    crate::rt::crypto::zeroize::zeroize_bytes(&mut raw);
     decoded
 }
 
@@ -108,7 +108,9 @@ pub(crate) fn build_canonical_ipc_header(
 }
 
 pub(crate) fn verify_worker_provenance(prov_key: &[u8; 32], req: &WorkerRequest) -> bool {
-    let b_len = req.body.len().saturating_sub(req.m_len + req.in_len);
+    let Some(b_len) = req.m_len.checked_add(req.in_len).and_then(|s| req.body.len().checked_sub(s)) else {
+        return false;
+    };
     let (Ok(m_u32), Ok(in_u32), Ok(b_u32)) =
         (u32::try_from(req.m_len), u32::try_from(req.in_len), u32::try_from(b_len))
     else {
@@ -130,8 +132,7 @@ pub(crate) fn spawn_isolated_worker(exe: PathBuf, prov_key: &[u8; 32]) -> std::i
         .env("HELO_SANDBOX_IPC_FD", "2")
         .env("HELO_SANDBOX_PROV_KEY", &hex_key);
     let mut key_bytes = hex_key.into_bytes();
-    key_bytes.fill(0);
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    crate::rt::crypto::zeroize::zeroize_bytes(&mut key_bytes);
     #[cfg(windows)]
     for key in ["SystemRoot", "WINDIR"] {
         if let Some(val) = std::env::var_os(key) {
@@ -188,5 +189,9 @@ mod tests {
         assert_eq!(err_buf[0], 0);
         let len = u32::from_le_bytes([err_buf[1], err_buf[2], err_buf[3], err_buf[4]]) as usize;
         assert_eq!(&err_buf[5..5 + len], b"SandboxError: worker reply exceeds limit");
+        let bad = super::WorkerRequest {
+            cap_mask: 0, max_ticks: 1, max_bytes: 1, m_len: usize::MAX, in_len: 1, body: vec![0; 4], mac: [0; 32],
+        };
+        assert!(!super::verify_worker_provenance(&[1u8; 32], &bad));
     }
 }

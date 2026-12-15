@@ -7,9 +7,14 @@ use crate::ir::{Inst, IrBinOp, IrFloatOp, IrFunc, ScalarKind, VReg};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SimdMapKind {
+    I32,
     I64,
     F32,
     F64,
+}
+
+impl SimdMapKind {
+    pub fn is_32(self) -> bool { matches!(self, Self::I32 | Self::F32) }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -139,7 +144,8 @@ fn step_body_inst(
             st.elems.insert(dst, ps);
             true
         }
-        Inst::Mov { dst, src } if valid_dst(dst, &st.defs) => {
+        Inst::Mov { dst, src } | Inst::IntCast { dst, src, kind: ScalarKind::I32 }
+            if (matches!(*ins, Inst::Mov { .. }) || kind == ScalarKind::I32) && valid_dst(dst, &st.defs) => {
             let r = *st.movs.get(&src).unwrap_or(&src);
             if !st.elems.contains_key(&r) && !st.load64s.contains_key(&r) && !st.op_res.is_some_and(|(rd, ..)| rd == r) {
                 return false;
@@ -148,7 +154,7 @@ fn step_body_inst(
             st.movs.insert(dst, r);
             true
         }
-        Inst::BinOp { op, dst, lhs, rhs } if kind == ScalarKind::I64 && st.op_res.is_none() && valid_dst(dst, &st.defs) => {
+        Inst::BinOp { op, dst, lhs, rhs } if matches!(kind, ScalarKind::I64 | ScalarKind::I32) && st.op_res.is_none() && valid_dst(dst, &st.defs) => {
             map_bin_op(op).is_some_and(|mop| record_op(dst, mop, lhs, rhs, iv, st))
         }
         Inst::FloatBinOp { op, dst, lhs, rhs } if kind == ScalarKind::F64 && st.op_res.is_none() && valid_dst(dst, &st.defs) => {
@@ -170,6 +176,7 @@ pub(crate) fn match_simd_map_loop(
         return None;
     };
     let map_kind = match kind {
+        ScalarKind::I32 => SimdMapKind::I32,
         ScalarKind::I64 => SimdMapKind::I64,
         ScalarKind::F32 => SimdMapKind::F32,
         ScalarKind::F64 => SimdMapKind::F64,

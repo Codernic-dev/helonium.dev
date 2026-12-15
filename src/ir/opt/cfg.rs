@@ -124,36 +124,40 @@ pub fn label_positions(insts: &[Inst]) -> FastMap<LabelId, usize> {
 
 pub fn build_blocks(insts: &[Inst]) -> Vec<BasicBlock> {
     if insts.is_empty() { return Vec::new(); }
-    let mut is_start = vec![false; insts.len()];
-    is_start[0] = true;
+    let mut blocks = Vec::new();
+    let mut start = 0usize;
     for (i, inst) in insts.iter().enumerate() {
-        if matches!(inst, Inst::Label(_)) { is_start[i] = true; }
-        if matches!(inst, Inst::Jump(_) | Inst::Branch { .. } | Inst::Ret { .. } | Inst::RetPair { .. } | Inst::Exit { .. })
-            && i + 1 < insts.len() { is_start[i + 1] = true; }
+        if i > start && matches!(inst, Inst::Label(_)) {
+            blocks.push(BasicBlock { start, end: i, succs: Vec::new(), preds: Vec::new() });
+            start = i;
+        }
+        if matches!(inst, Inst::Jump(_) | Inst::Branch { .. } | Inst::Ret { .. } | Inst::RetPair { .. } | Inst::Exit { .. }) {
+            blocks.push(BasicBlock { start, end: i + 1, succs: Vec::new(), preds: Vec::new() });
+            start = i + 1;
+        }
     }
-    let starts: Vec<usize> = is_start.iter().enumerate().filter(|(_, &b)| b).map(|(i, _)| i).collect();
-    let mut inst_to_blk = vec![0usize; insts.len()];
-    let mut blocks: Vec<BasicBlock> = starts.iter().enumerate().map(|(bi, &s)| {
-        let e = starts.get(bi + 1).copied().unwrap_or(insts.len());
-        for slot in &mut inst_to_blk[s..e] { *slot = bi; }
-        BasicBlock { start: s, end: e, succs: Vec::new(), preds: Vec::new() }
-    }).collect();
+    if start < insts.len() {
+        blocks.push(BasicBlock { start, end: insts.len(), succs: Vec::new(), preds: Vec::new() });
+    }
     if blocks.len() > 1 || matches!(insts.last(), Some(Inst::Jump(_) | Inst::Branch { .. })) {
-        let lpos = label_positions(insts);
-        link_blocks(&mut blocks, insts, &lpos, &inst_to_blk);
+        let mut l2b = FastMap::with_capacity_and_hasher(blocks.len(), Default::default());
+        for (bi, blk) in blocks.iter().enumerate() {
+            if let Inst::Label(l) = insts[blk.start] { l2b.insert(l, bi); }
+        }
+        link_blocks(&mut blocks, insts, &l2b);
     }
     blocks
 }
 
-fn link_blocks(blocks: &mut [BasicBlock], insts: &[Inst], lpos: &FastMap<LabelId, usize>, i2b: &[usize]) {
+fn link_blocks(blocks: &mut [BasicBlock], insts: &[Inst], l2b: &FastMap<LabelId, usize>) {
     let n = blocks.len();
     for bi in 0..n {
         let last = &insts[blocks[bi].end - 1];
         match last {
-            Inst::Jump(l) => if let Some(&p) = lpos.get(l) { blocks[bi].succs.push(i2b[p]); },
+            Inst::Jump(l) => if let Some(&s) = l2b.get(l) { blocks[bi].succs.push(s); },
             Inst::Branch { then_lbl, else_lbl, .. } => {
-                if let Some(&p) = lpos.get(then_lbl) { blocks[bi].succs.push(i2b[p]); }
-                if let Some(&p) = lpos.get(else_lbl) { let s = i2b[p]; if !blocks[bi].succs.contains(&s) { blocks[bi].succs.push(s); } }
+                if let Some(&s) = l2b.get(then_lbl) { blocks[bi].succs.push(s); }
+                if let Some(&s) = l2b.get(else_lbl) { if !blocks[bi].succs.contains(&s) { blocks[bi].succs.push(s); } }
             }
             Inst::Ret { .. } | Inst::RetPair { .. } | Inst::Exit { .. } => {}
             _ if bi + 1 < n => blocks[bi].succs.push(bi + 1),

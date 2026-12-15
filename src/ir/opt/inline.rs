@@ -4,14 +4,18 @@ use super::cfg::{inst_def, rewrite_uses};
 use super::fast_hash::FastSet;
 use crate::ir::{FuncId, Inst, IrFunc, IrModule, LabelId, VReg};
 
-fn collect_spawn_targets(ir: &IrModule) -> FastSet<FuncId> {
-    let mut set = FastSet::default();
+fn collect_spawn_and_call_targets(ir: &IrModule) -> (FastSet<FuncId>, FastSet<FuncId>) {
+    let (mut spawns, mut called) = (FastSet::default(), FastSet::default());
     for f in &ir.funcs {
         for inst in &f.insts {
-            if let Inst::Spawn { func, .. } | Inst::LoadFuncAddr { func, .. } = inst { set.insert(*func); }
+            match *inst {
+                Inst::Spawn { func, .. } | Inst::LoadFuncAddr { func, .. } => { spawns.insert(func); }
+                Inst::Call { func, .. } => { called.insert(func); }
+                _ => {}
+            }
         }
     }
-    set
+    (spawns, called)
 }
 
 fn callee_eligible(caller: &IrFunc, callee: &IrFunc, arg_len: usize, spawns: &FastSet<FuncId>) -> bool {
@@ -81,8 +85,8 @@ fn clone_func(f: &IrFunc) -> IrFunc {
     }
 }
 
-fn has_eligible_call(caller: &IrFunc, snapshot: &[Option<IrFunc>], spawns: &FastSet<FuncId>) -> bool {
-    caller.insts.iter().any(|inst| {
+fn first_eligible_call(caller: &IrFunc, snapshot: &[Option<IrFunc>], spawns: &FastSet<FuncId>) -> Option<usize> {
+    caller.insts.iter().position(|inst| {
         if let Inst::Call { func, args, .. } = inst {
             if let Some(Some(callee)) = snapshot.get(func.0 as usize) {
                 return callee_eligible(caller, callee, args.len(), spawns);
@@ -93,17 +97,25 @@ fn has_eligible_call(caller: &IrFunc, snapshot: &[Option<IrFunc>], spawns: &Fast
 }
 
 pub fn inline_small_calls(ir: &mut IrModule) {
-    let spawns = collect_spawn_targets(ir);
+    let (spawns, called) = collect_spawn_and_call_targets(ir);
+    if called.is_empty() { return; }
+    let mut any_snap = false;
     let snapshot: Vec<Option<IrFunc>> = ir.funcs.iter().map(|f| {
-        let eligible = !f.insts.is_empty() && f.insts.len() <= 28 && !f.is_main && !spawns.contains(&f.id);
-        if eligible { Some(clone_func(f)) } else { None }
+        if !f.insts.is_empty() && f.insts.len() <= 28 && !f.is_main
+            && !spawns.contains(&f.id) && called.contains(&f.id)
+        {
+            any_snap = true;
+            Some(clone_func(f))
+        } else { None }
     }).collect();
-    if snapshot.iter().all(Option::is_none) { return; }
+    if !any_snap { return; }
     for caller in &mut ir.funcs {
-        if caller.insts.len() > 2048 || !has_eligible_call(caller, &snapshot, &spawns) { continue; }
+        if caller.insts.len() > 2048 { continue; }
+        let Some(first_pos) = first_eligible_call(caller, &snapshot, &spawns) else { continue; };
         let mut added = 0usize;
         let mut out = Vec::with_capacity(caller.insts.len());
-        let orig = std::mem::take(&mut caller.insts);
+        let mut orig = std::mem::take(&mut caller.insts).into_iter();
+        out.extend(orig.by_ref().take(first_pos));
         for inst in orig {
             if let Inst::Call { dst, func, args } = &inst {
                 if let Some(Some(callee)) = snapshot.get(func.0 as usize) {

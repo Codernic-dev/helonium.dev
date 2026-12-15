@@ -100,8 +100,11 @@ fn walk_dom(
     b: usize, mut cur: DomFacts, ctx: RangeCtx<'_>, blocks: &[BasicBlock], dom: &DomTree,
     out: &mut [DomFacts],
 ) {
+    if blocks[b].end == 0 || dom.children[b].is_empty() {
+        out[b] = cur;
+        return;
+    }
     out[b] = cur.clone();
-    if blocks[b].end == 0 { return; }
     for p in blocks[b].start..blocks[b].end {
         record_call_upper_bounds(ctx, p, &mut cur);
     }
@@ -110,8 +113,9 @@ fn walk_dom(
         Inst::Branch { cond, then_lbl, else_lbl } if then_lbl != else_lbl => Some((cond, then_lbl, else_lbl)),
         _ => None,
     };
-    for &c in &dom.children[b] {
-        let mut next = cur.clone();
+    let last_idx = dom.children[b].len() - 1;
+    for (ci, &c) in dom.children[b].iter().enumerate() {
+        let mut next = if ci == last_idx { std::mem::take(&mut cur) } else { cur.clone() };
         if let Some((cond, then_lbl, else_lbl)) = branch {
             if blocks[c].preds.len() == 1 {
                 if matches!(ctx.insts[blocks[c].start], Inst::Label(l) if l == then_lbl) {

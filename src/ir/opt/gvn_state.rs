@@ -12,6 +12,7 @@ use crate::ir::{FuncId, VReg};
 #[derive(Clone)]
 pub struct GvnState {
     pub regs: Vec<RegSlot>,
+    pub has_copies: bool,
     pub const_cse: FastMap<i64, (VReg, u32)>,
     pub cse: FastMap<GvnKey, CseEntry>,
     pub mem: FastMap<(VReg, i64), (VReg, u32, u32)>,
@@ -19,7 +20,7 @@ pub struct GvnState {
 
 impl GvnState {
     pub fn with_vregs(n: usize) -> Self {
-        Self { regs: vec![RegSlot::EMPTY; n], const_cse: FastMap::default(), cse: FastMap::default(), mem: FastMap::default() }
+        Self { regs: vec![RegSlot::EMPTY; n], has_copies: false, const_cse: FastMap::default(), cse: FastMap::default(), mem: FastMap::default() }
     }
     #[inline]
     fn ensure_reg(&mut self, v: VReg) {
@@ -76,7 +77,7 @@ impl GvnState {
         self.ensure_reg(dst);
         let s = &mut self.regs[dst.0 as usize];
         s.tag = tag; s.ref_reg = r; s.ref_ver = rv;
-        if tag != TAG_COPY { s.val = val; }
+        if tag == TAG_COPY { self.has_copies = true; } else { s.val = val; }
     }
     pub fn insert_mem(&mut self, key: (VReg, i64), val: VReg, seen: &mut [bool]) {
         mark_v(key.0, seen); mark_v(val, seen);
@@ -100,7 +101,12 @@ impl GvnState {
                 s.tag = TAG_NONE;
             }
         }
-        let mut s = Self { regs, const_cse: FastMap::default(), cse: FastMap::default(), mem: FastMap::default() };
+        let mut s = Self {
+            regs, has_copies: self.has_copies,
+            const_cse: FastMap::with_capacity_and_hasher(self.const_cse.len(), Default::default()),
+            cse: FastMap::with_capacity_and_hasher(self.cse.len(), Default::default()),
+            mem: FastMap::default(),
+        };
         for (&val, &(d, dv)) in &self.const_cse {
             if dv == self.ver(d) && is_single_def(d, defs) { s.const_cse.insert(val, (d, dv)); }
         }

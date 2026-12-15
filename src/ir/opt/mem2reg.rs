@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::cfg::{inst_def, push_uses};
+use super::cfg::push_uses;
 use super::fast_hash::{FastMap, FastSet};
+use super::stack_alias::count_global_defs;
 use crate::ir::{Inst, IrFunc, VReg};
 
 fn eff_offset(base: u32, offset: i32) -> Option<u32> {
@@ -10,13 +11,10 @@ fn eff_offset(base: u32, offset: i32) -> Option<u32> {
 }
 
 fn collect_stack_addrs(insts: &[Inst]) -> (FastMap<VReg, u32>, FastSet<u32>, Vec<u32>) {
-    let mut def_counts = FastMap::default();
+    let def_counts = count_global_defs(insts);
     let mut raw_addrs = Vec::new();
     let mut all_bases = Vec::new();
     for inst in insts {
-        if let Some(d) = inst_def(inst) {
-            *def_counts.entry(d).or_insert(0) += 1;
-        }
         if let Inst::StackAddr { dst, byte_offset } = *inst {
             raw_addrs.push((dst, byte_offset));
             all_bases.push(byte_offset);
@@ -27,7 +25,7 @@ fn collect_stack_addrs(insts: &[Inst]) -> (FastMap<VReg, u32>, FastSet<u32>, Vec
     let mut stack_regs = FastMap::default();
     let mut escaped = FastSet::default();
     for (dst, off) in raw_addrs {
-        if def_counts.get(&dst).copied().unwrap_or(0) == 1 {
+        if def_counts.get(dst.0 as usize).copied().unwrap_or(0) == 1 {
             stack_regs.insert(dst, off);
         } else {
             escaped.insert(off);

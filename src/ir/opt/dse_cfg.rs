@@ -153,11 +153,13 @@ fn step_backward(
     false
 }
 
-fn compute_block_out(blk: &BasicBlock, in_states: &[BitSet], n_bits: usize) -> BitSet {
-    if blk.succs.is_empty() { return BitSet::new(n_bits, false); }
-    let mut out = BitSet::new(n_bits, true);
-    for &s in &blk.succs { out.intersect_from(&in_states[s]); }
-    out
+fn compute_block_out_into(blk: &BasicBlock, in_states: &[BitSet], out: &mut BitSet) {
+    if blk.succs.is_empty() {
+        out.words.fill(0);
+        return;
+    }
+    out.words.copy_from_slice(&in_states[blk.succs[0]].words);
+    for &s in &blk.succs[1..] { out.intersect_from(&in_states[s]); }
 }
 
 pub(super) fn dse_cfg_backward(
@@ -171,21 +173,25 @@ pub(super) fn dse_cfg_backward(
     if table.locs.is_empty() { return; }
     let n_bits = table.locs.len();
     let mut in_states: Vec<BitSet> = (0..blocks.len()).map(|_| BitSet::new(n_bits, true)).collect();
+    let mut state = BitSet::new(n_bits, false);
     for _ in 0..64 {
         let mut changed = false;
         for (bi, blk) in blocks.iter().enumerate().rev() {
-            let mut state = compute_block_out(blk, &in_states, n_bits);
-            for (i, ins) in insts.iter().enumerate().take(blk.end).skip(blk.start).rev() {
-                if !dead[i] { step_backward(ins, &mut state, &table, mem, summaries); }
+            compute_block_out_into(blk, &in_states, &mut state);
+            for i in (blk.start..blk.end).rev() {
+                if !dead[i] { step_backward(&insts[i], &mut state, &table, mem, summaries); }
             }
-            if state.words != in_states[bi].words { in_states[bi] = state; changed = true; }
+            if state.words != in_states[bi].words {
+                in_states[bi].words.copy_from_slice(&state.words);
+                changed = true;
+            }
         }
         if !changed { break; }
     }
     for blk in blocks {
-        let mut state = compute_block_out(blk, &in_states, n_bits);
-        for (i, ins) in insts.iter().enumerate().take(blk.end).skip(blk.start).rev() {
-            if !dead[i] && step_backward(ins, &mut state, &table, mem, summaries) {
+        compute_block_out_into(blk, &in_states, &mut state);
+        for i in (blk.start..blk.end).rev() {
+            if !dead[i] && step_backward(&insts[i], &mut state, &table, mem, summaries) {
                 dead[i] = true;
             }
         }

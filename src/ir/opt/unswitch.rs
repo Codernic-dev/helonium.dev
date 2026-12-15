@@ -184,10 +184,10 @@ fn apply_unswitch(func: &mut IrFunc, cand: &UnswitchCandidate) {
 }
 
 pub fn run_loop_unswitch(func: &mut IrFunc) -> bool {
-    ensure_label_count(func);
     let mut changed = false;
     for _ in 0..MAX_UNSWITCHES_PER_FUNC {
         let Some(cand) = find_candidate(&func.insts) else { break; };
+        if !changed { ensure_label_count(func); }
         apply_unswitch(func, &cand);
         changed = true;
     }

@@ -35,11 +35,12 @@ fn strip_unreachable_blocks(func: &mut IrFunc) {
         }
     }
     if reachable.iter().all(|&r| r) { return; }
-    let mut kept = Vec::with_capacity(func.insts.len());
+    let mut keep = vec![false; func.insts.len()];
     for (bi, blk) in blocks.iter().enumerate() {
-        if reachable[bi] { kept.extend(func.insts[blk.start..blk.end].iter().cloned()); }
+        if reachable[bi] { keep[blk.start..blk.end].fill(true); }
     }
-    func.insts = kept;
+    let mut idx = 0usize;
+    func.insts.retain(|_| { let k = keep[idx]; idx += 1; k });
 }
 
 pub(super) fn strip_fallthrough_jumps(func: &mut IrFunc) {
@@ -55,19 +56,20 @@ pub(super) fn strip_fallthrough_jumps(func: &mut IrFunc) {
             _ => {}
         }
     }
+    let has_ft = (0..func.insts.len().saturating_sub(1)).any(|i| {
+        matches!((&func.insts[i], &func.insts[i + 1]), (Inst::Jump(l1), Inst::Label(l2)) if l1 == l2 && refs.get(l1).copied() == Some(1))
+    });
+    if !has_ft { return; }
     let mut out = Vec::with_capacity(func.insts.len());
-    let mut skip_label: Option<LabelId> = None;
-    for i in 0..func.insts.len() {
-        if let Some(sl) = skip_label.take() {
-            if matches!(func.insts[i], Inst::Label(l) if l == sl) { continue; }
-        }
-        if let (Inst::Jump(l1), Some(Inst::Label(l2))) = (&func.insts[i], func.insts.get(i + 1)) {
-            if l1 == l2 && refs.get(l1).copied() == Some(1) {
-                skip_label = Some(*l1);
+    let mut iter = std::mem::take(&mut func.insts).into_iter().peekable();
+    while let Some(inst) = iter.next() {
+        if let Inst::Jump(l1) = inst {
+            if matches!(iter.peek(), Some(Inst::Label(l2)) if *l2 == l1) && refs.get(&l1).copied() == Some(1) {
+                let _ = iter.next();
                 continue;
             }
         }
-        out.push(func.insts[i].clone());
+        out.push(inst);
     }
     func.insts = out;
 }
@@ -88,51 +90,37 @@ fn strip_unused_labels(func: &mut IrFunc) {
     func.insts.retain(|i| !matches!(i, Inst::Label(l) if !used.contains(l)));
 }
 
-fn max_vreg_bound(func: &IrFunc) -> usize {
-    let mut max_v = func.vreg_count as usize + 1;
-    let mut uses = Vec::new();
-    for inst in &func.insts {
-        for d in inst_defs(inst).into_iter().flatten() {
-            max_v = max_v.max(d.0 as usize + 1);
-        }
-        uses.clear();
-        push_uses(inst, &mut uses);
-        for u in &uses {
-            max_v = max_v.max(u.0 as usize + 1);
-        }
-    }
-    max_v
-}
-
 fn is_pure_with(inst: &Inst, summaries: &FuncSummaries) -> bool {
     is_pure_inst(inst)
         || matches!(inst, Inst::Call { func, .. } | Inst::CallPair { func, .. } if call_is_pure(*func, summaries))
 }
 
-fn mark_live_vregs(func: &IrFunc, max_v: usize, summaries: &FuncSummaries) -> (Vec<bool>, Vec<bool>) {
-    let mut head = vec![u32::MAX; max_v];
-    let mut next = Vec::<(usize, u32)>::new();
-    let mut live = vec![false; max_v];
-    let mut pure_def = vec![false; func.insts.len()];
-    let mut work = Vec::new();
-    let mut uses = Vec::new();
+#[inline]
+fn mark_live_v(v: usize, head: &mut Vec<u32>, live: &mut Vec<bool>, work: &mut Vec<usize>) {
+    if v >= head.len() { head.resize(v + 1, u32::MAX); live.resize(v + 1, false); }
+    if !live[v] { live[v] = true; work.push(v); }
+}
+
+fn mark_live_vregs(func: &IrFunc, summaries: &FuncSummaries) -> (Vec<bool>, Vec<bool>) {
+    let init_v = func.vreg_count as usize + 1;
+    let (mut head, mut live) = (vec![u32::MAX; init_v], vec![false; init_v]);
+    let (mut next, mut pure_def, mut work, mut uses) = (Vec::<(usize, u32)>::new(), vec![false; func.insts.len()], Vec::new(), Vec::new());
     for (idx, inst) in func.insts.iter().enumerate() {
         let defs = inst_defs(inst);
         if is_pure_with(inst, summaries) && defs[0].is_some() {
             pure_def[idx] = true;
             for d in defs.into_iter().flatten() {
+                let di = d.0 as usize;
+                if di >= head.len() { head.resize(di + 1, u32::MAX); live.resize(di + 1, false); }
                 let node = next.len() as u32;
-                next.push((idx, head[d.0 as usize]));
-                head[d.0 as usize] = node;
+                next.push((idx, head[di]));
+                head[di] = node;
             }
             continue;
         }
         uses.clear();
         push_uses(inst, &mut uses);
-        for v in &uses {
-            let vi = v.0 as usize;
-            if !live[vi] { live[vi] = true; work.push(vi); }
-        }
+        for v in &uses { mark_live_v(v.0 as usize, &mut head, &mut live, &mut work); }
     }
     while let Some(vi) = work.pop() {
         let mut cur = head[vi];
@@ -141,10 +129,7 @@ fn mark_live_vregs(func: &IrFunc, max_v: usize, summaries: &FuncSummaries) -> (V
             cur = nxt;
             uses.clear();
             push_uses(&func.insts[idx], &mut uses);
-            for v in &uses {
-                let ui = v.0 as usize;
-                if !live[ui] { live[ui] = true; work.push(ui); }
-            }
+            for v in &uses { mark_live_v(v.0 as usize, &mut head, &mut live, &mut work); }
         }
     }
     (live, pure_def)
@@ -160,12 +145,11 @@ pub fn eliminate_dead_insts_with(func: &mut IrFunc, summaries: &FuncSummaries) {
         strip_unreachable_blocks(func);
     }
     strip_unused_labels(func);
-    let max_v = max_vreg_bound(func);
-    let (live, pure_def) = mark_live_vregs(func, max_v, summaries);
+    let (live, pure_def) = mark_live_vregs(func, summaries);
     let mut idx = 0usize;
     func.insts.retain(|inst| {
         let i = idx;
         idx += 1;
-        !pure_def[i] || inst_defs(inst).into_iter().flatten().any(|d| live[d.0 as usize])
+        !pure_def[i] || inst_defs(inst).into_iter().flatten().any(|d| live.get(d.0 as usize).copied().unwrap_or(false))
     });
 }

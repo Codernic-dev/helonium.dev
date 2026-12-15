@@ -93,7 +93,7 @@ pub(super) fn build_win_job_ui_restrictions() -> WinJobUiRestrictions {
 pub(super) fn build_win_job_extended(max_ticks: i64, max_bytes: i64) -> WinJobExtended {
     let cpu_secs = (max_ticks.max(1) / 500_000).clamp(2, 30);
     let mem = (384usize * 1024 * 1024)
-        .saturating_add((max_bytes.max(0) as usize).clamp(16 * 1024 * 1024, 512 * 1024 * 1024));
+        .saturating_add((max_bytes.max(0) as u64).clamp(16 * 1024 * 1024, 512 * 1024 * 1024) as usize);
     WinJobExtended {
         basic: WinJobBasic {
             time: WinJobTimeAndFlags {

@@ -26,14 +26,12 @@ pub struct SimdSelectMatch {
 
 fn to_map_kind(sk: ScalarKind) -> Option<SimdMapKind> {
     match sk {
-        ScalarKind::I64 => Some(SimdMapKind::I64),
-        ScalarKind::F32 => Some(SimdMapKind::F32),
-        ScalarKind::F64 => Some(SimdMapKind::F64),
-        _ => None,
+        ScalarKind::I32 => Some(SimdMapKind::I32), ScalarKind::I64 => Some(SimdMapKind::I64),
+        ScalarKind::F32 => Some(SimdMapKind::F32), ScalarKind::F64 => Some(SimdMapKind::F64), _ => None,
     }
 }
 
-fn same_width(a: SimdMapKind, b: SimdMapKind) -> bool { (a == SimdMapKind::F32) == (b == SimdMapKind::F32) }
+fn same_width(a: SimdMapKind, b: SimdMapKind) -> bool { a.is_32() == b.is_32() }
 
 fn map_cmp_bin(op: IrBinOp) -> Option<CmpOp> {
     match op {
@@ -70,6 +68,10 @@ impl SelectState {
         else if r != self.iv && !self.defs.contains(&r) { Some(SelectOperand::Scalar(r)) }
         else { None }
     }
+    fn infer_bin_kind(&self, l: VReg, r: VReg) -> SimdMapKind {
+        let is_i32 = |v: VReg| self.elems.get(&self.chase(v)).is_some_and(|&(_, k)| k == SimdMapKind::I32);
+        if is_i32(l) || is_i32(r) { SimdMapKind::I32 } else { SimdMapKind::I64 }
+    }
     fn step_common(&mut self, ins: &Inst) -> bool {
         match *ins {
             Inst::Load64 { dst, addr, offset } if self.valid_dst(dst) && self.valid_dst(addr) => {
@@ -84,6 +86,13 @@ impl SelectState {
                 let r = self.chase(src);
                 if self.defs.contains(&r) && !self.elems.contains_key(&r) && !self.consts.contains_key(&r) && !self.load64s.contains_key(&r) { return false; }
                 self.defs.push(dst); self.movs.insert(dst, r); true
+            }
+            Inst::IntCast { dst, src, kind: ScalarKind::I32 } if self.valid_dst(dst) => {
+                let r = self.chase(src);
+                if let Some(&c) = self.consts.get(&r) { self.defs.push(dst); self.consts.insert(dst, (c as i32) as i64); true }
+                else if self.elems.get(&r).is_some_and(|&(_, k)| k == SimdMapKind::I32) || !self.defs.contains(&r) {
+                    self.defs.push(dst); self.movs.insert(dst, r); true
+                } else { false }
             }
             _ => false,
         }
@@ -133,7 +142,7 @@ fn parse_prefix(body: &[Inst], st: &mut SelectState) -> Option<(usize, SimdMapKi
     for ins in &body[..br_pos] {
         if cmp.is_none() {
             let hit = match *ins {
-                Inst::BinOp { op, dst, lhs, rhs } if st.valid_dst(dst) => map_cmp_bin(op).map(|c| (dst, SimdMapKind::I64, c, lhs, rhs)),
+                Inst::BinOp { op, dst, lhs, rhs } if st.valid_dst(dst) => map_cmp_bin(op).map(|c| (dst, st.infer_bin_kind(lhs, rhs), c, lhs, rhs)),
                 Inst::FloatBinOp { op, dst, lhs, rhs } if st.valid_dst(dst) => map_cmp_fp(op).map(|c| (dst, SimdMapKind::F64, c, lhs, rhs)),
                 Inst::Float32BinOp { op, dst, lhs, rhs } if st.valid_dst(dst) => map_cmp_fp(op).map(|c| (dst, SimdMapKind::F32, c, lhs, rhs)),
                 _ => None,

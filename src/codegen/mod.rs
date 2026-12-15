@@ -16,6 +16,7 @@ pub mod rt_guard;
 pub mod shared_lib;
 pub(crate) mod simd_map_match;
 pub(crate) mod simd_select_match;
+pub(crate) mod simd_unary_fma_match;
 pub mod spirv;
 pub mod ui;
 pub mod wasm32;

@@ -135,11 +135,12 @@ pub(super) fn emit_vmov_sib_x64(
     let (ymm_reg, iv_hw) = reg_iv;
     let b1 = (u8::from(ymm_reg < 8) << 7) | (u8::from(iv_hw < 8) << 6) | (u8::from(base < 8) << 5) | 0x01;
     let (pp, op) = match (kind, is_store) {
-        (SimdMapKind::I64, false) => (0x7e, 0x6f), (SimdMapKind::I64, true) => (0x7e, 0x7f),
+        (SimdMapKind::I64 | SimdMapKind::I32, false) => (0x7e, 0x6f),
+        (SimdMapKind::I64 | SimdMapKind::I32, true) => (0x7e, 0x7f),
         (SimdMapKind::F64, false) => (0x7d, 0x10), (SimdMapKind::F64, true) => (0x7d, 0x11),
         (SimdMapKind::F32, false) => (0x7c, 0x10), (SimdMapKind::F32, true) => (0x7c, 0x11),
     };
-    let (need_disp, sib_sc) = (disp != 0 || (base & 7) == 5, if kind == SimdMapKind::F32 { 0x80 } else { 0xc0 });
+    let (need_disp, sib_sc) = (disp != 0 || (base & 7) == 5, if kind.is_32() { 0x80 } else { 0xc0 });
     let modrm = (if need_disp { 0x40 } else { 0x00 }) | ((ymm_reg & 7) << 3) | 0x04;
     code.extend_from_slice(&[0xc4, b1, pp, op, modrm, sib_sc | ((iv_hw & 7) << 3) | (base & 7)]);
     if need_disp { code.push(disp as u8); }

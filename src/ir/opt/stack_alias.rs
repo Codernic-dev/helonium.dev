@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::cfg::{inst_def, push_uses};
+use super::cfg::{inst_def, inst_defs, push_uses};
 use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::{
     call_arg_is_nocapture, call_arg_is_readonly, call_is_pure, call_writes_mem, FuncSummaries,
@@ -27,11 +27,13 @@ fn add_u32_i64(base: u32, delta: i64) -> Option<u32> {
     (eff >= 0 && eff <= u32::MAX as i64).then_some(eff as u32)
 }
 
-pub fn count_global_defs(insts: &[Inst]) -> FastMap<VReg, usize> {
-    let mut defs = FastMap::default();
+pub fn count_global_defs(insts: &[Inst]) -> Vec<u32> {
+    let mut defs = Vec::new();
     for inst in insts {
-        if let Some(d) = inst_def(inst) {
-            *defs.entry(d).or_insert(0) += 1;
+        for d in inst_defs(inst).into_iter().flatten() {
+            let di = d.0 as usize;
+            if di >= defs.len() { defs.resize(di + 1, 0); }
+            defs[di] += 1;
         }
     }
     defs
@@ -39,12 +41,12 @@ pub fn count_global_defs(insts: &[Inst]) -> FastMap<VReg, usize> {
 
 fn try_propagate_reg(
     inst: &Inst,
-    defs: &FastMap<VReg, usize>,
+    defs: &[u32],
     consts: &FastMap<VReg, i64>,
     stack_regs: &mut FastMap<VReg, (u32, u32)>,
 ) -> bool {
     let Some(dst) = inst_def(inst) else { return false; };
-    if defs.get(&dst).copied().unwrap_or(0) != 1 || stack_regs.contains_key(&dst) {
+    if defs.get(dst.0 as usize).copied().unwrap_or(0) != 1 || stack_regs.contains_key(&dst) {
         return false;
     }
     let resolved = match *inst {
@@ -112,31 +114,32 @@ fn mark_escaped_inst(
     }
 }
 
-pub fn build_stack_alias_info(insts: &[Inst], defs: &FastMap<VReg, usize>) -> StackAliasInfo {
+pub fn build_stack_alias_info(insts: &[Inst], defs: &[u32]) -> StackAliasInfo {
     build_stack_alias_info_with(insts, defs, &FuncSummaries::default())
 }
 
-pub fn build_stack_alias_info_with(
-    insts: &[Inst], defs: &FastMap<VReg, usize>, summaries: &FuncSummaries,
-) -> StackAliasInfo {
+pub fn build_stack_alias_info_with(insts: &[Inst], defs: &[u32], summaries: &FuncSummaries) -> StackAliasInfo {
     let (mut stack_regs, mut dyn_stack_regs, mut consts) = (FastMap::default(), FastMap::default(), FastMap::default());
-    let (mut escaped_bases, mut all_bases) = (FastSet::default(), Vec::new());
+    let (mut escaped_bases, mut all_bases, mut has_addr_arith) = (FastSet::default(), Vec::new(), false);
     for inst in insts {
-        if let Inst::StackAddr { dst, byte_offset } = *inst {
-            all_bases.push(byte_offset);
-            if defs.get(&dst).copied().unwrap_or(0) == 1 { stack_regs.insert(dst, (byte_offset, byte_offset)); }
-            else { escaped_bases.insert(byte_offset); }
-        } else if let Inst::ConstInt { dst, val } = *inst {
-            if defs.get(&dst).copied().unwrap_or(0) == 1 { consts.insert(dst, val); }
+        match *inst {
+            Inst::StackAddr { dst, byte_offset } => {
+                all_bases.push(byte_offset);
+                if defs.get(dst.0 as usize).copied().unwrap_or(0) == 1 { stack_regs.insert(dst, (byte_offset, byte_offset)); }
+                else { escaped_bases.insert(byte_offset); }
+            }
+            Inst::ConstInt { dst, val } if defs.get(dst.0 as usize).copied().unwrap_or(0) == 1 => { consts.insert(dst, val); }
+            Inst::Mov { .. } | Inst::BinOp { op: IrBinOp::Add | IrBinOp::Sub, .. } => has_addr_arith = true,
+            _ => {}
         }
     }
     if !stack_regs.is_empty() {
-        while insts.iter().fold(false, |c, i| c | try_propagate_reg(i, defs, &consts, &mut stack_regs)) {}
-        while insts.iter().fold(false, |c, i| c | try_propagate_dyn_reg(i, defs, &stack_regs, &mut dyn_stack_regs)) {}
-        let mut uses = Vec::new();
-        for inst in insts {
-            mark_escaped_inst(inst, &stack_regs, &dyn_stack_regs, summaries, &mut escaped_bases, &mut uses);
+        if has_addr_arith {
+            while insts.iter().fold(false, |c, i| c | try_propagate_reg(i, defs, &consts, &mut stack_regs)) {}
+            while insts.iter().fold(false, |c, i| c | try_propagate_dyn_reg(i, defs, &stack_regs, &mut dyn_stack_regs)) {}
         }
+        let mut uses = Vec::new();
+        for inst in insts { mark_escaped_inst(inst, &stack_regs, &dyn_stack_regs, summaries, &mut escaped_bases, &mut uses); }
     }
     all_bases.sort_unstable();
     all_bases.dedup();

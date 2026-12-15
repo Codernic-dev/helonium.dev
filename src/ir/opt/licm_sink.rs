@@ -20,14 +20,18 @@ fn push_unique_lbl(exits: &mut Vec<LabelId>, lbl: LabelId) {
 }
 
 fn classify_exit(insts: &[Inst], start: usize, end: usize, exit_lbl: LabelId) -> Option<ExitTarget> {
-    let exit_pos = insts.iter().position(|i| matches!(*i, Inst::Label(l) if l == exit_lbl))?;
-    let has_other_pred = insts.iter().enumerate().any(|(i, ins)| {
-        !(i >= start && i <= end) && match *ins {
-            Inst::Jump(l) => l == exit_lbl,
-            Inst::Branch { then_lbl, else_lbl, .. } => then_lbl == exit_lbl || else_lbl == exit_lbl,
-            _ => false,
+    let (mut exit_pos, mut has_other_pred) = (None, false);
+    for (i, ins) in insts.iter().enumerate() {
+        let in_loop = i >= start && i <= end;
+        match *ins {
+            Inst::Label(l) if l == exit_lbl && exit_pos.is_none() => exit_pos = Some(i),
+            Inst::Jump(l) if !in_loop && l == exit_lbl => has_other_pred = true,
+            Inst::Branch { then_lbl, else_lbl, .. }
+                if !in_loop && (then_lbl == exit_lbl || else_lbl == exit_lbl) => has_other_pred = true,
+            _ => {}
         }
-    });
+    }
+    let exit_pos = exit_pos?;
     let term_prev = exit_pos > 0 && matches!(
         insts[exit_pos - 1],
         Inst::Jump(_) | Inst::Branch { .. } | Inst::Ret { .. } | Inst::Exit { .. }
@@ -112,10 +116,15 @@ struct ExitPlan { unique: FastSet<usize>, remap: FastMap<LabelId, LabelId>, tram
 
 fn build_exit_plan(func: &mut IrFunc, targets: &[ExitTarget]) -> ExitPlan {
     let (mut unique, mut remap, mut tramps) = (FastSet::default(), FastMap::default(), Vec::new());
+    let mut synced_lbls = false;
     for t in targets {
         match *t {
             ExitTarget::Unique(pos) => { unique.insert(pos); }
             ExitTarget::Shared(lbl) => {
+                if !synced_lbls {
+                    for ins in &func.insts { if let Inst::Label(l) = *ins { func.label_count = func.label_count.max(l.0 + 1); } }
+                    synced_lbls = true;
+                }
                 let ded = LabelId(func.label_count);
                 func.label_count += 1;
                 remap.insert(lbl, ded);

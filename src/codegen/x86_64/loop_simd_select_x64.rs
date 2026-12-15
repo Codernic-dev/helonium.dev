@@ -9,6 +9,7 @@ use super::fn_prologue::FnCtxX64;
 use super::loop_accum_x64::pick_bound_reg;
 use super::loop_simd_fp_x64::{emit_vmov_sib_x64, load_ptr_src_x64};
 use super::loop_simd_map_x64::{emit_alias_pair_x64, emit_slot_alias_x64, emit_span_bytes_x64};
+use super::loop_simd_shift_x64::i32_minmax_opc;
 use super::loop_simd_x64::{
     avx2_supported, emit_vmovq_to_xmm, emit_vpbroadcastq_ymm, emit_win64_restore_xmm,
     emit_win64_save_xmm,
@@ -39,9 +40,9 @@ fn emit_broadcast_x64(code: &mut Vec<u8>, stack: u32, opt: &X64FnOpt, kind: Simd
         SelectOperand::Array(_) => return,
     }
     emit_vmovq_to_xmm(code, dst, 0);
-    if kind == SimdMapKind::F32 {
+    if kind.is_32() {
         let b1 = (u8::from(dst < 8) << 7) | 0x40 | (u8::from(dst < 8) << 5) | 0x02;
-        code.extend_from_slice(&[0xc4, b1, 0x7d, 0x18, 0xc0 | ((dst & 7) << 3) | (dst & 7)]);
+        code.extend_from_slice(&[0xc4, b1, 0x7d, if kind == SimdMapKind::I32 { 0x58 } else { 0x18 }, 0xc0 | ((dst & 7) << 3) | (dst & 7)]);
     } else {
         emit_vpbroadcastq_ymm(code, dst, dst);
     }
@@ -96,13 +97,15 @@ fn plan_select_regs(m: &SimdSelectMatch, iv_hw: u8, br: u8, win64: bool) -> Opti
 
 fn emit_cmp_and_blend_x64(code: &mut Vec<u8>, m: &SimdSelectMatch, plan: &SelectPlanX64) {
     let [lr, rr, tr, fr] = plan.op_ymms;
-    let swap = if m.cmp_kind == SimdMapKind::I64 {
+    if let Some(mm) = i32_minmax_opc(m) { emit_vex_3b(code, 0x02, true, 5, lr, rr, mm); return; }
+    let swap = if matches!(m.cmp_kind, SimdMapKind::I64 | SimdMapKind::I32) {
+        let (map, eq_op, gt_op) = if m.cmp_kind == SimdMapKind::I32 { (0x01, 0x76, 0x66) } else { (0x02, 0x29, 0x37) };
         let (opc, s1, s2, sw) = match m.cmp_op {
-            CmpOp::Eq => (0x29, lr, rr, false), CmpOp::Ne => (0x29, lr, rr, true),
-            CmpOp::Gt => (0x37, lr, rr, false), CmpOp::Lt => (0x37, rr, lr, false),
-            CmpOp::Le => (0x37, lr, rr, true), CmpOp::Ge => (0x37, rr, lr, true),
+            CmpOp::Eq => (eq_op, lr, rr, false), CmpOp::Ne => (eq_op, lr, rr, true),
+            CmpOp::Gt => (gt_op, lr, rr, false), CmpOp::Lt => (gt_op, rr, lr, false),
+            CmpOp::Le => (gt_op, lr, rr, true), CmpOp::Ge => (gt_op, rr, lr, true),
         };
-        emit_vex_3b(code, 0x02, true, 4, s1, s2, opc);
+        emit_vex_3b(code, map, true, 4, s1, s2, opc);
         sw
     } else {
         let imm = match m.cmp_op {
@@ -114,13 +117,13 @@ fn emit_cmp_and_blend_x64(code: &mut Vec<u8>, m: &SimdSelectMatch, plan: &Select
         false
     };
     let (f_src, t_src) = if swap { (tr, fr) } else { (fr, tr) };
-    let opc = match m.val_kind { SimdMapKind::I64 => 0x4c, SimdMapKind::F64 => 0x4b, SimdMapKind::F32 => 0x4a };
+    let opc = match m.val_kind { SimdMapKind::I64 | SimdMapKind::I32 => 0x4c, SimdMapKind::F64 => 0x4b, SimdMapKind::F32 => 0x4a };
     emit_vex_3b(code, 0x03, true, 5, f_src, t_src, opc);
     code.push(4 << 4);
 }
 
 fn emit_select_body_x64(code: &mut Vec<u8>, m: &SimdSelectMatch, plan: &SelectPlanX64, iv_hw: u8) {
-    let step = if m.val_kind == SimdMapKind::F32 { 32 } else { 16 };
+    let step = if m.val_kind.is_32() { 32 } else { 16 };
     for k in 0..4u8 {
         let disp = (k as i8) * 32;
         for (idx, &(ps, ptr_hw)) in plan.arrs.iter().enumerate() {
@@ -139,15 +142,15 @@ fn check_alias_and_load_ptrs_x64(
     code: &mut Vec<u8>, stack: u32, opt: &X64FnOpt, cand: &UnrollCand,
     m: &SimdSelectMatch, plan: &SelectPlanX64, iv_hw: u8, disps: &mut Vec<usize>,
 ) {
-    let is_f32 = m.val_kind == SimdMapKind::F32;
+    let is_32 = m.val_kind.is_32();
     let pc_hw = load_ptr_src_x64(code, stack, m.dst_ptr, plan.pc_hw, false);
-    emit_span_bytes_x64(code, stack, opt, &cand.bounds, iv_hw, if is_f32 { 4 } else { 8 }, disps);
+    emit_span_bytes_x64(code, stack, opt, &cand.bounds, iv_hw, if is_32 { 4 } else { 8 }, disps);
     for &(ps, _) in &plan.arrs {
         if ps != m.dst_ptr { emit_alias_pair_x64(code, stack, ps, pc_hw, disps); }
     }
     for ps in plan.arrs.iter().map(|&(p, _)| p).chain(std::iter::once(m.dst_ptr)) {
         if let PtrSrc::Load64 { base, offset } = ps {
-            emit_slot_alias_x64(code, stack, (base, offset), pc_hw, iv_hw, is_f32, disps);
+            emit_slot_alias_x64(code, stack, (base, offset), pc_hw, iv_hw, is_32, disps);
         }
     }
     for &(ps, hw) in &plan.arrs {
@@ -169,7 +172,7 @@ pub(super) fn try_emit_simd_select_x64(
     let xmm_cnt = plan.scalars.len() as u8;
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.code.len();
     if win64 && xmm_cnt > 0 { emit_win64_save_xmm(st.code, xmm_cnt); }
-    let step = if m.val_kind == SimdMapKind::F32 { 32 } else { 16 };
+    let step = if m.val_kind.is_32() { 32 } else { 16 };
     let adj = if cand.body_lbl.is_some() { step - 1 } else { step };
     let mut guard_disps = Vec::new();
     if let Some(d) = emit_preheader_bound(st.code, ctx.local_stack_bytes, opt, &cand.bounds, br, adj) { guard_disps.push(d); }

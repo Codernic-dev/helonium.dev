@@ -2,11 +2,10 @@
 
 use super::cfg::{rewrite_def, rewrite_uses};
 use super::fast_hash::{FastMap, FastSet};
-use super::func_attrs::{FuncSummaries, FuncSummary};
 use super::sret_analyze::{
     analyze_callee, collect_addr_taken, collect_caller_plans, CalleeSretInfo, CallerPlan,
 };
-use super::stack_alias::{build_stack_alias_info_with, count_global_defs, eff_offset, stack_root};
+use super::stack_alias::{eff_offset, stack_root, StackAliasInfo};
 use crate::ir::{FuncId, Inst, IrFunc, IrModule, VReg};
 
 fn is_written_in_entry(insts: &[Inst], target_eff: u32, sret_regs: &FastMap<VReg, i64>) -> bool {
@@ -85,21 +84,16 @@ fn promote_callee_to_regs(f: &mut IrFunc, info: &CalleeSretInfo, offs: &[u32]) {
 }
 
 fn rewrite_const_loads(
-    ir: &mut IrModule, plans: &FastMap<FuncId, CallerPlan>, cands: &FastMap<FuncId, CalleeSretInfo>,
+    ir: &mut IrModule, plans: &FastMap<FuncId, CallerPlan>, aliases: &FastMap<usize, StackAliasInfo>,
 ) {
     if plans.values().all(|p| p.const_offs.is_empty()) { return; }
-    let mut sum: FuncSummaries = FastMap::default();
-    for &fid in cands.keys() {
-        sum.insert(fid, FuncSummary { nocapture_args: 1, ..FuncSummary::unknown() });
-    }
-    for caller in &mut ir.funcs {
+    for (ci, caller) in ir.funcs.iter_mut().enumerate() {
+        let Some(alias) = aliases.get(&ci) else { continue; };
         if !caller.insts.iter().any(|i| matches!(
             i, Inst::Call { dst: None, func, .. } if plans.get(func).is_some_and(|p| !p.const_offs.is_empty())
         )) {
             continue;
         }
-        let defs = count_global_defs(&caller.insts);
-        let alias = build_stack_alias_info_with(&caller.insts, &defs, &sum);
         let mut root_map: FastMap<u32, (u32, FuncId)> = FastMap::default();
         for inst in &caller.insts {
             if let Inst::Call { dst: None, func, args } = inst {
@@ -113,7 +107,7 @@ fn rewrite_const_loads(
         if root_map.is_empty() { continue; }
         for inst in &mut caller.insts {
             if let Inst::Load64 { dst, addr, offset } = *inst {
-                let Some(root) = stack_root(addr, &alias) else { continue; };
+                let Some(root) = stack_root(addr, alias) else { continue; };
                 let Some(&(base_off, fid)) = root_map.get(&root) else { continue; };
                 let Some(&(_, cur)) = alias.stack_regs.get(&addr) else { continue; };
                 let Some(eff) = eff_offset(cur, offset) else { continue; };
@@ -128,17 +122,16 @@ fn rewrite_const_loads(
     }
 }
 
-fn rewrite_caller_sites(caller: &mut IrFunc, plans: &FastMap<FuncId, CallerPlan>) {
+fn rewrite_caller_sites(caller: &mut IrFunc, sorted_offs: &FastMap<FuncId, Vec<u32>>) {
     let has_promoted = caller.insts.iter().any(|i| {
-        matches!(i, Inst::Call { dst: None, func, .. } if plans.contains_key(func))
+        matches!(i, Inst::Call { dst: None, func, .. } if sorted_offs.contains_key(func))
     });
     if !has_promoted { return; }
     let mut out = Vec::with_capacity(caller.insts.len());
     let orig = std::mem::take(&mut caller.insts);
     for inst in orig {
         if let Inst::Call { dst: None, func, mut args } = inst {
-            if let Some(plan) = plans.get(&func) {
-                let offs = sorted_live_offs(&plan.live_offs);
+            if let Some(offs) = sorted_offs.get(&func) {
                 let sret_arg = if offs.len() >= 3 { args[0] } else { args.remove(0) };
                 match offs.as_slice() {
                     [off0, off1, ..] => {
@@ -167,6 +160,8 @@ fn rewrite_caller_sites(caller: &mut IrFunc, plans: &FastMap<FuncId, CallerPlan>
 }
 
 pub fn run_sret_sroa(ir: &mut IrModule) {
+    let any_void_call = ir.funcs.iter().any(|f| f.insts.iter().any(|i| matches!(i, Inst::Call { dst: None, .. })));
+    if !any_void_call { return; }
     let any_cand = ir.funcs.iter().any(|f| {
         !f.is_main && f.param_count > 0 && f.insts.iter().any(|i| matches!(i, Inst::Store64 { .. }))
     });
@@ -176,19 +171,20 @@ pub fn run_sret_sroa(ir: &mut IrModule) {
         .filter_map(|f| analyze_callee(f, &addr_taken).map(|info| (f.id, info)))
         .collect();
     if cands.is_empty() { return; }
-    let mut plans = collect_caller_plans(ir, &cands);
+    let (mut plans, aliases) = collect_caller_plans(ir, &cands);
     if plans.is_empty() { return; }
     for plan in plans.values_mut() {
         plan.live_offs.retain(|o| !plan.const_offs.contains_key(o));
     }
-    rewrite_const_loads(ir, &plans, &cands);
+    rewrite_const_loads(ir, &plans, &aliases);
+    let sorted_offs: FastMap<FuncId, Vec<u32>> = plans.iter()
+        .map(|(&fid, plan)| (fid, sorted_live_offs(&plan.live_offs)))
+        .collect();
     for f in &mut ir.funcs {
-        let Some(plan) = plans.get(&f.id) else { continue; };
-        let Some(info) = cands.get(&f.id) else { continue; };
-        let offs = sorted_live_offs(&plan.live_offs);
-        promote_callee_to_regs(f, info, &offs);
+        let (Some(offs), Some(info)) = (sorted_offs.get(&f.id), cands.get(&f.id)) else { continue; };
+        promote_callee_to_regs(f, info, offs);
     }
     for caller in &mut ir.funcs {
-        rewrite_caller_sites(caller, &plans);
+        rewrite_caller_sites(caller, &sorted_offs);
     }
 }

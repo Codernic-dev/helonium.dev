@@ -9,6 +9,7 @@ use super::loop_accum_arm64::EmitStateArm64;
 use super::loop_simd_arm64::enc_dup_2d;
 use super::loop_simd_fp_arm64::{enc_ldp_q_post, enc_stp_q_post, load_ptr_src_arm64};
 use super::loop_simd_map_arm64::{emit_alias_pair_arm64, emit_slot_alias_arm64, emit_span_bytes_arm64};
+use super::loop_simd_shift_arm64::i32_minmax_base;
 use super::loop_unroll_arm64::{
     emit_b_cond_placeholder, emit_b_placeholder, emit_preheader_bound_arm64,
     emit_scalar_tail_arm64, emit_unroll_guard_arm64, UnrollCand,
@@ -35,7 +36,7 @@ fn emit_broadcast_arm64(
         }
         SelectOperand::Array(_) => return,
     }
-    words.push(if kind == SimdMapKind::F32 { 0x4e04_0c00 | (13 << 5) | vd } else { enc_dup_2d(vd, 13) });
+    words.push(if kind.is_32() { 0x4e04_0c00 | (13 << 5) | vd } else { enc_dup_2d(vd, 13) });
 }
 
 struct SelectPlanArm64 {
@@ -73,14 +74,17 @@ fn build_plan_arm64(m: &SimdSelectMatch) -> SelectPlanArm64 {
 
 fn neon_cmp_word(kind: SimdMapKind, op: CmpOp, mask_v: u32, lr: u32, rr: u32) -> (u32, bool) {
     match kind {
-        SimdMapKind::I64 => match op {
-            CmpOp::Eq => (enc_v3(0x6ee0_8c00, mask_v, lr, rr), false),
-            CmpOp::Ne => (enc_v3(0x6ee0_8c00, mask_v, lr, rr), true),
-            CmpOp::Gt => (enc_v3(0x4ee0_3400, mask_v, lr, rr), false),
-            CmpOp::Lt => (enc_v3(0x4ee0_3400, mask_v, rr, lr), false),
-            CmpOp::Le => (enc_v3(0x4ee0_3400, mask_v, lr, rr), true),
-            CmpOp::Ge => (enc_v3(0x4ee0_3400, mask_v, rr, lr), true),
-        },
+        SimdMapKind::I64 | SimdMapKind::I32 => {
+            let (eq_b, gt_b) = if kind == SimdMapKind::I32 { (0x6ea0_8c00, 0x4ea0_3400) } else { (0x6ee0_8c00, 0x4ee0_3400) };
+            match op {
+                CmpOp::Eq => (enc_v3(eq_b, mask_v, lr, rr), false),
+                CmpOp::Ne => (enc_v3(eq_b, mask_v, lr, rr), true),
+                CmpOp::Gt => (enc_v3(gt_b, mask_v, lr, rr), false),
+                CmpOp::Lt => (enc_v3(gt_b, mask_v, rr, lr), false),
+                CmpOp::Le => (enc_v3(gt_b, mask_v, lr, rr), true),
+                CmpOp::Ge => (enc_v3(gt_b, mask_v, rr, lr), true),
+            }
+        }
         SimdMapKind::F64 => match op {
             CmpOp::Eq => (enc_v3(0x4e60_e400, mask_v, lr, rr), false),
             CmpOp::Ne => (enc_v3(0x4e60_e400, mask_v, lr, rr), true),
@@ -101,11 +105,12 @@ fn neon_cmp_word(kind: SimdMapKind, op: CmpOp, mask_v: u32, lr: u32, rr: u32) ->
 }
 
 fn emit_select_body_arm64(words: &mut Vec<u32>, m: &SimdSelectMatch, plan: &SelectPlanArm64, iv_hw: u32) {
-    let step = if m.val_kind == SimdMapKind::F32 { 16 } else { 8 };
+    let step = if m.val_kind.is_32() { 16 } else { 8 };
     let vreg = |slot: usize, lane: u32| -> u32 {
         let (is_arr, base) = plan.op_bases[slot];
         if is_arr { base + lane } else { base }
     };
+    let mm_base = i32_minmax_base(m);
     for _half in 0..2 {
         for (idx, &(_, ptr_reg)) in plan.arrs.iter().enumerate() {
             let q0 = (idx as u32) * 2;
@@ -113,11 +118,15 @@ fn emit_select_body_arm64(words: &mut Vec<u32>, m: &SimdSelectMatch, plan: &Sele
         }
         for lane in 0..2u32 {
             let mask_v = 16 + lane;
-            let (cmp_w, swap) = neon_cmp_word(m.cmp_kind, m.cmp_op, mask_v, vreg(0, lane), vreg(1, lane));
-            words.push(cmp_w);
-            let (tv, fv) = (vreg(2, lane), vreg(3, lane));
-            let (vn, vm) = if swap { (fv, tv) } else { (tv, fv) };
-            words.push(enc_v3(0x6e60_1c00, mask_v, vn, vm));
+            if let Some(base) = mm_base {
+                words.push(enc_v3(base, mask_v, vreg(0, lane), vreg(1, lane)));
+            } else {
+                let (cmp_w, swap) = neon_cmp_word(m.cmp_kind, m.cmp_op, mask_v, vreg(0, lane), vreg(1, lane));
+                words.push(cmp_w);
+                let (tv, fv) = (vreg(2, lane), vreg(3, lane));
+                let (vn, vm) = if swap { (fv, tv) } else { (tv, fv) };
+                words.push(enc_v3(0x6e60_1c00, mask_v, vn, vm));
+            }
         }
         words.push(enc_stp_q_post(16, 17, 15, 2));
     }
@@ -129,18 +138,18 @@ fn check_alias_and_setup_arm64(
     cand: &UnrollCand, m: &SimdSelectMatch, plan: &SelectPlanArm64, iv_hw: u32,
 ) -> Vec<usize> {
     let mut guard_idxs = Vec::new();
-    let is_f32 = m.val_kind == SimdMapKind::F32;
+    let is_32 = m.val_kind.is_32();
     let pc_hw = load_ptr_src_arm64(words, vreg_base, m.dst_ptr, 11);
-    emit_span_bytes_arm64(words, vreg_base, consts, &cand.bounds, iv_hw, is_f32, &mut guard_idxs);
+    emit_span_bytes_arm64(words, vreg_base, consts, &cand.bounds, iv_hw, is_32, &mut guard_idxs);
     for &(ps, _) in &plan.arrs {
         if ps != m.dst_ptr { emit_alias_pair_arm64(words, vreg_base, ps, pc_hw, &mut guard_idxs); }
     }
     for ps in plan.arrs.iter().map(|&(p, _)| p).chain(std::iter::once(m.dst_ptr)) {
         if let PtrSrc::Load64 { base, offset } = ps {
-            emit_slot_alias_arm64(words, vreg_base, (base, offset), pc_hw, iv_hw, is_f32, &mut guard_idxs);
+            emit_slot_alias_arm64(words, vreg_base, (base, offset), pc_hw, iv_hw, is_32, &mut guard_idxs);
         }
     }
-    let add_base = if is_f32 { 0x8b00_0800 } else { 0x8b00_0c00 };
+    let add_base = if is_32 { 0x8b00_0800 } else { 0x8b00_0c00 };
     words.push(add_base | 15 | (iv_hw << 16) | (pc_hw << 5));
     for &(ps, reg) in &plan.arrs {
         if ps == m.dst_ptr {
@@ -166,7 +175,7 @@ pub(super) fn try_emit_simd_select_arm64(
     let plan = build_plan_arm64(&m);
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.words.len() * 4;
     if iv_spilled { emit_load_vreg(st.words, vreg_base, iv_hw, cand.bounds.iv); }
-    let step = if m.val_kind == SimdMapKind::F32 { 16 } else { 8 };
+    let step = if m.val_kind.is_32() { 16 } else { 8 };
     let adj = if cand.body_lbl.is_some() { step - 1 } else { step };
     let cond_exit = if cand.bounds.cmp_op == IrBinOp::Lt { 0xa } else { 0xc };
     let mut guard_idxs = Vec::new();

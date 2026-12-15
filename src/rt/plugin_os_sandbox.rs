@@ -174,8 +174,7 @@ pub fn run_sandbox_worker_main() -> i32 {
         return write_worker_reply(0, b"SandboxError: JIT provenance verification failed");
     };
     let prov_ok = verify_worker_provenance(&prov_key, &req);
-    prov_key.fill(0);
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    crate::rt::crypto::zeroize::zeroize_bytes(&mut prov_key);
     if !prov_ok {
         return write_worker_reply(0, b"SandboxError: JIT provenance verification failed");
     }

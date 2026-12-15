@@ -101,7 +101,7 @@ fn verify_v1(bytes: &[u8], expected_abi: Option<&[u8; 32]>) -> Result<PluginCaps
     let total = HEADER_LEN.checked_add(blob_len).ok_or_else(|| "capsule length overflow".to_string())?;
     if bytes.len() != total { return Err("capsule length mismatch".into()); }
     let blob = bytes[HEADER_LEN..total].to_vec();
-    if compute_capsule_digest(arch_id, cap_mask, &abi_hash, &blob) != sig {
+    if !super::crypto::constant_time_eq(&compute_capsule_digest(arch_id, cap_mask, &abi_hash, &blob), &sig) {
         return Err("capsule signature verification failed".into());
     }
     if expected_abi.is_some_and(|exp| exp != &abi_hash) { return Err("capsule ABI hash mismatch".into()); }

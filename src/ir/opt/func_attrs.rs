@@ -157,6 +157,7 @@ pub(super) fn summarize_module_with(ir: &IrModule, ret_mode: RetMode) -> FuncSum
     for _ in 0..=(effects.len() * 8 + 8) {
         let (mut changed, mut ret_flipped) = (false, false);
         for (func, (id, eff)) in ir.funcs.iter().zip(&effects) {
+            if !check_ret && eff.callees.is_empty() && eff.param_calls.is_empty() { continue; }
             let (prev, next) = (summaries[id], step_summary(func, eff, &summaries, check_ret));
             if next != prev {
                 if (prev.returns_nonneg && !next.returns_nonneg)
