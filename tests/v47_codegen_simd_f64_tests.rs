@@ -122,7 +122,11 @@ fn simd_f64_opcodes_x64_and_arm64() {
             assert!(x64.windows(2).any(|w| w == [0xc4, 0xe3]), "missing vextractf128/vpermilpd");
         }
         let win = compile_x64(&ir, OsAbi::Windows);
-        assert!(!win.windows(3).any(|w| w == [0xc5, 0xf8, 0x77]), "Windows ABI must skip AVX2");
+        if cfg!(target_arch = "x86_64") && std::arch::is_x86_feature_detected!("avx2") {
+            assert!(win.windows(4).any(|w| w == [0x48, 0x83, 0xec, 0x40]), "Win64 missing sub rsp, 64");
+            assert!(win.windows(4).any(|w| w == [0x48, 0x83, 0xc4, 0x40]), "Win64 missing add rsp, 64");
+            assert!(win.windows(3).any(|w| w == [0xc5, 0xf8, 0x77]), "Win64 missing vzeroupper");
+        }
         let arm = compile_arm64(&ir);
         let words: Vec<u32> = arm.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes).collect();
         assert!(words.iter().any(|&w| (w & 0xffe0_fc00) == 0x4e60_d400), "missing NEON fadd .2d");

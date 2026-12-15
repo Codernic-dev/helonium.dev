@@ -23,6 +23,8 @@ pub fn emit_binop(words: &mut Vec<u32>, vreg_base: u32, op: IrBinOp, dst: VReg, 
             words.push(0x9ac0_0c00 | (r << 16) | (l << 5) | 12);
             words.push(0x9b00_8000 | (r << 16) | (l << 10) | (12 << 5) | d);
         }
+        IrBinOp::BitXor => words.push(0xca00_0000 | (r << 16) | (l << 5) | d),
+        IrBinOp::Shl => words.push(0x9ac0_2000 | (r << 16) | (l << 5) | d),
         IrBinOp::Eq => { words.push(enc_cmp_reg(l, r)); words.push(enc_cset(d, 0x0)); }
         IrBinOp::Ne => { words.push(enc_cmp_reg(l, r)); words.push(enc_cset(d, 0x1)); }
         IrBinOp::Lt => { words.push(enc_cmp_reg(l, r)); words.push(enc_cset(d, 0xb)); }

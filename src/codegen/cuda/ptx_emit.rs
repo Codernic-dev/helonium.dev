@@ -39,7 +39,8 @@ fn emit_int_bin(o: &mut String, op: IrBinOp, d: u32, l: u32, r: u32) {
     let ins = match op {
         IrBinOp::Add => "add.s64", IrBinOp::Sub => "sub.s64",
         IrBinOp::Mul => "mul.lo.s64", IrBinOp::Div => "div.s64",
-        IrBinOp::Rem => "rem.s64", _ => "add.s64",
+        IrBinOp::Rem => "rem.s64", IrBinOp::BitXor => "xor.b64",
+        IrBinOp::Shl => "shl.b64", _ => "add.s64",
     };
     let _ = writeln!(o, "    {ins} %rd{d}, %rd{l}, %rd{r};");
 }

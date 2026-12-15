@@ -10,6 +10,8 @@ pub fn fold_bin(op: IrBinOp, a: i64, b: i64) -> Option<i64> {
         IrBinOp::Mul => a.wrapping_mul(b),
         IrBinOp::Div => if b == 0 || (a == i64::MIN && b == -1) { return None; } else { a / b },
         IrBinOp::Rem => if b == 0 || (a == i64::MIN && b == -1) { return None; } else { a % b },
+        IrBinOp::BitXor => a ^ b,
+        IrBinOp::Shl => a.wrapping_shl(b as u32),
         IrBinOp::Eq => i64::from(a == b),
         IrBinOp::Ne => i64::from(a != b),
         IrBinOp::Lt => i64::from(a < b),

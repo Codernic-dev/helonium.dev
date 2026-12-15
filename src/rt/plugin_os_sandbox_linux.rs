@@ -23,6 +23,7 @@ pub(super) struct LandlockRulesetAttr {
     pub(super) scoped: u64,
 }
 
+pub(super) const SYS_CLOSE_RANGE: std::ffi::c_long = 436;
 pub(super) const SYS_LANDLOCK_CREATE_RULESET: std::ffi::c_long = 444;
 pub(super) const SYS_LANDLOCK_RESTRICT_SELF: std::ffi::c_long = 446;
 pub(super) const LANDLOCK_CREATE_RULESET_VERSION: usize = 1;

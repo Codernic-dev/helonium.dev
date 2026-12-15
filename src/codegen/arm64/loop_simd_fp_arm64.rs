@@ -50,7 +50,7 @@ fn match_f64_load_add_arm64(body: &[Inst], iv: VReg, limit: VReg) -> Option<(u32
 }
 
 #[inline]
-fn enc_ldp_q_post(qt1: u32, qt2: u32, rn: u32, imm16: u32) -> u32 {
+pub(super) fn enc_ldp_q_post(qt1: u32, qt2: u32, rn: u32, imm16: u32) -> u32 {
     0xacc0_0000 | ((imm16 & 0x7f) << 15) | (qt2 << 10) | (rn << 5) | qt1
 }
 
@@ -83,7 +83,7 @@ fn emit_neon_f64_body(words: &mut Vec<u32>, iv_hw: u32) {
     words.push(enc_add_imm12(iv_hw, iv_hw, 8));
 }
 
-fn emit_neon_f64_merge(words: &mut Vec<u32>, acc_hw: u32) {
+pub(super) fn emit_neon_f64_merge(words: &mut Vec<u32>, acc_hw: u32) {
     words.push(enc_fadd_2d(0, 0, 1));
     words.push(enc_fadd_2d(2, 2, 3));
     words.push(enc_fadd_2d(0, 0, 2));
@@ -98,8 +98,13 @@ pub(super) fn try_emit_simd_f64_arm64(
     st: &mut EmitStateArm64<'_>, vreg_base: u32,
 ) -> Option<usize> {
     let body_slice = &f.insts[cand.body_start..cand.iv_step_start];
-    let (iv_hw, acc_hw, ptr_hw) =
-        match_f64_load_add_arm64(body_slice, cand.bounds.iv, cand.bounds.limit)?;
+    let Some((iv_hw, acc_hw, ptr_hw)) =
+        match_f64_load_add_arm64(body_slice, cand.bounds.iv, cand.bounds.limit)
+    else {
+        return super::loop_simd_fp_dot_arm64::try_emit_simd_f64_dot_arm64(
+            f, cand, consts, st, vreg_base,
+        );
+    };
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.words.len() * 4;
     for vd in 0..4u32 {
         st.words.push(enc_eor_16b(vd));

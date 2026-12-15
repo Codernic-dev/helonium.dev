@@ -92,6 +92,11 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     unsafe {
         if prctl(4, 0, 0, 0, 0) != 0 { return Err("prctl(PR_SET_DUMPABLE) failed".into()); }
         if prctl(38, 1, 0, 0, 0) != 0 { return Err("prctl(NO_NEW_PRIVS) failed".into()); }
+        if syscall(linux::SYS_CLOSE_RANGE, 3usize, u32::MAX as usize, 0usize) != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(38)
+        {
+            for fd in 3..64 { let _ = close(fd); }
+        }
         let abi = syscall(linux::SYS_LANDLOCK_CREATE_RULESET, 0usize, 0usize, linux::LANDLOCK_CREATE_RULESET_VERSION);
         if abi >= 1 {
             let (attr, attr_sz) = linux::landlock_ruleset_attr_for_abi(abi);
@@ -125,6 +130,7 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         fn AssignProcessToJobObject(job: isize, proc_h: isize) -> i32;
         fn GetCurrentProcess() -> isize;
         fn CloseHandle(h: isize) -> i32;
+        fn SetProcessMitigationPolicy(policy: i32, lp_buffer: usize, dw_length: usize) -> i32;
     }
     let info = win::build_win_job_extended(max_ticks, max_bytes);
     let ui = win::build_win_job_ui_restrictions();
@@ -137,8 +143,20 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         unsafe { CloseHandle(job); }
         return Err("SandboxError: SetInformationJobObject failed".into());
     }
-    if unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) } == 0 {
-        unsafe { CloseHandle(job); }
+    let dyn_code = win::DYNAMIC_CODE_PROHIBIT;
+    if unsafe {
+        let ok = AssignProcessToJobObject(job, GetCurrentProcess()) != 0;
+        if ok {
+            let _ = SetProcessMitigationPolicy(
+                win::PROCESS_DYNAMIC_CODE_POLICY,
+                std::ptr::addr_of!(dyn_code) as usize,
+                std::mem::size_of::<u32>(),
+            );
+        } else {
+            CloseHandle(job);
+        }
+        !ok
+    } {
         return Err("SandboxError: AssignProcessToJobObject failed".into());
     }
     Ok(())
@@ -154,10 +172,13 @@ pub fn run_sandbox_worker_main() -> i32 {
         Ok(req) => req,
         Err(msg) => return write_worker_reply(0, msg),
     };
-    let Some(prov_key) = prov_key else {
+    let Some(mut prov_key) = prov_key else {
         return write_worker_reply(0, b"SandboxError: JIT provenance verification failed");
     };
-    if !verify_worker_provenance(&prov_key, &req) {
+    let prov_ok = verify_worker_provenance(&prov_key, &req);
+    prov_key.fill(0);
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    if !prov_ok {
         return write_worker_reply(0, b"SandboxError: JIT provenance verification failed");
     }
     let method = String::from_utf8_lossy(&req.body[..req.m_len]).into_owned();

@@ -45,7 +45,7 @@ pub(super) fn enc_fmov_x_d(xd: u32, dn: u32) -> u32 {
     0x9e66_0000 | (dn << 5) | xd
 }
 
-fn emit_neon_preheader(words: &mut Vec<u32>, iv_hw: u32) {
+pub(super) fn emit_neon_preheader(words: &mut Vec<u32>, iv_hw: u32) {
     for vd in 0..4u32 {
         words.push(enc_eor_16b(vd));
     }
@@ -71,7 +71,7 @@ fn emit_neon_loop_body(words: &mut Vec<u32>, iv_hw: u32) {
     words.push(enc_add_imm12(iv_hw, iv_hw, 8));
 }
 
-fn emit_neon_merge(words: &mut Vec<u32>, acc_hw: u32) {
+pub(super) fn emit_neon_merge(words: &mut Vec<u32>, acc_hw: u32) {
     words.push(enc_add_2d(0, 0, 1));
     words.push(enc_add_2d(2, 2, 3));
     words.push(enc_add_2d(0, 0, 2));
@@ -88,7 +88,15 @@ pub(super) fn try_emit_simd_reduce_arm64(
     let Some((iv_hw, acc_hw, kind)) =
         match_simd_reduce_arm64(body_slice, cand.bounds.iv, cand.bounds.limit, consts)
     else {
-        return super::loop_simd_fp_arm64::try_emit_simd_f64_arm64(f, cand, consts, st, vreg_base);
+        return super::loop_simd_dot_arm64::try_emit_simd_dot_arm64(
+            f, cand, consts, st, vreg_base,
+        )
+        .or_else(|| {
+            super::loop_simd_xor_arm64::try_emit_simd_xor_arm64(f, cand, consts, st, vreg_base)
+        })
+        .or_else(|| {
+            super::loop_simd_fp_arm64::try_emit_simd_f64_arm64(f, cand, consts, st, vreg_base)
+        });
     };
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.words.len() * 4;
     let ptr_hw = match kind {

@@ -298,6 +298,77 @@
   - Add bitwise `BitXor`/`Shl` IR support or pattern-match bitwise/shift `expr(iv)` reductions in `loop_simd_expr_*`.
   - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 ABI, and `JOB_OBJECT` verification.
 
+## 11. Cycle 23 — `helonium-core` `explore` (2026-12-15)
+
+### Parallel Exploratory Probes & Merged Tracks
+
+1. **AVX2/FMA & NEON `f64` Dot-Product Reductions + Win64 `xmm6..9` Save/Restore (`src/codegen/x86_64/loop_simd_fp_dot_x64.rs`, `src/codegen/arm64/loop_simd_fp_dot_arm64.rs`, `src/codegen/x86_64/loop_simd_x64.rs`, `src/codegen/x86_64/loop_simd_fp_x64.rs`, `tests/v48_codegen_simd_dot_tests.rs`) — MERGED**:
+   - Vectorized `acc += a[i] * b[i]` (`ScalarKind::F64`) using `vfmadd231pd` (or `vmulpd` + `vaddpd` fallback) across 4x `ymm0..3` accumulators (`16` `f64`/iter) on `x86_64` and NEON `ldp q4..7`/`q16..19` + `fmla .2d` (`8` `f64`/iter) on `arm64`, with `resolve_ptr_x64` handling spilled pointers under Win64's 7-GPR regalloc.
+   - Added `emit_win64_save_xmm6_9` / `emit_win64_restore_xmm6_9` (`sub rsp, 64` / `vmovdqu` / `add rsp, 64`) in `loop_simd_x64.rs` (`199` LOC), enabling AVX2 `i64` and `f64` SIMD reductions on `OsAbi::Windows`.
+   - Added `tests/v48_codegen_simd_dot_tests.rs` (`197` LOC, `4/4` passing, including `0..=100` sizes, Win64 opcode checks, and `qemu-aarch64` parity): `BENCH_V48_SIMD_F64_DOT elements=10000000 scalar_us=43968 simd_us=895` (`~49.1x` speedup).
+
+2. **`i64` Dot-Product (`vpmuludq`/`umull`) & Bitwise `BitXor`/`Shl` IR + SIMD `vpxor`/`eor .16b` (`src/ir/types.rs`, `src/codegen/x86_64/loop_simd_dot_x64.rs`, `src/codegen/arm64/loop_simd_dot_arm64.rs`, `src/codegen/x86_64/loop_simd_xor_x64.rs`, `src/codegen/arm64/loop_simd_xor_arm64.rs`) — MERGED**:
+   - Vectorized `i64` dot-product `acc += a[i] * b[i]` using 64-bit schoolbook multiply (`vpmuludq` + `vpsrlq` + `vpsllq` + `vpaddq` on AVX2; `uzp1`/`uzp2` + `umull`/`umlal` + `shl .2d, #32` + `add .2d` on NEON): `BENCH_V48_DOT_I64 dot_10m_elf_us=1313` (vs `3090 us` 4x scalar unroll baseline, `~2.35x` speedup), verified in `tests/v48_simd_dot_i64_tests.rs` (`186` LOC, `3/3` passing, including `hi32` cross-term and `qemu-aarch64` parity).
+   - Added `IrBinOp::BitXor` and `IrBinOp::Shl` across `src/ir/` (`types.rs`, `const_cse.rs`, `gvn_reassoc.rs`, `func_ret_step.rs`) and all 7 codegen backends (`x86_64`, `arm64`, `wasm32`, `wgsl`, `metal`, `cuda`, `spirv`), plus AVX2 `vpxor` / NEON `eor .16b` reductions (`acc ^= iv ^ C`, `acc += iv ^ C`) verified in `tests/v48_bitwise_simd_xor_tests.rs` (`148` LOC, `2/2` passing).
+
+3. **Linux `SYS_CLOSE_RANGE`, Windows `PROCESS_DYNAMIC_CODE_POLICY` & Key Scrubbing (`src/rt/plugin_os_sandbox.rs`, `src/rt/plugin_os_sandbox_linux.rs`, `src/rt/plugin_os_sandbox_win.rs`, `tests/v48_sandbox_hardening_tests.rs`) — MERGED**:
+   - Closed all inherited FDs `>= 3` via `SYS_CLOSE_RANGE` (436) with `3..64` `close()` fallback on `ENOSYS` before Landlock/seccomp in `apply_kernel_sandbox`.
+   - Added Windows `SetProcessMitigationPolicy(PROCESS_DYNAMIC_CODE_POLICY = 2, DYNAMIC_CODE_PROHIBIT = 1)` after `AssignProcessToJobObject` for `W^X` parity with Linux `PR_SET_MDWE`, and zeroized `prov_key.fill(0)` immediately after `verify_worker_provenance`.
+   - Added `tests/v48_sandbox_hardening_tests.rs` (`100` LOC, `2/2` passing) verifying `HELO_SANDBOX_IPC_FD=2` framing, trailing-byte rejection, and seccomp `KILL` on 17 privilege/namespace/kernel-interface syscalls including `close_range` (436).
+
+### Post-Edit Explore Verification
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `124` blocks (`441` passed, `0` failed, `0` ignored) |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v46_codegen_simd_reduce_tests --test v47_codegen_simd_expr_arr_tests --test v47_codegen_simd_f64_tests --test v47_sandbox_ipc_provenance_tests --test v48_codegen_simd_dot_tests --test v48_simd_dot_i64_tests --test v48_bitwise_simd_xor_tests --test v48_sandbox_hardening_tests -- --nocapture` | `25` passed (`4+4+4+2+4+3+2+2`), `0` failed |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins` | `0` errors, `0` warnings |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json` (`src/codegen/x86_64/`, `src/codegen/arm64/`, `src/ir/`, `tests/`) | `0` violations (`26/26`, `24/24`, `75/75`, `111/111`) |
+
+### Dead-Ends & Next-Cycle Recommendations
+
+- **Dead-End**: Surface AST (`src/ast/ids.rs` `BinOp`), lexer, and parser do not yet expose `^` or `<<` operators; `IrBinOp::BitXor`/`Shl` are wired at the IR and backend levels.
+- **Dead-End**: Native `MAP_JIT` (`pthread_jit_write_protect_np`), `aarch64` `__clear_cache`, and Windows `JOB_OBJECT` / `SetProcessMitigationPolicy` / Win64 AVX2 runtime execution remain unexecutable on the Linux host and require native Apple Silicon macOS and Windows CI runners.
+- **Next-Cycle Recommendations**:
+  - Converge Cycle 23 changes onto `main` and push to `origin/main`.
+  - Expose bitwise `^`, `&`, `|`, `<<`, `>>` operators in the Helonium surface lexer/parser/HIR lowering (`src/ast/`, `src/parser/`, `src/ir/lower*`) to unlock end-to-end `.hl` bitwise & `vpxor` SIMD compilation.
+  - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 AVX2 `xmm6..9` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
+
+## 12. Cycle 23 — `helonium-core` `converge` (2026-12-15)
+
+### Converge Hardening & Verification Summary
+
+- **Pirsig AST & Codegen Register-Clobber Hardening (`src/codegen/x86_64/loop_simd_fp_dot_x64.rs`, `loop_simd_x64.rs`, `loop_simd_fp_x64.rs`, `tests/v48_*.rs`)**:
+  - Packed `(map, w_bit, op)` in `emit_vex_256_pd` (`loop_simd_fp_dot_x64.rs`, `141` LOC) so all functions conform to `<= 6` parameters, added an explicit `avx2_supported()` guard inside `try_emit_simd_f64_dot_x64`, and added `r != 0` to the `bound_reg.is_none()` fallback guard so `emit_unroll_guard`'s `cmp_reg = 0` (`rax`) can never clobber `pb_hw`.
+  - Compacted `try_emit_simd_reduce_x64` (`loop_simd_x64.rs`, `176` LOC) and `try_emit_simd_f64_x64` (`loop_simd_fp_x64.rs`, `129` LOC), and split `make_dot_func`/`make_dot_ir` (`tests/v48_simd_dot_i64_tests.rs`, `173` LOC) and `make_xor_fn`/`make_xor_ir` (`tests/v48_bitwise_simd_xor_tests.rs`, `148` LOC) so every function across all 37 touched Rust files conforms to `<= 40` LOC/fn, `<= 200` LOC/file, and `<= 6` parameters.
+- **IPC Provenance Key Scrubbing (`src/rt/plugin_os_sandbox.rs`)**:
+  - Added `std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst)` immediately after `prov_key.fill(0)` in `run_sandbox_worker_main` (`197` LOC) to prevent dead-store elimination of the 32-byte provenance key scrub with zero `unsafe`.
+- **Clippy Gate**: `cargo clippy --all-targets -- -D warnings` passed with `0` warnings.
+- **Full Test Suite**: `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` passed across `124` test result blocks (`441` passed, `0` failed, `0` ignored).
+- **Release Benchmarks (`v43`–`v48`)**: `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v43_codegen_unroll_tests --test v44_codegen_accum_tests --test v46_codegen_simd_reduce_tests --test v47_codegen_simd_expr_arr_tests --test v47_codegen_simd_f64_tests --test v47_sandbox_ipc_provenance_tests --test v48_codegen_simd_dot_tests --test v48_simd_dot_i64_tests --test v48_bitwise_simd_xor_tests --test v48_sandbox_hardening_tests -- --nocapture` passed `31 / 31` (`4+2+4+4+4+2+4+3+2+2`), `0` failed:
+  - `BENCH_V43 source_jit_10m_us=957 unrolled_10m_us=252 scalar_bytes=501 unrolled_bytes=701`
+  - `BENCH_V44_QUAD_ACCUM quad_mul_10m_us=5735`
+  - `BENCH_V46_SIMD_ADD simd_add_10m_us=244 kernel_only_us=238`
+  - `BENCH_V47_SIMD_ARR_I64 arr_10m_elf_us=531`
+  - `BENCH_V47_SIMD_F64 elements=10000000 elf_exec_us=417`
+  - `BENCH_V48_SIMD_F64_DOT elements=10000000 scalar_us=46205 simd_us=725` (`63.7x` speedup)
+  - `BENCH_V48_DOT_I64 dot_10m_elf_us=1300`
+- **Cross-Target Checks**: `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins`, `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins`, and `HELO_SKIP_METAL_SHIMS=1 RUSTFLAGS="-D warnings" cargo check --target x86_64-apple-darwin --lib --bins` all passed with `0` errors and `0` compiler warnings.
+- **Pirsig AST Compliance**: `codernic-pirsig-audit --json` passed with `0` violations across `src/codegen/x86_64/` (`26 / 26`), `src/codegen/arm64/` (`24 / 24`), `src/ir/` (`75 / 75`), and `tests/` (`111 / 111`).
+- **Known Dead-Ends**:
+  - Surface AST (`src/ast/ids.rs` `BinOp`), lexer, and parser do not yet expose `^` or `<<` operators; `IrBinOp::BitXor`/`Shl` are wired at the IR and backend levels.
+  - Native `MAP_JIT` (`pthread_jit_write_protect_np`), `aarch64` `__clear_cache`, and Windows `JOB_OBJECT` / `SetProcessMitigationPolicy` / Win64 AVX2 runtime execution remain unexecutable on the Linux host and require native Apple Silicon macOS and Windows CI runners.
+  - Direct `git worktree add -b exp/...` inside the sandbox previously failed on `.git/refs/heads/exp/...` ref lock creation.
+- **Next-Cycle Recommendations**:
+  - Expose bitwise `^`, `&`, `|`, `<<`, `>>` operators in the Helonium surface lexer/parser/HIR lowering (`src/ast/`, `src/parser/`, `src/ir/lower*`) to unlock end-to-end `.hl` bitwise & `vpxor` SIMD compilation.
+  - Add Win64 `xmm6..9` prologue/epilogue save/restore to `loop_simd_dot_x64.rs` and `xmm6..11` save/restore to `loop_simd_xor_x64.rs` to bring Windows AVX2 parity to `i64` dot-product and XOR reductions.
+  - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 AVX2 `xmm6..9` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
+
+
+
 
 
 

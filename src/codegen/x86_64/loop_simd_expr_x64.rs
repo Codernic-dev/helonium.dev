@@ -23,7 +23,7 @@ pub(super) enum SimdReduceKind {
     AddArrI64 { ptr: VReg },
 }
 
-fn match_acc_add(tail: &[Inst], val: VReg, iv: VReg, limit: VReg) -> Option<VReg> {
+pub(super) fn match_acc_add(tail: &[Inst], val: VReg, iv: VReg, limit: VReg) -> Option<VReg> {
     let Inst::BinOp { op: IrBinOp::Add, dst, lhs, rhs } = *tail.first()? else { return None; };
     let acc = match tail.len() {
         1 => dst,
@@ -153,7 +153,7 @@ pub(super) fn emit_arr_preheader_x64(code: &mut Vec<u8>, stack: u32, ptr: VReg) 
     }
 }
 
-fn emit_vmovdqu_sib(code: &mut Vec<u8>, dst_ymm: u8, base: u8, iv_hw: u8, disp: u8) {
+pub(super) fn emit_vmovdqu_sib(code: &mut Vec<u8>, dst_ymm: u8, base: u8, iv_hw: u8, disp: u8) {
     let b1 = 0x80 | (u8::from(iv_hw < 8) << 6) | (u8::from(base < 8) << 5) | 0x01;
     let mod_bits = if disp == 0 { 0x00 } else { 0x40 };
     let modrm = mod_bits | ((dst_ymm & 7) << 3) | 0x04;

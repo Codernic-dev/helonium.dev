@@ -6,6 +6,8 @@ pub(super) const JOB_LIMIT_PROCESS_MEMORY: u32 = 0x0000_0100;
 pub(super) const JOB_LIMIT_DIE_ON_UNHANDLED_EXCEPTION: u32 = 0x0000_0400;
 pub(super) const JOB_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
 pub(super) const JOB_UILIMIT_ALL: u32 = 0x0000_00FF;
+pub(super) const PROCESS_DYNAMIC_CODE_POLICY: i32 = 2;
+pub(super) const DYNAMIC_CODE_PROHIBIT: u32 = 0x0000_0001;
 
 pub(super) const JOB_LIMIT_FLAGS: u32 = JOB_LIMIT_PROCESS_TIME
     | JOB_LIMIT_ACTIVE_PROCESS
@@ -92,6 +94,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<WinJobExtended>(), 144);
         assert_eq!(std::mem::size_of::<WinJobUiRestrictions>(), 4);
         assert_eq!(build_win_job_ui_restrictions().ui_restrictions_class, JOB_UILIMIT_ALL);
+        assert_eq!(PROCESS_DYNAMIC_CODE_POLICY, 2);
+        assert_eq!(DYNAMIC_CODE_PROHIBIT, 1);
         let info = build_win_job_extended(1_000_000, 64 * 1024 * 1024);
         assert_eq!(info.basic.ws.active_proc_limit, 1);
         assert_eq!(info.basic.time.per_proc_user_time, 20_000_000);

@@ -79,7 +79,8 @@ fn emit_binop(op: IrBinOp, dst: u32, lhs: u32, rhs: u32, out: &mut Vec<u8>) {
     let (opcode, is_cmp) = match op {
         IrBinOp::Add => (0x7C, false), IrBinOp::Sub => (0x7D, false),
         IrBinOp::Mul => (0x7E, false), IrBinOp::Div => (0x7F, false),
-        IrBinOp::Rem => (0x81, false), IrBinOp::Eq => (0x51, true),
+        IrBinOp::Rem => (0x81, false), IrBinOp::BitXor => (0x85, false),
+        IrBinOp::Shl => (0x86, false), IrBinOp::Eq => (0x51, true),
         IrBinOp::Ne => (0x52, true), IrBinOp::Lt => (0x53, true),
         IrBinOp::Le => (0x57, true), IrBinOp::Gt => (0x55, true),
         IrBinOp::Ge => (0x59, true),

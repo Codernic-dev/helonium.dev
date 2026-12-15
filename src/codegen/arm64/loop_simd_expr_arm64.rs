@@ -21,7 +21,7 @@ pub(super) enum SimdReduceKind {
     AddArrI64 { ptr: VReg },
 }
 
-fn match_acc_add(tail: &[Inst], val: VReg, iv: VReg, limit: VReg) -> Option<VReg> {
+pub(super) fn match_acc_add(tail: &[Inst], val: VReg, iv: VReg, limit: VReg) -> Option<VReg> {
     let Inst::BinOp { op: IrBinOp::Add, dst, lhs, rhs } = *tail.first()? else { return None; };
     let acc = match tail.len() {
         1 => dst,

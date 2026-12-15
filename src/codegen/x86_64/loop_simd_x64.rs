@@ -27,6 +27,41 @@ pub(super) fn avx2_supported() -> bool {
     }
 }
 
+pub(super) fn fma_supported() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("fma")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+fn emit_vmovdqu_xmm_rsp(code: &mut Vec<u8>, load: bool, xmm: u8, disp: u8) {
+    let op = if load { 0x6f } else { 0x7f };
+    let modrm = 0x44 | ((xmm & 7) << 3);
+    if xmm < 8 {
+        code.extend_from_slice(&[0xc5, 0xfa, op, modrm, 0x24, disp]);
+    } else {
+        code.extend_from_slice(&[0xc4, 0x61, 0x7a, op, modrm, 0x24, disp]);
+    }
+}
+
+pub(super) fn emit_win64_save_xmm6_9(code: &mut Vec<u8>) {
+    code.extend_from_slice(&[0x48, 0x83, 0xec, 0x40]);
+    for i in 0..4u8 {
+        emit_vmovdqu_xmm_rsp(code, false, 6 + i, i * 16);
+    }
+}
+
+pub(super) fn emit_win64_restore_xmm6_9(code: &mut Vec<u8>) {
+    for i in 0..4u8 {
+        emit_vmovdqu_xmm_rsp(code, true, 6 + i, i * 16);
+    }
+    code.extend_from_slice(&[0x48, 0x83, 0xc4, 0x40]);
+}
+
 pub(super) fn emit_vpxor_ymm_zero(code: &mut Vec<u8>, d: u8) {
     let v = (!d & 0x0f) << 3;
     code.extend_from_slice(&[0xc5, 0x85 | v, 0xef, 0xc0 | ((d & 7) << 3) | (d & 7)]);
@@ -57,7 +92,7 @@ pub(super) fn emit_vpbroadcastq_ymm(code: &mut Vec<u8>, dst: u8, src_xmm: u8) {
     code.extend_from_slice(&[0xc4, b1, 0x7d, 0x59, modrm]);
 }
 
-fn emit_simd_preheader(code: &mut Vec<u8>, iv_hw: u8) {
+pub(super) fn emit_simd_preheader(code: &mut Vec<u8>, iv_hw: u8) {
     for d in 0..4u8 {
         emit_vpxor_ymm_zero(code, d);
     }
@@ -88,7 +123,7 @@ fn emit_simd_loop_body(code: &mut Vec<u8>, iv_hw: u8) {
     emit_alu_reg_imm32(code, 0, iv_hw, 16);
 }
 
-fn emit_simd_merge(code: &mut Vec<u8>, acc_hw: u8) {
+pub(super) fn emit_simd_merge(code: &mut Vec<u8>, acc_hw: u8) {
     emit_vpaddq_ymm(code, 0, 0, 1);
     emit_vpaddq_ymm(code, 2, 2, 3);
     emit_vpaddq_ymm(code, 0, 0, 2);
@@ -105,40 +140,26 @@ pub(super) fn try_emit_simd_reduce_x64(
     f: &IrFunc, cand: &UnrollCand, consts: &HashMap<VReg, i64>,
     st: &mut EmitStateX64<'_>, ctx: &FnCtxX64, opt: &X64FnOpt,
 ) -> Option<usize> {
-    if ctx.abi == OsAbi::Windows || !avx2_supported() {
-        return None;
-    }
+    if !avx2_supported() { return None; }
     let body_slice = &f.insts[cand.body_start..cand.iv_step_start];
-    let Some((iv_hw, acc_hw, kind)) =
-        match_simd_reduce_x64(body_slice, cand.bounds.iv, cand.bounds.limit, consts)
-    else {
-        return super::loop_simd_fp_x64::try_emit_simd_f64_x64(f, cand, st, ctx, opt);
+    let Some((iv_hw, acc_hw, kind)) = match_simd_reduce_x64(body_slice, cand.bounds.iv, cand.bounds.limit, consts) else {
+        return super::loop_simd_dot_x64::try_emit_simd_dot_x64(f, cand, st, ctx, opt)
+            .or_else(|| super::loop_simd_xor_x64::try_emit_simd_xor_x64(f, cand, consts, st, ctx, opt))
+            .or_else(|| super::loop_simd_fp_x64::try_emit_simd_f64_x64(f, cand, st, ctx, opt));
     };
     let bound_reg = pick_bound_reg(body_slice, None, ctx.abi == OsAbi::Windows);
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.code.len();
+    if ctx.abi == OsAbi::Windows { emit_win64_save_xmm6_9(st.code); }
     let ptr_base = match kind {
-        SimdReduceKind::AddIv => {
-            emit_simd_preheader(st.code, iv_hw);
-            None
-        }
-        SimdReduceKind::AddExpr { op, c } => {
-            emit_expr_preheader_x64(st.code, ctx.local_stack_bytes, iv_hw, op, c);
-            None
-        }
-        SimdReduceKind::AddArrI64 { ptr } => {
-            Some(emit_arr_preheader_x64(st.code, ctx.local_stack_bytes, ptr))
-        }
+        SimdReduceKind::AddIv => { emit_simd_preheader(st.code, iv_hw); None }
+        SimdReduceKind::AddExpr { op, c } => { emit_expr_preheader_x64(st.code, ctx.local_stack_bytes, iv_hw, op, c); None }
+        SimdReduceKind::AddArrI64 { ptr } => Some(emit_arr_preheader_x64(st.code, ctx.local_stack_bytes, ptr)),
     };
     let adj = if cand.body_lbl.is_some() { 15 } else { 16 };
-    let pre_jo = bound_reg.and_then(|br| {
-        emit_preheader_bound(st.code, ctx.local_stack_bytes, opt, &cand.bounds, br, adj)
-    });
+    let pre_jo = bound_reg.and_then(|br| emit_preheader_bound(st.code, ctx.local_stack_bytes, opt, &cand.bounds, br, adj));
     let simd_hdr_off = st.code.len();
-    let mut guard_disps =
-        emit_unroll_guard(st.code, ctx.local_stack_bytes, opt, &cand.bounds, adj, bound_reg);
-    if let Some(d) = pre_jo {
-        guard_disps.push(d);
-    }
+    let mut guard_disps = emit_unroll_guard(st.code, ctx.local_stack_bytes, opt, &cand.bounds, adj, bound_reg);
+    if let Some(d) = pre_jo { guard_disps.push(d); }
     match ptr_base {
         Some(base) => emit_arr_loop_body_x64(st.code, iv_hw, base),
         None => emit_simd_loop_body(st.code, iv_hw),
@@ -146,10 +167,9 @@ pub(super) fn try_emit_simd_reduce_x64(
     let d_back = emit_jmp_placeholder(st.code);
     st.fixups.push(super::blob::Fixup::Rel32 { disp_pos: d_back, target_off: simd_hdr_off });
     let merge_off = st.code.len();
-    for d in guard_disps {
-        st.fixups.push(super::blob::Fixup::Rel32 { disp_pos: d, target_off: merge_off });
-    }
+    for d in guard_disps { st.fixups.push(super::blob::Fixup::Rel32 { disp_pos: d, target_off: merge_off }); }
     emit_simd_merge(st.code, acc_hw);
+    if ctx.abi == OsAbi::Windows { emit_win64_restore_xmm6_9(st.code); }
     let scalar_off = st.code.len();
     emit_scalar_tail(f, cand, scalar_off, st, ctx, opt);
     Some(cand.end_idx)

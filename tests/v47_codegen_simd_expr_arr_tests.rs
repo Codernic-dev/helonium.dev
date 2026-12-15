@@ -131,7 +131,9 @@ fn simd_expr_iv_edge_cases_and_win64_guard() {
     }
     let m = make_arr_stack_ir(100, IrBinOp::Lt, true, 5050);
     let win_bytes = compile_x64(&m, OsAbi::Windows);
-    assert!(!win_bytes.windows(3).any(|w| w == [0xc5, 0xf8, 0x77]), "Windows ABI must skip AVX2");
+    if cfg!(target_arch = "x86_64") && std::arch::is_x86_feature_detected!("avx2") {
+        assert!(win_bytes.windows(4).any(|w| w == [0x48, 0x83, 0xec, 0x40]) && win_bytes.windows(4).any(|w| w == [0x48, 0x83, 0xc4, 0x40]) && win_bytes.windows(3).any(|w| w == [0xc5, 0xf8, 0x77]), "Win64 missing xmm6..9 save/restore or vzeroupper");
+    }
 }
 
 #[test]

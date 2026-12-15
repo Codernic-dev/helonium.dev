@@ -63,7 +63,7 @@ fn emit_inst(
 fn emit_int_binop(b: &mut SpirvBuilder, types: &SpirvBaseTypes, op: IrBinOp, dst: u32, lhs: u32, rhs: u32) {
     let opcode = match op {
         IrBinOp::Add => 128, IrBinOp::Sub => 130, IrBinOp::Mul => 132,
-        IrBinOp::Div => 135, _ => 128,
+        IrBinOp::Div => 135, IrBinOp::BitXor => 200, IrBinOp::Shl => 196, _ => 128,
     };
     b.emit(opcode, &[types.i64_ty, dst, lhs, rhs]);
 }
