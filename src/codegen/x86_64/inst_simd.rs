@@ -17,12 +17,14 @@ pub fn encode_x64_simd_op(op: IrSimdOp, dst: u8, src: u8) -> Vec<u8> {
     }
 }
 
-pub fn compile_simd_inst(inst: &Inst, code: &mut Vec<u8>, local_stack_bytes: u32) -> bool {
+pub fn compile_simd_inst(
+    inst: &Inst, code: &mut Vec<u8>, local_stack_bytes: u32, is_windows: bool,
+) -> bool {
     let Inst::SimdOp { op, dst, args } = inst else { return false; };
     match *op {
-        IrSimdOp::I8Dot => emit_x64_i8_dot(code, local_stack_bytes, *dst, args),
-        IrSimdOp::I32HAdd => emit_x64_i32_hadd(code, local_stack_bytes, *dst, args),
-        IrSimdOp::F32Fma => emit_x64_f32_fma(code, local_stack_bytes, args),
+        IrSimdOp::I8Dot => emit_x64_i8_dot(code, local_stack_bytes, is_windows, *dst, args),
+        IrSimdOp::I32HAdd => emit_x64_i32_hadd(code, local_stack_bytes, is_windows, *dst, args),
+        IrSimdOp::F32Fma => emit_x64_f32_fma(code, local_stack_bytes, is_windows, args),
         IrSimdOp::TernaryMatVec => {
             super::inst_simd_ternary::emit_x64_ternary_matvec(code, local_stack_bytes, args);
         }
@@ -65,8 +67,11 @@ fn emit_min_len_rcx_rdx(code: &mut Vec<u8>) {
     ]);
 }
 
-fn emit_x64_i8_dot(code: &mut Vec<u8>, stack: u32, dst: Option<VReg>, args: &[VReg]) {
+fn emit_x64_i8_dot(
+    code: &mut Vec<u8>, stack: u32, is_windows: bool, dst: Option<VReg>, args: &[VReg],
+) {
     if args.len() < 4 { return; }
+    if is_windows { code.extend_from_slice(&[0x56, 0x57]); }
     load_rbp_gpr(code, stack, 6, args[0]);
     load_rbp_gpr(code, stack, 1, args[1]);
     load_rbp_gpr(code, stack, 7, args[2]);
@@ -91,11 +96,15 @@ fn emit_x64_i8_dot(code: &mut Vec<u8>, stack: u32, dst: Option<VReg>, args: &[VR
     patch_jmp_tail(code, tail_top);
     patch_jcc_here(code, tail_exit);
     code.extend_from_slice(&[0xc5, 0xf8, 0x77]);
+    if is_windows { code.extend_from_slice(&[0x5f, 0x5e]); }
     if let Some(d) = dst { emit_store_vreg_x64(code, stack, d, 0); }
 }
 
-fn emit_x64_i32_hadd(code: &mut Vec<u8>, stack: u32, dst: Option<VReg>, args: &[VReg]) {
+fn emit_x64_i32_hadd(
+    code: &mut Vec<u8>, stack: u32, is_windows: bool, dst: Option<VReg>, args: &[VReg],
+) {
     if args.len() < 2 { return; }
+    if is_windows { code.push(0x56); }
     load_rbp_gpr(code, stack, 6, args[0]);
     load_rbp_gpr(code, stack, 1, args[1]);
     code.extend_from_slice(&[0x48, 0x31, 0xc0, 0x48, 0x83, 0xf9, 0x00, 0x48, 0x0f, 0x4c, 0xc8, 0xc5, 0xed, 0xef, 0xd2]);
@@ -114,11 +123,13 @@ fn emit_x64_i32_hadd(code: &mut Vec<u8>, stack: u32, dst: Option<VReg>, args: &[
     patch_jmp_tail(code, tail_top);
     patch_jcc_here(code, tail_exit);
     code.extend_from_slice(&[0x48, 0x63, 0xc0, 0xc5, 0xf8, 0x77]);
+    if is_windows { code.push(0x5e); }
     if let Some(d) = dst { emit_store_vreg_x64(code, stack, d, 0); }
 }
 
-fn emit_x64_f32_fma(code: &mut Vec<u8>, stack: u32, args: &[VReg]) {
+fn emit_x64_f32_fma(code: &mut Vec<u8>, stack: u32, is_windows: bool, args: &[VReg]) {
     if args.len() < 5 { return; }
+    if is_windows { code.extend_from_slice(&[0x56, 0x57]); }
     emit_load_vreg_x64(code, stack, 0, args[0]);
     code.extend_from_slice(&[0xc5, 0xf9, 0x6e, 0xc0]); // vmovd xmm0, eax
     code.extend_from_slice(&[0xc4, 0xe2, 0x7d, 0x18, 0xd0]);
@@ -142,6 +153,7 @@ fn emit_x64_f32_fma(code: &mut Vec<u8>, stack: u32, args: &[VReg]) {
     patch_jmp_tail(code, tail_top);
     patch_jcc_here(code, tail_exit);
     code.extend_from_slice(&[0xc5, 0xf8, 0x77]);
+    if is_windows { code.extend_from_slice(&[0x5f, 0x5e]); }
 }
 
 fn load_f64_operands(code: &mut Vec<u8>, local_stack_bytes: u32, args: &[VReg]) {

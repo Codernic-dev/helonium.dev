@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::fast_hash::{FastMap, FastSet};
 use super::stack_alias::{build_stack_alias_info, count_global_defs, eff_offset, StackAliasInfo};
 use crate::ir::{Inst, IrBinOp, IrFunc, VReg};
-use std::collections::{HashMap, HashSet};
 
 struct SroaInfo {
     alias: StackAliasInfo,
@@ -38,11 +38,11 @@ fn build_sroa_info(insts: &[Inst]) -> Option<SroaInfo> {
     Some(SroaInfo { alias, access_offs })
 }
 
-fn compute_promotable_offsets(info: &SroaInfo) -> HashSet<u32> {
+fn compute_promotable_offsets(info: &SroaInfo) -> FastSet<u32> {
     let mut candidates: Vec<u32> = info.access_offs.iter().map(|&(_, e)| e).collect();
     candidates.sort_unstable();
     candidates.dedup();
-    let mut blocked = HashSet::new();
+    let mut blocked = FastSet::default();
     for &eb in info.alias.escaped_bases.iter().chain(info.alias.dyn_stack_regs.values()) {
         let next_b = info.alias.all_bases.iter().copied().find(|&b| b > eb).unwrap_or(u32::MAX);
         for &c in &candidates {
@@ -56,7 +56,7 @@ fn compute_promotable_offsets(info: &SroaInfo) -> HashSet<u32> {
 }
 
 fn is_written_before_branch_or_read(
-    insts: &[Inst], target_eff: u32, stack_regs: &HashMap<VReg, (u32, u32)>,
+    insts: &[Inst], target_eff: u32, stack_regs: &FastMap<VReg, (u32, u32)>,
 ) -> bool {
     for inst in insts {
         match *inst {
@@ -71,8 +71,8 @@ fn is_written_before_branch_or_read(
     false
 }
 
-fn fully_promoted_bases(info: &SroaInfo, promotable: &HashSet<u32>) -> HashSet<u32> {
-    let mut fully = HashSet::new();
+fn fully_promoted_bases(info: &SroaInfo, promotable: &FastSet<u32>) -> FastSet<u32> {
+    let mut fully = FastSet::default();
     for &b in &info.alias.all_bases {
         if info.alias.escaped_bases.contains(&b)
             || info.alias.dyn_stack_regs.values().any(|&r| r == b)
@@ -84,8 +84,8 @@ fn fully_promoted_bases(info: &SroaInfo, promotable: &HashSet<u32>) -> HashSet<u
 }
 
 fn rewrite_insts(
-    func: &mut IrFunc, info: &SroaInfo, promotable: &HashMap<u32, VReg>,
-    fully_promoted: &HashSet<u32>, init_zeros: Vec<Inst>,
+    func: &mut IrFunc, info: &SroaInfo, promotable: &FastMap<u32, VReg>,
+    fully_promoted: &FastSet<u32>, init_zeros: Vec<Inst>,
 ) {
     let mut out = Vec::with_capacity(func.insts.len() + init_zeros.len());
     out.extend(init_zeros);
@@ -117,6 +117,10 @@ fn rewrite_insts(
 }
 
 pub fn run_sroa(func: &mut IrFunc) {
+    if !func.insts.iter().any(|i| matches!(i, Inst::StackAddr { .. })) {
+        func.local_stack_bytes = 0;
+        return;
+    }
     let Some(info) = build_sroa_info(&func.insts) else {
         func.local_stack_bytes = 0;
         return;
@@ -126,7 +130,7 @@ pub fn run_sroa(func: &mut IrFunc) {
     if promo_set.is_empty() && fully_promoted.is_empty() { return; }
     let mut sorted_offs: Vec<u32> = promo_set.iter().copied().collect();
     sorted_offs.sort_unstable();
-    let mut promotable = HashMap::new();
+    let mut promotable = FastMap::default();
     let mut init_zeros = Vec::new();
     for eff in sorted_offs {
         let vr = VReg(func.vreg_count);

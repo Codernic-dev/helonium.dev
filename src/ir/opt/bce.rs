@@ -109,6 +109,7 @@ pub fn eliminate_bounds_checks(func: &mut IrFunc) -> bool {
 }
 
 pub fn eliminate_bounds_checks_with(func: &mut IrFunc, summaries: &FuncSummaries) -> bool {
+    if !func.insts.iter().any(|i| matches!(i, Inst::Exit { .. })) { return false; }
     let facts = analyze_func(func, summaries);
     let blocks = build_blocks(&func.insts);
     let dom = build_dom_tree(&blocks);

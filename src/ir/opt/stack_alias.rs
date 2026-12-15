@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{inst_def, push_uses};
+use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::{
     call_arg_is_nocapture, call_arg_is_readonly, call_is_pure, call_writes_mem, FuncSummaries,
 };
 use super::stack_alias_dyn::{mark_escaped_elem, stack_root_of, try_propagate_dyn_reg};
 use crate::ir::{FuncId, Inst, IrBinOp, VReg};
-use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub struct StackAliasInfo {
-    pub stack_regs: HashMap<VReg, (u32, u32)>,
-    pub dyn_stack_regs: HashMap<VReg, u32>,
-    pub escaped_bases: HashSet<u32>,
+    pub stack_regs: FastMap<VReg, (u32, u32)>,
+    pub dyn_stack_regs: FastMap<VReg, u32>,
+    pub escaped_bases: FastSet<u32>,
     pub all_bases: Vec<u32>,
-    pub consts: HashMap<VReg, i64>,
+    pub consts: FastMap<VReg, i64>,
 }
 
 pub fn eff_offset(base: u32, offset: i32) -> Option<u32> {
@@ -27,8 +27,8 @@ fn add_u32_i64(base: u32, delta: i64) -> Option<u32> {
     (eff >= 0 && eff <= u32::MAX as i64).then_some(eff as u32)
 }
 
-pub fn count_global_defs(insts: &[Inst]) -> HashMap<VReg, usize> {
-    let mut defs = HashMap::new();
+pub fn count_global_defs(insts: &[Inst]) -> FastMap<VReg, usize> {
+    let mut defs = FastMap::default();
     for inst in insts {
         if let Some(d) = inst_def(inst) {
             *defs.entry(d).or_insert(0) += 1;
@@ -39,9 +39,9 @@ pub fn count_global_defs(insts: &[Inst]) -> HashMap<VReg, usize> {
 
 fn try_propagate_reg(
     inst: &Inst,
-    defs: &HashMap<VReg, usize>,
-    consts: &HashMap<VReg, i64>,
-    stack_regs: &mut HashMap<VReg, (u32, u32)>,
+    defs: &FastMap<VReg, usize>,
+    consts: &FastMap<VReg, i64>,
+    stack_regs: &mut FastMap<VReg, (u32, u32)>,
 ) -> bool {
     let Some(dst) = inst_def(inst) else { return false; };
     if defs.get(&dst).copied().unwrap_or(0) != 1 || stack_regs.contains_key(&dst) {
@@ -75,8 +75,8 @@ fn try_propagate_reg(
 }
 
 fn mark_escaped_inst(
-    inst: &Inst, stack_regs: &HashMap<VReg, (u32, u32)>, dyn_regs: &HashMap<VReg, u32>,
-    summaries: &FuncSummaries, escaped: &mut HashSet<u32>, uses: &mut Vec<VReg>,
+    inst: &Inst, stack_regs: &FastMap<VReg, (u32, u32)>, dyn_regs: &FastMap<VReg, u32>,
+    summaries: &FuncSummaries, escaped: &mut FastSet<u32>, uses: &mut Vec<VReg>,
 ) {
     let is_trk = |v| stack_root_of(v, stack_regs, dyn_regs).is_some();
     match *inst {
@@ -112,15 +112,15 @@ fn mark_escaped_inst(
     }
 }
 
-pub fn build_stack_alias_info(insts: &[Inst], defs: &HashMap<VReg, usize>) -> StackAliasInfo {
+pub fn build_stack_alias_info(insts: &[Inst], defs: &FastMap<VReg, usize>) -> StackAliasInfo {
     build_stack_alias_info_with(insts, defs, &FuncSummaries::new())
 }
 
 pub fn build_stack_alias_info_with(
-    insts: &[Inst], defs: &HashMap<VReg, usize>, summaries: &FuncSummaries,
+    insts: &[Inst], defs: &FastMap<VReg, usize>, summaries: &FuncSummaries,
 ) -> StackAliasInfo {
-    let (mut stack_regs, mut dyn_stack_regs, mut consts) = (HashMap::new(), HashMap::new(), HashMap::new());
-    let (mut escaped_bases, mut all_bases) = (HashSet::new(), Vec::new());
+    let (mut stack_regs, mut dyn_stack_regs, mut consts) = (FastMap::default(), FastMap::default(), FastMap::default());
+    let (mut escaped_bases, mut all_bases) = (FastSet::default(), Vec::new());
     for inst in insts {
         if let Inst::StackAddr { dst, byte_offset } = *inst {
             all_bases.push(byte_offset);

@@ -39,7 +39,7 @@ fn emit_vmovdqu_xmm_rsp(code: &mut Vec<u8>, load: bool, xmm: u8, disp: u8) {
 }
 
 pub(super) fn emit_win64_save_xmm(code: &mut Vec<u8>, count: u8) {
-    debug_assert!(count <= 7);
+    assert!(count <= 7, "emit_win64_save_xmm count exceeds disp8 range");
     code.extend_from_slice(&[0x48, 0x83, 0xec, count * 16]);
     for i in 0..count {
         emit_vmovdqu_xmm_rsp(code, false, 6 + i, i * 16);
@@ -47,7 +47,7 @@ pub(super) fn emit_win64_save_xmm(code: &mut Vec<u8>, count: u8) {
 }
 
 pub(super) fn emit_win64_restore_xmm(code: &mut Vec<u8>, count: u8) {
-    debug_assert!(count <= 7);
+    assert!(count <= 7, "emit_win64_restore_xmm count exceeds disp8 range");
     for i in 0..count {
         emit_vmovdqu_xmm_rsp(code, true, 6 + i, i * 16);
     }

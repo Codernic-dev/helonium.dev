@@ -29,6 +29,7 @@ struct LoopCtx {
 }
 
 fn find_inner_loops(insts: &[Inst]) -> Vec<(usize, usize)> {
+    if !insts.iter().any(|i| matches!(i, Inst::Jump(_))) { return Vec::new(); }
     let mut lbl_pos = HashMap::new();
     for (i, inst) in insts.iter().enumerate() {
         if let Inst::Label(l) = *inst { lbl_pos.insert(l, i); }

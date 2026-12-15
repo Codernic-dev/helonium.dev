@@ -8,22 +8,34 @@ pub(super) const JOB_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
 pub(super) const JOB_UILIMIT_ALL: u32 = 0x0000_00FF;
 pub(super) const PROCESS_DYNAMIC_CODE_POLICY: i32 = 2;
 pub(super) const DYNAMIC_CODE_PROHIBIT: u32 = 0x0000_0001;
+pub(super) const PROCESS_STRICT_HANDLE_CHECK_POLICY: i32 = 3;
+pub(super) const STRICT_HANDLE_CHECK_FLAGS: u32 = 0x0000_0003;
 pub(super) const PROCESS_SYSTEM_CALL_DISABLE_POLICY: i32 = 4;
 pub(super) const DISALLOW_WIN32K_SYSTEM_CALLS: u32 = 0x0000_0001;
 pub(super) const PROCESS_EXTENSION_POINT_DISABLE_POLICY: i32 = 6;
 pub(super) const DISABLE_EXTENSION_POINTS: u32 = 0x0000_0001;
 pub(super) const PROCESS_IMAGE_LOAD_POLICY: i32 = 10;
 pub(super) const IMAGE_LOAD_HARDENING_FLAGS: u32 = 0x0000_0007;
+pub(super) const PROCESS_FONT_DISABLE_POLICY: i32 = 12;
+pub(super) const DISABLE_NONSYSTEM_FONTS: u32 = 0x0000_0001;
 pub(super) const PROCESS_CHILD_PROCESS_POLICY: i32 = 14;
 pub(super) const NO_CHILD_PROCESS_CREATION: u32 = 0x0000_0001;
+pub(super) const WIN_ERROR_NOT_SUPPORTED: i32 = 50;
 
 pub(super) const WIN_MITIGATION_POLICIES: &[(i32, u32)] = &[
     (PROCESS_DYNAMIC_CODE_POLICY, DYNAMIC_CODE_PROHIBIT),
+    (PROCESS_STRICT_HANDLE_CHECK_POLICY, STRICT_HANDLE_CHECK_FLAGS),
     (PROCESS_SYSTEM_CALL_DISABLE_POLICY, DISALLOW_WIN32K_SYSTEM_CALLS),
     (PROCESS_EXTENSION_POINT_DISABLE_POLICY, DISABLE_EXTENSION_POINTS),
     (PROCESS_IMAGE_LOAD_POLICY, IMAGE_LOAD_HARDENING_FLAGS),
+    (PROCESS_FONT_DISABLE_POLICY, DISABLE_NONSYSTEM_FONTS),
     (PROCESS_CHILD_PROCESS_POLICY, NO_CHILD_PROCESS_CREATION),
 ];
+
+pub(super) fn should_fail_win_mitigation(policy: i32, err: Option<i32>) -> bool {
+    let is_critical = matches!(policy, PROCESS_DYNAMIC_CODE_POLICY | PROCESS_CHILD_PROCESS_POLICY);
+    !matches!(err, Some(WIN_ERROR_NOT_SUPPORTED)) || is_critical
+}
 
 pub(super) const JOB_LIMIT_FLAGS: u32 = JOB_LIMIT_PROCESS_TIME
     | JOB_LIMIT_ACTIVE_PROCESS
@@ -112,11 +124,17 @@ mod tests {
         assert_eq!(build_win_job_ui_restrictions().ui_restrictions_class, JOB_UILIMIT_ALL);
         assert_eq!(PROCESS_DYNAMIC_CODE_POLICY, 2);
         assert_eq!(DYNAMIC_CODE_PROHIBIT, 1);
-        assert_eq!(WIN_MITIGATION_POLICIES.len(), 5);
+        assert_eq!(WIN_MITIGATION_POLICIES.len(), 7);
+        assert!(WIN_MITIGATION_POLICIES.contains(&(PROCESS_STRICT_HANDLE_CHECK_POLICY, STRICT_HANDLE_CHECK_FLAGS)));
         assert!(WIN_MITIGATION_POLICIES.contains(&(PROCESS_SYSTEM_CALL_DISABLE_POLICY, DISALLOW_WIN32K_SYSTEM_CALLS)));
         assert!(WIN_MITIGATION_POLICIES.contains(&(PROCESS_EXTENSION_POINT_DISABLE_POLICY, DISABLE_EXTENSION_POINTS)));
         assert!(WIN_MITIGATION_POLICIES.contains(&(PROCESS_IMAGE_LOAD_POLICY, IMAGE_LOAD_HARDENING_FLAGS)));
+        assert!(WIN_MITIGATION_POLICIES.contains(&(PROCESS_FONT_DISABLE_POLICY, DISABLE_NONSYSTEM_FONTS)));
         assert!(WIN_MITIGATION_POLICIES.contains(&(PROCESS_CHILD_PROCESS_POLICY, NO_CHILD_PROCESS_CREATION)));
+        assert!(should_fail_win_mitigation(PROCESS_DYNAMIC_CODE_POLICY, Some(WIN_ERROR_NOT_SUPPORTED)));
+        assert!(should_fail_win_mitigation(PROCESS_CHILD_PROCESS_POLICY, Some(WIN_ERROR_NOT_SUPPORTED)));
+        assert!(!should_fail_win_mitigation(PROCESS_FONT_DISABLE_POLICY, Some(WIN_ERROR_NOT_SUPPORTED)));
+        assert!(should_fail_win_mitigation(PROCESS_FONT_DISABLE_POLICY, Some(5)));
         let info = build_win_job_extended(1_000_000, 64 * 1024 * 1024);
         assert_eq!(info.basic.ws.active_proc_limit, 1);
         assert_eq!(info.basic.time.per_proc_user_time, 20_000_000);

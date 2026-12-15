@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{HashMap, HashSet};
-
 use super::cfg::{inst_def, push_uses};
+use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::FuncSummaries;
-use super::licm::{find_inner_loops, preheader_insert_pos};
+use super::licm::preheader_insert_pos;
 use super::licm_mem::{
-    build_func_mem_info_with, elem_aliases_ptr, load64_aliases_store64, summarize_loop_mem,
+    elem_aliases_ptr, load64_aliases_store64, run_loop_pass, summarize_loop_mem,
     FuncMemInfo, LoopMemSummary,
 };
 use super::licm_sink::{apply_loop_exits, find_loop_exit_targets};
@@ -26,7 +25,7 @@ fn stack_canon(addr: VReg, offset: i32, alias: &StackAliasInfo) -> Option<(u32, 
 }
 
 fn promo_key(
-    addr: VReg, offset: i32, loop_defs: &HashSet<VReg>, alias: &StackAliasInfo,
+    addr: VReg, offset: i32, loop_defs: &FastSet<VReg>, alias: &StackAliasInfo,
 ) -> Option<PromoKey> {
     if let Some((r, e)) = stack_canon(addr, offset, alias) {
         Some(PromoKey::Const(r, e))
@@ -93,7 +92,7 @@ fn calls_and_elems_safe(
 
 fn is_promotable_acc(
     slice: &[Inst], canon: PromoKey, sample: (VReg, i32),
-    loop_defs: &HashSet<VReg>, mem: &FuncMemInfo, lmem: &LoopMemSummary,
+    loop_defs: &FastSet<VReg>, mem: &FuncMemInfo, lmem: &LoopMemSummary,
 ) -> bool {
     let root = canon.root();
     let (addr, offset) = sample;
@@ -117,9 +116,9 @@ fn is_promotable_acc(
 }
 
 fn find_acc_candidate(
-    slice: &[Inst], loop_defs: &HashSet<VReg>, mem: &FuncMemInfo, lmem: &LoopMemSummary,
+    slice: &[Inst], loop_defs: &FastSet<VReg>, mem: &FuncMemInfo, lmem: &LoopMemSummary,
 ) -> Option<(PromoKey, (VReg, i32))> {
-    let mut stats: HashMap<PromoKey, (bool, bool, VReg, i32)> = HashMap::new();
+    let mut stats: FastMap<PromoKey, (bool, bool, VReg, i32)> = FastMap::default();
     let mut order = Vec::new();
     for ins in slice {
         let (is_load, addr, offset) = match *ins {
@@ -150,14 +149,14 @@ fn try_promote_one_loop(
     let Some(insert_pos) = preheader_insert_pos(&func.insts, start, end) else { return false; };
     let Some(targets) = find_loop_exit_targets(&func.insts, start, end) else { return false; };
     let slice = &func.insts[start..=end];
-    let loop_defs: HashSet<VReg> = slice.iter().filter_map(inst_def).collect();
+    let loop_defs: FastSet<VReg> = slice.iter().filter_map(inst_def).collect();
     let lmem = summarize_loop_mem(slice, summaries);
     let Some((canon, (addr, offset))) = find_acc_candidate(slice, &loop_defs, mem, &lmem) else {
         return false;
     };
     let acc_reg = VReg(func.vreg_count);
     func.vreg_count += 1;
-    let mut edits = HashMap::new();
+    let mut edits = FastMap::default();
     for (rel, ins) in slice.iter().enumerate() {
         match *ins {
             Inst::Load64 { dst, addr: la, offset: lo }
@@ -175,24 +174,9 @@ fn try_promote_one_loop(
     true
 }
 
-pub(super) fn promote_loop_accumulators(func: &mut IrFunc, summaries: &FuncSummaries) {
-    if !func.insts.iter().any(|i| matches!(i, Inst::StackAddr { .. })) { return; }
-    let mut loops = find_inner_loops(&func.insts);
-    if loops.is_empty() { return; }
-    for ins in &func.insts {
-        if let Inst::Label(l) = *ins { func.label_count = func.label_count.max(l.0 + 1); }
-    }
-    let mut global_defs: HashMap<VReg, usize> = HashMap::new();
-    for ins in &func.insts {
-        if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; }
-    }
-    let mem = build_func_mem_info_with(&func.insts, &global_defs, summaries);
-    for pass in 0..16 {
-        if pass > 0 { loops = find_inner_loops(&func.insts); }
-        let mut promoted = false;
-        for &(start, end) in &loops {
-            if try_promote_one_loop(func, start, end, &mem, summaries) { promoted = true; break; }
-        }
-        if !promoted { break; }
-    }
+pub(super) fn promote_loop_accumulators_with(
+    func: &mut IrFunc, summaries: &FuncSummaries, mem_opt: Option<&FuncMemInfo>, loops_init: Option<&[(usize, usize)]>,
+) -> bool {
+    if !func.insts.iter().any(|i| matches!(i, Inst::StackAddr { .. })) { return false; }
+    run_loop_pass(func, summaries, mem_opt, loops_init, try_promote_one_loop)
 }

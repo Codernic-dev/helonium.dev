@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{inst_defs, BasicBlock};
+use super::fast_hash::FastMap;
 use super::func_attrs::{call_is_pure, FuncSummaries};
 use super::licm_mem::FuncMemInfo;
 use super::stack_alias::{call_passes_stack_root, canon_stack_addr, ptrs_may_alias};
 use crate::ir::{Inst, VReg};
-use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum LocKey {
@@ -63,12 +63,12 @@ fn loc_may_alias(loc: LocKey, addr: VReg, off: i32, mem: &FuncMemInfo) -> bool {
 
 struct LocTable {
     locs: Vec<LocKey>,
-    loc_map: HashMap<LocKey, usize>,
+    loc_map: FastMap<LocKey, usize>,
     stack_mask: BitSet,
 }
 
 fn collect_locs(insts: &[Inst], mem: &FuncMemInfo) -> LocTable {
-    let (mut locs, mut loc_map) = (Vec::new(), HashMap::new());
+    let (mut locs, mut loc_map) = (Vec::new(), FastMap::default());
     for ins in insts {
         if let Inst::Store64 { addr, offset, .. } = *ins {
             let k = loc_key(addr, offset, mem);

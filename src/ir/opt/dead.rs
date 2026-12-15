@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{build_blocks, inst_defs, push_uses};
+use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::{call_is_pure, FuncSummaries};
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId};
-use std::collections::HashSet;
 
 pub fn is_pure_inst(inst: &Inst) -> bool {
     matches!(
@@ -34,6 +34,7 @@ fn strip_unreachable_blocks(func: &mut IrFunc) {
             if !reachable[s] { reachable[s] = true; work.push(s); }
         }
     }
+    if reachable.iter().all(|&r| r) { return; }
     let mut kept = Vec::with_capacity(func.insts.len());
     for (bi, blk) in blocks.iter().enumerate() {
         if reachable[bi] { kept.extend(func.insts[blk.start..blk.end].iter().cloned()); }
@@ -42,7 +43,8 @@ fn strip_unreachable_blocks(func: &mut IrFunc) {
 }
 
 pub(super) fn strip_fallthrough_jumps(func: &mut IrFunc) {
-    let mut refs = std::collections::HashMap::<LabelId, usize>::new();
+    if !func.insts.iter().any(|i| matches!(i, Inst::Jump(_))) { return; }
+    let mut refs = FastMap::<LabelId, usize>::default();
     for inst in &func.insts {
         match *inst {
             Inst::Jump(l) => *refs.entry(l).or_insert(0) += 1,
@@ -71,7 +73,8 @@ pub(super) fn strip_fallthrough_jumps(func: &mut IrFunc) {
 }
 
 fn strip_unused_labels(func: &mut IrFunc) {
-    let mut used = HashSet::<LabelId>::new();
+    if !func.insts.iter().any(|i| matches!(i, Inst::Label(_))) { return; }
+    let mut used = FastSet::<LabelId>::default();
     for inst in &func.insts {
         match inst {
             Inst::Jump(l) => { used.insert(*l); }
@@ -107,14 +110,19 @@ fn is_pure_with(inst: &Inst, summaries: &FuncSummaries) -> bool {
 }
 
 fn mark_live_vregs(func: &IrFunc, max_v: usize, summaries: &FuncSummaries) -> Vec<bool> {
-    let mut def_insts = vec![Vec::new(); max_v];
+    let mut head = vec![u32::MAX; max_v];
+    let mut next = Vec::<(usize, u32)>::new();
     let mut live = vec![false; max_v];
     let mut work = Vec::new();
     let mut uses = Vec::new();
     for (idx, inst) in func.insts.iter().enumerate() {
         let defs = inst_defs(inst);
         if is_pure_with(inst, summaries) && defs[0].is_some() {
-            for d in defs.into_iter().flatten() { def_insts[d.0 as usize].push(idx); }
+            for d in defs.into_iter().flatten() {
+                let node = next.len() as u32;
+                next.push((idx, head[d.0 as usize]));
+                head[d.0 as usize] = node;
+            }
             continue;
         }
         uses.clear();
@@ -125,7 +133,10 @@ fn mark_live_vregs(func: &IrFunc, max_v: usize, summaries: &FuncSummaries) -> Ve
         }
     }
     while let Some(vi) = work.pop() {
-        for &idx in &def_insts[vi] {
+        let mut cur = head[vi];
+        while cur != u32::MAX {
+            let (idx, nxt) = next[cur as usize];
+            cur = nxt;
             uses.clear();
             push_uses(&func.insts[idx], &mut uses);
             for v in &uses {

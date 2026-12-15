@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{HashMap, HashSet};
-
 use super::cfg::{inst_def, inst_defs, push_uses};
+use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::{call_is_pure, FuncSummaries};
 use super::licm_mem::{build_func_mem_info_with, is_hoistable_load, summarize_loop_mem, FuncMemInfo};
+use super::stack_alias::StackAliasInfo;
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
 
 fn is_hoistable_pure(inst: &Inst, summaries: &FuncSummaries) -> bool {
@@ -24,7 +24,8 @@ fn is_hoistable_pure(inst: &Inst, summaries: &FuncSummaries) -> bool {
 }
 
 pub(super) fn find_inner_loops(insts: &[Inst]) -> Vec<(usize, usize)> {
-    let mut lbl_pos = HashMap::new();
+    if !insts.iter().any(|i| matches!(i, Inst::Jump(_))) { return Vec::new(); }
+    let mut lbl_pos = FastMap::default();
     for (i, inst) in insts.iter().enumerate() {
         if let Inst::Label(l) = *inst {
             lbl_pos.insert(l, i);
@@ -49,16 +50,16 @@ fn has_inner_label(slice: &[Inst], target: LabelId) -> bool {
 
 fn collect_invariant_indices(
     slice: &[Inst],
-    global_defs: &HashMap<VReg, usize>,
+    global_defs: &FastMap<VReg, usize>,
     mem: &FuncMemInfo,
     summaries: &FuncSummaries,
 ) -> Vec<usize> {
     let lmem = summarize_loop_mem(slice, summaries);
-    let mut hoisted: HashSet<usize> = HashSet::new();
+    let mut hoisted: FastSet<usize> = FastSet::default();
     let mut uses = Vec::new();
     loop {
         let mut changed = false;
-        let loop_defs: HashSet<VReg> = slice.iter().enumerate()
+        let loop_defs: FastSet<VReg> = slice.iter().enumerate()
             .filter(|(idx, _)| !hoisted.contains(idx))
             .flat_map(|(_, ins)| inst_defs(ins).into_iter().flatten())
             .collect();
@@ -112,7 +113,7 @@ pub(super) fn preheader_insert_pos(insts: &[Inst], start: usize, end: usize) -> 
 fn select_non_overlapping_loops(
     insts: &[Inst],
     loops: &[(usize, usize)],
-    done: &mut HashSet<LabelId>,
+    done: &mut FastSet<LabelId>,
 ) -> (Vec<(usize, usize, usize)>, bool) {
     let mut selected: Vec<(usize, usize, usize)> = Vec::new();
     let mut skipped_overlap = false;
@@ -134,14 +135,14 @@ fn select_non_overlapping_loops(
 fn hoist_loop(
     insts: &mut Vec<Inst>,
     bounds: (usize, usize, usize),
-    global_defs: &HashMap<VReg, usize>,
+    global_defs: &FastMap<VReg, usize>,
     mem: &FuncMemInfo,
     summaries: &FuncSummaries,
-) {
+) -> bool {
     let (start, end, insert_pos) = bounds;
     let inv = collect_invariant_indices(&insts[start..=end], global_defs, mem, summaries);
-    if inv.is_empty() { return; }
-    let inv_set: HashSet<usize> = inv.iter().map(|&rel| start + rel).collect();
+    if inv.is_empty() { return false; }
+    let inv_set: FastSet<usize> = inv.iter().map(|&rel| start + rel).collect();
     let mut out = Vec::with_capacity(insts.len());
     out.extend_from_slice(&insts[..insert_pos]);
     for &idx in &inv {
@@ -153,6 +154,7 @@ fn hoist_loop(
         }
     }
     *insts = out;
+    true
 }
 
 pub fn run_licm(func: &mut IrFunc) {
@@ -160,23 +162,35 @@ pub fn run_licm(func: &mut IrFunc) {
 }
 
 pub fn run_licm_with(func: &mut IrFunc, summaries: &FuncSummaries) {
+    let _ = run_licm_tracked(func, summaries);
+}
+
+pub(super) fn run_licm_tracked(func: &mut IrFunc, summaries: &FuncSummaries) -> bool {
     let mut loops = find_inner_loops(&func.insts);
-    if loops.is_empty() { return; }
-    let mut global_defs: HashMap<VReg, usize> = HashMap::new();
+    if loops.is_empty() { return false; }
+    let mut global_defs: FastMap<VReg, usize> = FastMap::default();
     for ins in &func.insts {
         if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; }
     }
-    let mem = build_func_mem_info_with(&func.insts, &global_defs, summaries);
-    let mut done: HashSet<LabelId> = HashSet::new();
+    let mem = if func.insts.iter().any(|i| matches!(i, Inst::StackAddr { .. })) {
+        build_func_mem_info_with(&func.insts, &global_defs, summaries)
+    } else {
+        FuncMemInfo { alias: StackAliasInfo::default() }
+    };
+    let mut done: FastSet<LabelId> = FastSet::default();
+    let mut hoisted = false;
     for pass in 0..16 {
         if pass > 0 { loops = find_inner_loops(&func.insts); }
         let (selected, skipped_overlap) = select_non_overlapping_loops(&func.insts, &loops, &mut done);
         if selected.is_empty() { break; }
         for bounds in selected {
-            hoist_loop(&mut func.insts, bounds, &global_defs, &mem, summaries);
+            hoisted |= hoist_loop(&mut func.insts, bounds, &global_defs, &mem, summaries);
         }
         if !skipped_overlap { break; }
     }
-    super::licm_sink::sink_loop_stores(func, summaries);
-    super::licm_promo::promote_loop_accumulators(func, summaries);
+    let (m_opt, l_opt) = if hoisted { (None, None) } else { (Some(&mem), Some(loops.as_slice())) };
+    let sank = super::licm_sink::sink_loop_stores_with(func, summaries, m_opt, l_opt);
+    let (m_opt2, l_opt2) = if hoisted || sank { (None, None) } else { (Some(&mem), Some(loops.as_slice())) };
+    let promo = super::licm_promo::promote_loop_accumulators_with(func, summaries, m_opt2, l_opt2);
+    hoisted || sank || promo
 }

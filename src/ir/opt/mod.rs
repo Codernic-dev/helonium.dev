@@ -11,6 +11,7 @@ pub mod devirt;
 pub mod dom;
 pub mod dse;
 mod dse_cfg;
+mod fast_hash;
 pub mod func_attrs;
 mod func_param_attrs;
 mod func_ret_attrs;
@@ -18,6 +19,7 @@ mod func_ret_domain;
 mod func_ret_step;
 mod func_ret_sym;
 pub mod gvn_iv;
+mod gvn_key;
 mod gvn_reassoc;
 mod gvn_state;
 pub mod inline;
@@ -27,6 +29,7 @@ mod licm_mem;
 mod licm_promo;
 mod licm_sink;
 pub mod mem2reg;
+mod pool;
 pub mod regalloc;
 pub mod sret_sroa;
 mod sret_analyze;
@@ -38,8 +41,9 @@ mod tco_peel;
 pub mod unroll;
 pub mod unswitch;
 
-use self::func_attrs::{summarize_module, FuncSummaries};
+use self::func_attrs::{summarize_module_with, FuncSummaries, RetMode};
 use crate::ir::{IrFunc, IrModule};
+use std::sync::Arc;
 
 fn pre_inline_opt(f: &mut IrFunc, summaries: &FuncSummaries) {
     if f.vreg_count > 32768 { return; }
@@ -58,23 +62,26 @@ fn post_inline_opt(f: &mut IrFunc, summaries: &FuncSummaries) {
     mem2reg::promote_stack_slots(f);
     dse::eliminate_dead_stores_with(f, summaries);
     devirt::run_devirt(f);
-    if bce::eliminate_bounds_checks_with(f, summaries) {
-        dead::eliminate_dead_insts_with(f, summaries);
-    }
-    licm::run_licm_with(f, summaries);
-    if unswitch::run_loop_unswitch(f) {
+    let bce1 = bce::eliminate_bounds_checks_with(f, summaries);
+    if bce1 { dead::eliminate_dead_insts_with(f, summaries); }
+    let licm1 = licm::run_licm_tracked(f, summaries);
+    let unsw = unswitch::run_loop_unswitch(f);
+    if unsw {
         dead::eliminate_dead_insts_with(f, summaries);
         mem2reg::promote_stack_slots(f);
         licm::run_licm_with(f, summaries);
     }
-    gvn_iv::run_gvn_iv_with(f, summaries);
-    tco::run_tail_call_opt(f);
-    gvn_iv::run_gvn_iv_with(f, summaries);
-    if bce::eliminate_bounds_checks_with(f, summaries) {
+    let gvn1 = gvn_iv::run_gvn_iv_tracked(f, summaries);
+    let tco1 = tco::run_tail_call_opt(f);
+    let gvn2 = tco1 && gvn_iv::run_gvn_iv_tracked(f, summaries);
+    let bce2 = bce::eliminate_bounds_checks_with(f, summaries);
+    if bce2 {
         dead::eliminate_dead_insts_with(f, summaries);
         licm::run_licm_with(f, summaries);
     }
-    if f.insts.iter().any(|i| matches!(i, crate::ir::Inst::StackAddr { .. })) {
+    if (bce1 || licm1 || unsw || gvn1 || tco1 || gvn2 || bce2)
+        && f.insts.iter().any(|i| matches!(i, crate::ir::Inst::StackAddr { .. }))
+    {
         dead::eliminate_dead_insts_with(f, summaries);
         sroa::run_sroa(f);
         mem2reg::promote_stack_slots(f);
@@ -88,27 +95,11 @@ fn post_inline_opt(f: &mut IrFunc, summaries: &FuncSummaries) {
     dead::eliminate_dead_insts_with(f, summaries);
 }
 
-fn par_each_func(funcs: &mut [IrFunc], summaries: &FuncSummaries, pass: fn(&mut IrFunc, &FuncSummaries)) {
-    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(funcs.len());
-    if funcs.len() < 8 || workers <= 1 {
-        for f in funcs { pass(f, summaries); }
-        return;
-    }
-    let chunk_size = funcs.len().div_ceil(workers);
-    std::thread::scope(|s| {
-        for chunk in funcs.chunks_mut(chunk_size) {
-            s.spawn(move || {
-                for f in chunk { pass(f, summaries); }
-            });
-        }
-    });
-}
-
 pub fn optimize_module(ir: &mut IrModule) {
-    let pre_summaries = summarize_module(ir);
-    par_each_func(&mut ir.funcs, &pre_summaries, pre_inline_opt);
+    let pre_summaries = Arc::new(summarize_module_with(ir, RetMode::None));
+    pool::par_each_func(&mut ir.funcs, &pre_summaries, pre_inline_opt);
     inline::inline_small_calls(ir);
     sret_sroa::run_sret_sroa(ir);
-    let post_summaries = summarize_module(ir);
-    par_each_func(&mut ir.funcs, &post_summaries, post_inline_opt);
+    let post_summaries = Arc::new(summarize_module_with(ir, RetMode::Called));
+    pool::par_each_func(&mut ir.funcs, &post_summaries, post_inline_opt);
 }

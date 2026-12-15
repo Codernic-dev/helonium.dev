@@ -8,6 +8,7 @@ pub mod host_cache;
 pub mod jit;
 pub mod macho;
 pub mod metal;
+pub(crate) mod minmax_match;
 pub mod os_abi;
 pub mod pe;
 pub mod rt_guard;

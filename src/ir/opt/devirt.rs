@@ -6,6 +6,7 @@ use super::cfg::inst_def;
 use crate::ir::{Inst, IrBinOp, IrFunc, VReg};
 
 pub fn run_devirt(func: &mut IrFunc) {
+    if !func.insts.iter().any(|i| matches!(i, Inst::Branch { .. })) { return; }
     let mut consts: HashMap<VReg, i64> = HashMap::new();
     let mut slot_tag: HashMap<(VReg, i32), i64> = HashMap::new();
     for inst in &mut func.insts {

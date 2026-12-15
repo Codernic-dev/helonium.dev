@@ -23,6 +23,8 @@ impl<'a> FnChecker<'a> {
             "as_mut_i64_slice" => (TypeId::I64, true, 8u64),
             "as_f32_slice" => (TypeId::F32, false, 4u64),
             "as_mut_f32_slice" => (TypeId::F32, true, 4u64),
+            "as_f64_slice" => (TypeId::F64, false, 8u64),
+            "as_mut_f64_slice" => (TypeId::F64, true, 8u64),
             _ => return None,
         };
         self.check_args_exact(method_span, mname, args, &[]);

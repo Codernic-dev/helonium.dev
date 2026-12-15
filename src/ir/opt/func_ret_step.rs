@@ -30,7 +30,10 @@ fn step_cast(st: &RetState, src: VReg, kind: ScalarKind) -> Iv {
     }
 }
 
-fn record_binop_cond(op: IrBinOp, dst: VReg, lhs: VReg, rhs: VReg, conds: &mut HashMap<VReg, CondExpr>) {
+fn record_binop_cond(
+    op: IrBinOp, dst: VReg, lhs: VReg, rhs: VReg, conds: Option<&mut HashMap<VReg, CondExpr>>,
+) {
+    let Some(conds) = conds else { return; };
     match op {
         IrBinOp::Lt | IrBinOp::Le | IrBinOp::Gt | IrBinOp::Ge | IrBinOp::Eq | IrBinOp::Ne => {
             conds.insert(dst, CondExpr::Cmp(op, lhs, rhs));
@@ -76,14 +79,14 @@ fn step_mem_inst(inst: &Inst, alias: &StackAliasInfo, st: &mut RetState) -> bool
     }
 }
 
-fn step_mov_cast_unop(inst: &Inst, st: &mut RetState, conds: &mut HashMap<VReg, CondExpr>) -> bool {
+fn step_mov_cast_unop(inst: &Inst, st: &mut RetState, conds: Option<&mut HashMap<VReg, CondExpr>>) -> bool {
     match *inst {
         Inst::ConstInt { dst, val } => { st.set(dst, Iv::exact(val)); st.set_sym(dst, SymInfo::default()); }
         Inst::Mov { dst, src } => {
             let (iv, (lt_p, lt_s), mut sym) = (st.get(src), st.eff_lt(src), st.sym(src));
             sym.lt_params = lt_p; sym.lt_slice_len = lt_s;
             st.set(dst, iv); st.set_sym(dst, sym);
-            if let Some(&ce) = conds.get(&src) { conds.insert(dst, ce); }
+            if let Some(c) = conds { if let Some(&ce) = c.get(&src) { c.insert(dst, ce); } }
         }
         Inst::IntCast { dst, src, kind } => {
             let sym = if kind == ScalarKind::I64 { st.sym(src) } else { SymInfo::default() };
@@ -92,7 +95,11 @@ fn step_mov_cast_unop(inst: &Inst, st: &mut RetState, conds: &mut HashMap<VReg, 
         Inst::UnOp { op, dst, src } => {
             st.set(dst, if op == IrUnOp::Not { Iv { lo: 0, hi: 1 } } else { st.get(src).neg() });
             st.set_sym(dst, SymInfo::default());
-            if op == IrUnOp::Not && conds.contains_key(&src) { conds.insert(dst, CondExpr::Not(src)); }
+            if op == IrUnOp::Not {
+                if let Some(c) = conds {
+                    if c.contains_key(&src) { c.insert(dst, CondExpr::Not(src)); }
+                }
+            }
         }
         _ => return false,
     }
@@ -101,10 +108,14 @@ fn step_mov_cast_unop(inst: &Inst, st: &mut RetState, conds: &mut HashMap<VReg, 
 
 pub(super) fn step_inst(
     inst: &Inst, alias: &StackAliasInfo, summaries: &FuncSummaries,
-    st: &mut RetState, conds: &mut HashMap<VReg, CondExpr>,
+    st: &mut RetState, mut conds: Option<&mut HashMap<VReg, CondExpr>>,
 ) {
-    if let Some(d) = inst_def(inst) { conds.retain(|&k, v| k != d && !v.uses(d)); }
-    if step_mem_inst(inst, alias, st) || step_mov_cast_unop(inst, st, conds) { return; }
+    if let Some(d) = inst_def(inst) {
+        if let Some(c) = conds.as_deref_mut() {
+            if !c.is_empty() { c.retain(|&k, v| k != d && !v.uses(d)); }
+        }
+    }
+    if step_mem_inst(inst, alias, st) || step_mov_cast_unop(inst, st, conds.as_deref_mut()) { return; }
     match *inst {
         Inst::BinOp { op, dst, lhs, rhs } => {
             let (iv, sym) = (step_binop(op, st.get(lhs), st.get(rhs)), step_sym_binop(op, st, lhs, rhs));

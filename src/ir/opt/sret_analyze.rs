@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{inst_def, push_uses};
+use super::fast_hash::FastMap;
 use super::func_attrs::{FuncSummaries, FuncSummary};
 use super::stack_alias::{build_stack_alias_info_with, count_global_defs, eff_offset, stack_root, StackAliasInfo};
 use crate::ir::{FuncId, Inst, IrBinOp, IrFunc, IrModule, VReg};
@@ -29,7 +30,7 @@ pub fn collect_addr_taken(ir: &IrModule) -> HashSet<FuncId> {
 }
 
 fn step_sret_reg(
-    inst: &Inst, defs: &HashMap<VReg, usize>, consts: &HashMap<VReg, i64>, regs: &mut HashMap<VReg, i64>,
+    inst: &Inst, defs: &FastMap<VReg, usize>, consts: &HashMap<VReg, i64>, regs: &mut HashMap<VReg, i64>,
 ) -> bool {
     let Some(dst) = inst_def(inst) else { return false; };
     if defs.get(&dst).copied().unwrap_or(0) != 1 || regs.contains_key(&dst) { return false; }
@@ -47,7 +48,7 @@ fn step_sret_reg(
     false
 }
 
-fn build_sret_regs(insts: &[Inst], defs: &HashMap<VReg, usize>) -> Option<(HashMap<VReg, i64>, HashMap<VReg, i64>)> {
+fn build_sret_regs(insts: &[Inst], defs: &FastMap<VReg, usize>) -> Option<(HashMap<VReg, i64>, HashMap<VReg, i64>)> {
     if defs.get(&VReg(0)).copied().unwrap_or(0) != 0 { return None; }
     let mut consts = HashMap::new();
     for inst in insts {

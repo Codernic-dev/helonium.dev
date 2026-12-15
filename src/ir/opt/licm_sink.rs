@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{HashMap, HashSet};
-
 use super::cfg::inst_def;
+use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::FuncSummaries;
-use super::licm::find_inner_loops;
 use super::licm_mem::{
-    build_func_mem_info_with, elem_aliases_ptr, is_non_escaped_stack, load64_aliases_store64,
+    elem_aliases_ptr, is_non_escaped_stack, load64_aliases_store64, run_loop_pass,
     summarize_loop_mem, FuncMemInfo, LoopMemSummary,
 };
 use super::stack_alias::call_passes_stack_root;
@@ -42,7 +40,7 @@ pub(super) fn find_loop_exit_targets(
     insts: &[Inst], start: usize, end: usize,
 ) -> Option<Vec<ExitTarget>> {
     let slice = &insts[start..=end];
-    let labels: HashSet<LabelId> = slice.iter()
+    let labels: FastSet<LabelId> = slice.iter()
         .filter_map(|i| if let Inst::Label(l) = *i { Some(l) } else { None })
         .collect();
     let mut exit_lbls = Vec::new();
@@ -68,7 +66,7 @@ fn header_ctrl_free(slice: &[Inst], idx: usize) -> bool {
 }
 
 fn is_sinkable_store(
-    idx: usize, slice: &[Inst], loop_defs: &HashSet<VReg>, mem: &FuncMemInfo, lmem: &LoopMemSummary,
+    idx: usize, slice: &[Inst], loop_defs: &FastSet<VReg>, mem: &FuncMemInfo, lmem: &LoopMemSummary,
 ) -> bool {
     let Inst::Store64 { src, addr, offset } = slice[idx] else { return false; };
     if !header_ctrl_free(slice, idx) || loop_defs.contains(&src) || loop_defs.contains(&addr) {
@@ -99,7 +97,7 @@ fn is_sinkable_store(
     true
 }
 
-fn rewrite_loop_exit_map(ins: &mut Inst, remap: &HashMap<LabelId, LabelId>) {
+fn rewrite_loop_exit_map(ins: &mut Inst, remap: &FastMap<LabelId, LabelId>) {
     match ins {
         Inst::Jump(t) => if let Some(&nl) = remap.get(t) { *t = nl; },
         Inst::Branch { then_lbl, else_lbl, .. } => {
@@ -110,10 +108,10 @@ fn rewrite_loop_exit_map(ins: &mut Inst, remap: &HashMap<LabelId, LabelId>) {
     }
 }
 
-struct ExitPlan { unique: HashSet<usize>, remap: HashMap<LabelId, LabelId>, tramps: Vec<(LabelId, LabelId)> }
+struct ExitPlan { unique: FastSet<usize>, remap: FastMap<LabelId, LabelId>, tramps: Vec<(LabelId, LabelId)> }
 
 fn build_exit_plan(func: &mut IrFunc, targets: &[ExitTarget]) -> ExitPlan {
-    let (mut unique, mut remap, mut tramps) = (HashSet::new(), HashMap::new(), Vec::new());
+    let (mut unique, mut remap, mut tramps) = (FastSet::default(), FastMap::default(), Vec::new());
     for t in targets {
         match *t {
             ExitTarget::Unique(pos) => { unique.insert(pos); }
@@ -130,7 +128,7 @@ fn build_exit_plan(func: &mut IrFunc, targets: &[ExitTarget]) -> ExitPlan {
 
 pub(super) fn apply_loop_exits(
     func: &mut IrFunc, targets: &[ExitTarget], bounds: (usize, usize),
-    edits: &HashMap<usize, Option<Inst>>, pre_and_exit: (Option<(usize, Inst)>, &[Inst]),
+    edits: &FastMap<usize, Option<Inst>>, pre_and_exit: (Option<(usize, Inst)>, &[Inst]),
 ) {
     let ((start, end), (preheader, exit_insts)) = (bounds, pre_and_exit);
     let plan = build_exit_plan(func, targets);
@@ -163,35 +161,21 @@ fn try_sink_one_loop(
 ) -> bool {
     let Some(targets) = find_loop_exit_targets(&func.insts, start, end) else { return false; };
     let slice = &func.insts[start..=end];
-    let loop_defs: HashSet<VReg> = slice.iter().filter_map(inst_def).collect();
+    let loop_defs: FastSet<VReg> = slice.iter().filter_map(inst_def).collect();
     let lmem = summarize_loop_mem(slice, summaries);
     let sink_idxs: Vec<usize> = (1..slice.len())
         .filter(|&idx| is_sinkable_store(idx, slice, &loop_defs, mem, &lmem))
         .collect();
     if sink_idxs.is_empty() { return false; }
-    let edits: HashMap<usize, Option<Inst>> = sink_idxs.iter().map(|&r| (start + r, None)).collect();
+    let edits: FastMap<usize, Option<Inst>> = sink_idxs.iter().map(|&r| (start + r, None)).collect();
     let sunk: Vec<Inst> = sink_idxs.iter().map(|&r| func.insts[start + r].clone()).collect();
     apply_loop_exits(func, &targets, (start, end), &edits, (None, &sunk));
     true
 }
 
-pub(super) fn sink_loop_stores(func: &mut IrFunc, summaries: &FuncSummaries) {
-    let mut loops = find_inner_loops(&func.insts);
-    if loops.is_empty() { return; }
-    for ins in &func.insts {
-        if let Inst::Label(l) = *ins { func.label_count = func.label_count.max(l.0 + 1); }
-    }
-    let mut global_defs: HashMap<VReg, usize> = HashMap::new();
-    for ins in &func.insts {
-        if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; }
-    }
-    let mem = build_func_mem_info_with(&func.insts, &global_defs, summaries);
-    for pass in 0..16 {
-        if pass > 0 { loops = find_inner_loops(&func.insts); }
-        let mut sank = false;
-        for &(start, end) in &loops {
-            if try_sink_one_loop(func, start, end, &mem, summaries) { sank = true; break; }
-        }
-        if !sank { break; }
-    }
+pub(super) fn sink_loop_stores_with(
+    func: &mut IrFunc, summaries: &FuncSummaries, mem_opt: Option<&FuncMemInfo>, loops_init: Option<&[(usize, usize)]>,
+) -> bool {
+    if !func.insts.iter().any(|i| matches!(i, Inst::Store64 { .. })) { return false; }
+    run_loop_pass(func, summaries, mem_opt, loops_init, try_sink_one_loop)
 }

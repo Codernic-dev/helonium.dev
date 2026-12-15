@@ -93,6 +93,16 @@ fn emit_reduce_preheader(
     }
 }
 
+fn try_emit_simd_other_arm64(
+    f: &IrFunc, cand: &UnrollCand, consts: &HashMap<VReg, i64>,
+    st: &mut EmitStateArm64<'_>, vreg_base: u32,
+) -> Option<usize> {
+    super::loop_simd_dot_arm64::try_emit_simd_dot_arm64(f, cand, consts, st, vreg_base)
+        .or_else(|| super::loop_simd_xor_arm64::try_emit_simd_xor_arm64(f, cand, consts, st, vreg_base))
+        .or_else(|| super::loop_simd_fp_arm64::try_emit_simd_f64_arm64(f, cand, consts, st, vreg_base))
+        .or_else(|| super::loop_simd_minmax_arm64::try_emit_simd_minmax_arm64(f, cand, consts, st, vreg_base))
+}
+
 pub(super) fn try_emit_simd_reduce_arm64(
     f: &IrFunc, cand: &UnrollCand, consts: &HashMap<VReg, i64>,
     st: &mut EmitStateArm64<'_>, vreg_base: u32,
@@ -101,9 +111,7 @@ pub(super) fn try_emit_simd_reduce_arm64(
     let Some((iv_hw, acc_hw, kind)) =
         match_simd_reduce_arm64(body_slice, cand.bounds.iv, cand.bounds.limit, consts)
     else {
-        return super::loop_simd_dot_arm64::try_emit_simd_dot_arm64(f, cand, consts, st, vreg_base)
-            .or_else(|| super::loop_simd_xor_arm64::try_emit_simd_xor_arm64(f, cand, consts, st, vreg_base))
-            .or_else(|| super::loop_simd_fp_arm64::try_emit_simd_f64_arm64(f, cand, consts, st, vreg_base));
+        return try_emit_simd_other_arm64(f, cand, consts, st, vreg_base);
     };
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.words.len() * 4;
     let bit_op = match kind {

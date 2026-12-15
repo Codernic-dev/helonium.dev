@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
-
 use super::cfg::{mutates_memory, push_uses};
 use crate::ir::{FuncId, Inst, IrBinOp, IrFunc, VReg};
 
-fn orig_mask(origin: &HashMap<VReg, u64>, v: VReg) -> u64 {
-    origin.get(&v).copied().unwrap_or(0)
+#[inline]
+fn orig_mask(origin: &[u64], v: VReg) -> u64 {
+    origin.get(v.0 as usize).copied().unwrap_or(0)
 }
 
-fn compute_param_origins(func: &IrFunc, n_params: usize) -> HashMap<VReg, u64> {
-    let mut origin: HashMap<VReg, u64> = (0..n_params).map(|i| (VReg(i as u32), 1u64 << i)).collect();
+fn compute_param_origins(func: &IrFunc, n_params: usize) -> Vec<u64> {
+    let init_len = (func.vreg_count as usize).max(n_params).min(65536);
+    let mut origin = vec![0u64; init_len];
+    for (i, slot) in origin.iter_mut().take(n_params).enumerate() {
+        *slot = 1u64 << i;
+    }
     loop {
         let mut changed = false;
         for inst in &func.insts {
@@ -22,8 +25,9 @@ fn compute_param_origins(func: &IrFunc, n_params: usize) -> HashMap<VReg, u64> {
                 _ => continue,
             };
             if mask != 0 {
-                let entry = origin.entry(dst).or_insert(0);
-                if (*entry & mask) != mask { *entry |= mask; changed = true; }
+                let di = dst.0 as usize;
+                if di >= origin.len() { origin.resize(di + 1, 0); }
+                if (origin[di] & mask) != mask { origin[di] |= mask; changed = true; }
             }
         }
         if !changed { break; }

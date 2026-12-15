@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{inst_def, push_uses};
+use super::fast_hash::{FastMap, FastSet};
 use crate::ir::{Inst, IrFunc, VReg};
-use std::collections::{HashMap, HashSet};
 
 fn eff_offset(base: u32, offset: i32) -> Option<u32> {
     let eff = base as i64 + offset as i64;
     (eff >= 0 && eff <= u32::MAX as i64).then_some(eff as u32)
 }
 
-fn collect_stack_addrs(insts: &[Inst]) -> (HashMap<VReg, u32>, HashSet<u32>, Vec<u32>) {
-    let mut def_counts = HashMap::new();
+fn collect_stack_addrs(insts: &[Inst]) -> (FastMap<VReg, u32>, FastSet<u32>, Vec<u32>) {
+    let mut def_counts = FastMap::default();
     let mut raw_addrs = Vec::new();
     let mut all_bases = Vec::new();
     for inst in insts {
@@ -24,8 +24,8 @@ fn collect_stack_addrs(insts: &[Inst]) -> (HashMap<VReg, u32>, HashSet<u32>, Vec
     }
     all_bases.sort_unstable();
     all_bases.dedup();
-    let mut stack_regs = HashMap::new();
-    let mut escaped = HashSet::new();
+    let mut stack_regs = FastMap::default();
+    let mut escaped = FastSet::default();
     for (dst, off) in raw_addrs {
         if def_counts.get(&dst).copied().unwrap_or(0) == 1 {
             stack_regs.insert(dst, off);
@@ -37,7 +37,7 @@ fn collect_stack_addrs(insts: &[Inst]) -> (HashMap<VReg, u32>, HashSet<u32>, Vec
 }
 
 fn scan_addr_uses(
-    insts: &[Inst], stack_regs: &HashMap<VReg, u32>, escaped: &mut HashSet<u32>,
+    insts: &[Inst], stack_regs: &FastMap<VReg, u32>, escaped: &mut FastSet<u32>,
 ) -> Vec<(u32, u32)> {
     let (mut accesses, mut uses) = (Vec::new(), Vec::new());
     for inst in insts {
@@ -71,7 +71,7 @@ fn scan_addr_uses(
 }
 
 fn compute_promotable_offsets(
-    all_bases: &[u32], escaped: &HashSet<u32>, accesses: &[(u32, u32)],
+    all_bases: &[u32], escaped: &FastSet<u32>, accesses: &[(u32, u32)],
 ) -> Vec<u32> {
     let mut candidates: Vec<u32> = accesses.iter()
         .filter(|&&(b, _)| !escaped.contains(&b))
@@ -79,7 +79,7 @@ fn compute_promotable_offsets(
         .collect();
     candidates.sort_unstable();
     candidates.dedup();
-    let mut blocked = HashSet::new();
+    let mut blocked = FastSet::default();
     for &eb in escaped {
         let next_b = all_bases.iter().copied().find(|&b| b > eb).unwrap_or(u32::MAX);
         for &c in &candidates {
@@ -93,15 +93,15 @@ fn compute_promotable_offsets(
 }
 
 fn compute_fully_promoted(
-    all_bases: &[u32], escaped: &HashSet<u32>, accesses: &[(u32, u32)], promo: &HashMap<u32, VReg>,
-) -> HashSet<u32> {
+    all_bases: &[u32], escaped: &FastSet<u32>, accesses: &[(u32, u32)], promo: &FastMap<u32, VReg>,
+) -> FastSet<u32> {
     all_bases.iter().copied().filter(|&b| {
         !escaped.contains(&b)
             && accesses.iter().filter(|&&(ab, _)| ab == b).all(|&(_, eff)| promo.contains_key(&eff))
     }).collect()
 }
 
-fn is_written_before_branch_or_read(insts: &[Inst], target_eff: u32, regs: &HashMap<VReg, u32>) -> bool {
+fn is_written_before_branch_or_read(insts: &[Inst], target_eff: u32, regs: &FastMap<VReg, u32>) -> bool {
     for inst in insts {
         match *inst {
             Inst::Label(_) | Inst::Jump(_) | Inst::Branch { .. } | Inst::Ret { .. } | Inst::Exit { .. } => return false,
@@ -123,7 +123,7 @@ pub fn promote_stack_slots(func: &mut IrFunc) {
     let (stack_regs, mut escaped, all_bases) = collect_stack_addrs(&func.insts);
     let accesses = scan_addr_uses(&func.insts, &stack_regs, &mut escaped);
     let offs = compute_promotable_offsets(&all_bases, &escaped, &accesses);
-    let mut promotable = HashMap::with_capacity(offs.len());
+    let mut promotable = FastMap::default();
     let mut init_zeros = Vec::new();
     for eff in offs {
         let vr = VReg(func.vreg_count);
@@ -142,8 +142,8 @@ pub fn promote_stack_slots(func: &mut IrFunc) {
 }
 
 fn rewrite_promoted_insts(
-    func: &mut IrFunc, stack_regs: &HashMap<VReg, u32>, promotable: &HashMap<u32, VReg>,
-    fully_promoted: &HashSet<u32>, mut init_zeros: Vec<Inst>,
+    func: &mut IrFunc, stack_regs: &FastMap<VReg, u32>, promotable: &FastMap<u32, VReg>,
+    fully_promoted: &FastSet<u32>, mut init_zeros: Vec<Inst>,
 ) {
     let mut out = Vec::with_capacity(func.insts.len() + init_zeros.len());
     let spill_end = func.insts.iter()

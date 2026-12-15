@@ -16,6 +16,7 @@ use super::loop_accum_x64::{
 };
 use super::module::OsAbi;
 use super::regalloc_x64::emit_load_vreg_x64;
+use crate::codegen::minmax_match::is_straight_or_minmax;
 use crate::ir::opt::cfg::inst_def;
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
 
@@ -50,7 +51,7 @@ pub fn emit_straight_inst_x64(
     super::inst_alu::compile_alu_inst_fast(inst, code, ctx.local_stack_bytes, fixups, opt)
         || super::inst_fp::compile_fp_inst(inst, code, ctx.local_stack_bytes)
         || super::inst_compact::compile_compact_inst(inst, code, ctx.local_stack_bytes)
-        || super::inst_simd::compile_simd_inst(inst, code, ctx.local_stack_bytes)
+        || super::inst_simd::compile_simd_inst(inst, code, ctx.local_stack_bytes, ctx.abi == OsAbi::Windows)
 }
 
 fn match_iv_cmp(ins: &Inst, iv: VReg) -> Option<(IrBinOp, VReg)> {
@@ -86,7 +87,7 @@ fn match_top_tested(f: &IrFunc, idx: usize, opt: &X64FnOpt, consts: &HashMap<VRe
     let (iv, iv_step_start) = match_iv_step_x64(&f.insts, iv_step_end, consts)?;
     if iv_step_start < body_start { return None; }
     let (cmp_op, limit) = match_iv_cmp(&f.insts[idx + 1], iv)?;
-    valid_body(&f.insts[body_start..iv_step_start], iv, limit).then_some(UnrollCand {
+    is_straight_or_minmax(f, idx, body_start, iv_step_start, iv, limit).then_some(UnrollCand {
         bounds: LoopBounds { iv, limit, cmp_op, cmp_inst_idx: idx + 1 },
         body_start, iv_step_start, iv_step_end, end_idx: jmp_idx + 1, hdr_lbl, body_lbl: Some(body_lbl), exit_lbl,
     })
@@ -105,7 +106,7 @@ fn match_bottom_tested(f: &IrFunc, idx: usize, opt: &X64FnOpt, consts: &HashMap<
     let (iv, iv_step_start) = match_iv_step_x64(&f.insts, iv_step_end, consts)?;
     if iv_step_start < body_start { return None; }
     let (cmp_op, limit) = match_iv_cmp(&f.insts[br_idx - 1], iv)?;
-    valid_body(&f.insts[body_start..iv_step_start], iv, limit).then_some(UnrollCand {
+    is_straight_or_minmax(f, idx, body_start, iv_step_start, iv, limit).then_some(UnrollCand {
         bounds: LoopBounds { iv, limit, cmp_op, cmp_inst_idx: br_idx - 1 },
         body_start, iv_step_start, iv_step_end, end_idx: br_idx + 1, hdr_lbl, body_lbl: None, exit_lbl,
     })
@@ -155,12 +156,12 @@ pub(super) fn emit_scalar_tail(
     if let Some(body_lbl) = cand.body_lbl {
         emit_fused_cmp_branch(st.code, ctx.local_stack_bytes, opt, (op, lhs, rhs), (body_lbl, cand.exit_lbl, false), st.pending_lbls);
         st.label_offsets[body_lbl.0 as usize] = st.code.len();
-        for inst in &f.insts[cand.body_start..=cand.iv_step_end] { emit_straight_inst_x64(inst, st.code, st.fixups, ctx, opt); }
+        super::loop_simd_minmax_x64::emit_scalar_body_x64(f, cand, st, ctx, opt);
         let d_back = emit_jmp_placeholder(st.code);
         st.fixups.push(Fixup::Rel32 { disp_pos: d_back, target_off: scalar_off });
         return;
     }
-    for inst in &f.insts[cand.body_start..=cand.iv_step_end] { emit_straight_inst_x64(inst, st.code, st.fixups, ctx, opt); }
+    super::loop_simd_minmax_x64::emit_scalar_body_x64(f, cand, st, ctx, opt);
     let elide_else = matches!(f.insts.get(cand.end_idx), Some(Inst::Label(l)) if *l == cand.exit_lbl);
     let mut tmp = Vec::new();
     emit_fused_cmp_branch(st.code, ctx.local_stack_bytes, opt, (op, lhs, rhs), (cand.hdr_lbl, cand.exit_lbl, elide_else), &mut tmp);
@@ -173,8 +174,10 @@ pub fn try_emit_unrolled_loop_x64(
     st: &mut EmitStateX64<'_>, ctx: &FnCtxX64, opt: &X64FnOpt,
 ) -> Option<usize> {
     let cand = match_top_tested(f, idx, opt, consts).or_else(|| match_bottom_tested(f, idx, opt, consts))?;
-    if let Some(end) = super::loop_simd_x64::try_emit_simd_reduce_x64(f, &cand, consts, st, ctx, opt) { return Some(end); }
+    if let Some(end) = super::loop_simd_x64::try_emit_simd_reduce_x64(f, &cand, consts, st, ctx, opt)
+        .or_else(|| super::loop_simd_minmax_x64::try_emit_simd_minmax_x64(f, &cand, st, ctx, opt)) { return Some(end); }
     let body_slice = &f.insts[cand.body_start..cand.iv_step_start];
+    if !valid_body(body_slice, cand.bounds.iv, cand.bounds.limit) { return None; }
     let step_len = cand.iv_step_end - cand.iv_step_start + 1;
     let accum = build_accum_plan(body_slice, cand.bounds.iv, cand.bounds.limit, ctx.abi == OsAbi::Windows);
     let bound_reg = pick_bound_reg(body_slice, accum.as_ref(), ctx.abi == OsAbi::Windows);

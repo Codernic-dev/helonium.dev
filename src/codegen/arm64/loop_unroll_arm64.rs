@@ -7,9 +7,9 @@ use super::encoding::{emit_mov_imm64, enc_cmp_reg};
 use super::inst_mem::{allocated_reg, emit_load_vreg};
 use super::loop_accum_arm64::{
     build_accum_plan_arm64, emit_accum_init_arm64, emit_accum_merge_arm64,
-    emit_straight_inst_arm64, emit_unrolled_body_arm64, is_straight_inst, match_iv_step_arm64,
-    EmitStateArm64,
+    emit_unrolled_body_arm64, is_straight_inst, match_iv_step_arm64, EmitStateArm64,
 };
+use crate::codegen::minmax_match::is_straight_or_minmax;
 use crate::ir::opt::cfg::inst_def;
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
 
@@ -43,8 +43,7 @@ fn match_iv_cmp(ins: &Inst, iv: VReg) -> Option<(IrBinOp, VReg, VReg)> {
 }
 
 fn valid_body(insts: &[Inst], iv: VReg, limit: VReg) -> bool {
-    insts.len() <= 24
-        && insts.iter().all(|ins| is_straight_inst(ins) && inst_def(ins) != Some(iv) && inst_def(ins) != Some(limit))
+    insts.len() <= 24 && insts.iter().all(|ins| is_straight_inst(ins) && inst_def(ins) != Some(iv) && inst_def(ins) != Some(limit))
 }
 
 fn match_top_tested(
@@ -66,7 +65,7 @@ fn match_top_tested(
     if iv_step_start < body_start { return None; }
     let (cmp_op, limit, cmp_dst) = match_iv_cmp(&f.insts[idx + 1], iv)?;
     if cmp_dst != cond || use_counts.get(cmp_dst.0 as usize) != Some(&1) { return None; }
-    valid_body(&f.insts[body_start..iv_step_start], iv, limit).then_some(UnrollCand {
+    is_straight_or_minmax(f, idx, body_start, iv_step_start, iv, limit).then_some(UnrollCand {
         bounds: LoopBounds { iv, limit, cmp_op, cmp_inst_idx: idx + 1 },
         body_start, iv_step_start, iv_step_end, end_idx: jmp_idx + 1, hdr_lbl, body_lbl: Some(body_lbl), exit_lbl,
     })
@@ -88,7 +87,7 @@ fn match_bottom_tested(
     if iv_step_start < body_start { return None; }
     let (cmp_op, limit, cmp_dst) = match_iv_cmp(&f.insts[br_idx - 1], iv)?;
     if cmp_dst != cond || use_counts.get(cmp_dst.0 as usize) != Some(&1) { return None; }
-    valid_body(&f.insts[body_start..iv_step_start], iv, limit).then_some(UnrollCand {
+    is_straight_or_minmax(f, idx, body_start, iv_step_start, iv, limit).then_some(UnrollCand {
         bounds: LoopBounds { iv, limit, cmp_op, cmp_inst_idx: br_idx - 1 },
         body_start, iv_step_start, iv_step_end, end_idx: br_idx + 1, hdr_lbl, body_lbl: None, exit_lbl,
     })
@@ -152,12 +151,12 @@ pub(super) fn emit_scalar_tail_arm64(
         let br_exit = emit_b_cond_placeholder(st.words, cond_then ^ 1);
         st.pending_lbls.push(PendingLabelBranch { inst_idx: br_exit, label_id: cand.exit_lbl.0 });
         st.label_offsets[body_lbl.0 as usize] = st.words.len() * 4;
-        for inst in &f.insts[cand.body_start..=cand.iv_step_end] { emit_straight_inst_arm64(inst, st.words, st.fixups, vreg_base); }
+        super::loop_simd_minmax_arm64::emit_scalar_body_arm64(f, cand, st, vreg_base);
         let b_back = emit_b_placeholder(st.words);
         st.fixups.push(FixupKind::Branch26 { inst_idx: b_back, target_byte_off: scalar_off });
         return;
     }
-    for inst in &f.insts[cand.body_start..=cand.iv_step_end] { emit_straight_inst_arm64(inst, st.words, st.fixups, vreg_base); }
+    super::loop_simd_minmax_arm64::emit_scalar_body_arm64(f, cand, st, vreg_base);
     st.words.push(enc_cmp_reg(lh, rh));
     let b_back = emit_b_cond_placeholder(st.words, cond_then);
     st.fixups.push(FixupKind::Branch26 { inst_idx: b_back, target_byte_off: scalar_off });
@@ -174,6 +173,7 @@ pub fn try_emit_unrolled_loop_arm64(
     let cand = match_top_tested(f, idx, consts, use_counts).or_else(|| match_bottom_tested(f, idx, consts, use_counts))?;
     if let Some(end) = super::loop_simd_arm64::try_emit_simd_reduce_arm64(f, &cand, consts, st, vreg_base) { return Some(end); }
     let body_slice = &f.insts[cand.body_start..cand.iv_step_start];
+    if !valid_body(body_slice, cand.bounds.iv, cand.bounds.limit) { return None; }
     let step_len = cand.iv_step_end - cand.iv_step_start + 1;
     let accum = build_accum_plan_arm64(body_slice, cand.bounds.iv, cand.bounds.limit);
     let bound_reg = (!body_slice.iter().any(|ins| matches!(ins, Inst::SimdOp { .. }))).then_some(17u32);

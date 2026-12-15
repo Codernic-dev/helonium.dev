@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::fast_hash::FastMap;
 use crate::ir::{Inst, IrFunc, IrSimdOp, LabelId, VReg};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub fn inst_def(inst: &Inst) -> Option<VReg> {
     match inst {
@@ -118,8 +119,8 @@ pub struct BasicBlock {
     pub preds: Vec<usize>,
 }
 
-pub fn label_positions(insts: &[Inst]) -> HashMap<LabelId, usize> {
-    let mut map = HashMap::new();
+pub fn label_positions(insts: &[Inst]) -> FastMap<LabelId, usize> {
+    let mut map = FastMap::default();
     for (idx, inst) in insts.iter().enumerate() {
         if let Inst::Label(l) = inst { map.insert(*l, idx); }
     }
@@ -147,7 +148,7 @@ pub fn build_blocks(insts: &[Inst]) -> Vec<BasicBlock> {
     blocks
 }
 
-fn link_blocks(blocks: &mut [BasicBlock], insts: &[Inst], lpos: &HashMap<LabelId, usize>, i2b: &[usize]) {
+fn link_blocks(blocks: &mut [BasicBlock], insts: &[Inst], lpos: &FastMap<LabelId, usize>, i2b: &[usize]) {
     let n = blocks.len();
     for bi in 0..n {
         let last = &insts[blocks[bi].end - 1];

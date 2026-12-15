@@ -138,11 +138,13 @@ fn apply_accum_tail_calls(f: &mut IrFunc, op: IrBinOp, sites: &[(usize, VReg)]) 
     f.insts = out;
 }
 
-pub fn run_tail_call_opt(f: &mut IrFunc) {
-    if !is_call_barrier_free(f) { return; }
+pub fn run_tail_call_opt(f: &mut IrFunc) -> bool {
+    if !is_call_barrier_free(f) { return false; }
+    let mut changed = false;
     let direct = find_direct_tail_sites(f);
     if !direct.is_empty() {
         apply_direct_tail_calls(f, &direct);
+        changed = true;
     }
     if let Some((op, accum)) = find_accum_tail_sites(f) {
         let peel = super::tco_peel::is_identity_le1_base(f);
@@ -150,7 +152,9 @@ pub fn run_tail_call_opt(f: &mut IrFunc) {
         if peel {
             super::tco_peel::peel_le1_identity_calls(f);
         }
+        changed = true;
     }
+    changed
 }
 
 #[cfg(test)]

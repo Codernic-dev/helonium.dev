@@ -93,7 +93,7 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         if prctl(4, 0, 0, 0, 0) != 0 { return Err("prctl(PR_SET_DUMPABLE) failed".into()); }
         if prctl(38, 1, 0, 0, 0) != 0 { return Err("prctl(NO_NEW_PRIVS) failed".into()); }
         if syscall(linux::SYS_CLOSE_RANGE, 3usize, u32::MAX as usize, 0usize) != 0 {
-            for fd in 3..1024 { let _ = close(fd); }
+            for fd in 3..4096 { let _ = close(fd); }
         }
         let abi = syscall(linux::SYS_LANDLOCK_CREATE_RULESET, 0usize, 0usize, linux::LANDLOCK_CREATE_RULESET_VERSION);
         if abi >= 1 {
@@ -143,18 +143,17 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         unsafe { CloseHandle(job); }
         return Err("SandboxError: SetInformationJobObject failed".into());
     }
-    if unsafe {
-        let ok = AssignProcessToJobObject(job, GetCurrentProcess()) != 0;
-        if ok {
-            for &(pol, val) in win::WIN_MITIGATION_POLICIES {
-                let _ = SetProcessMitigationPolicy(pol, std::ptr::addr_of!(val) as usize, std::mem::size_of::<u32>());
-            }
-        } else {
-            CloseHandle(job);
-        }
-        !ok
-    } {
+    if unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) == 0 } {
+        unsafe { CloseHandle(job); }
         return Err("SandboxError: AssignProcessToJobObject failed".into());
+    }
+    for &(pol, val) in win::WIN_MITIGATION_POLICIES {
+        if unsafe { SetProcessMitigationPolicy(pol, std::ptr::addr_of!(val) as usize, std::mem::size_of::<u32>()) == 0 } {
+            let err = std::io::Error::last_os_error();
+            if win::should_fail_win_mitigation(pol, err.raw_os_error()) {
+                return Err(format!("SandboxError: SetProcessMitigationPolicy({pol}) failed: {err}"));
+            }
+        }
     }
     Ok(())
 }

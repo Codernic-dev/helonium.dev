@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::cfg::mutates_memory;
 use super::func_param_attrs::scan_param_uses;
@@ -77,54 +77,32 @@ pub fn call_returns_lt_slice_len(func: FuncId, arg_idx: usize, summaries: &FuncS
 fn record_inst_effect(inst: &Inst, alias: &StackAliasInfo, eff: &mut LocalEffects) {
     match *inst {
         Inst::Store64 { addr, .. } | Inst::StoreElem { ptr: addr, .. } => {
-            if is_non_escaped_root(addr, alias).is_none() {
-                eff.writes_non_local = true;
-            }
+            if is_non_escaped_root(addr, alias).is_none() { eff.writes_non_local = true; }
         }
         Inst::Load64 { addr, .. } | Inst::LoadElem { ptr: addr, .. } => {
-            if is_non_escaped_root(addr, alias).is_none() {
-                eff.reads_non_local = true;
-            }
+            if is_non_escaped_root(addr, alias).is_none() { eff.reads_non_local = true; }
         }
         Inst::Call { func: callee, .. } | Inst::CallPair { func: callee, .. } => eff.callees.push(callee),
-        Inst::SimdOp { .. } => {
-            eff.reads_non_local = true;
-            if mutates_memory(inst) {
-                eff.writes_non_local = true;
-            }
-        }
-        Inst::CallIndirect { .. }
-        | Inst::RtCall { .. }
-        | Inst::Spawn { .. }
-        | Inst::PrintInt { .. }
-        | Inst::PrintBool { .. }
-        | Inst::PrintStr { .. }
-        | Inst::Exit { .. } => {
-            eff.writes_non_local = true;
-            eff.reads_non_local = true;
+        Inst::SimdOp { .. } => { eff.reads_non_local = true; if mutates_memory(inst) { eff.writes_non_local = true; } }
+        Inst::CallIndirect { .. } | Inst::RtCall { .. } | Inst::Spawn { .. }
+        | Inst::PrintInt { .. } | Inst::PrintBool { .. } | Inst::PrintStr { .. } | Inst::Exit { .. } => {
+            eff.writes_non_local = true; eff.reads_non_local = true;
         }
         _ => {}
     }
 }
 
 fn scan_local_effects(func: &IrFunc) -> LocalEffects {
-    let global_defs = count_global_defs(&func.insts);
-    let alias = build_stack_alias_info(&func.insts, &global_defs);
+    let alias = if func.insts.iter().any(|i| matches!(i, Inst::StackAddr { .. })) {
+        build_stack_alias_info(&func.insts, &count_global_defs(&func.insts))
+    } else { StackAliasInfo::default() };
     let (local_nocap, local_ro, param_calls) = scan_param_uses(func);
     let has_ret_val = func.insts.iter().any(|i| matches!(i, Inst::Ret { val: Some(_) } | Inst::RetPair { .. }));
     let mut eff = LocalEffects {
-        writes_non_local: false,
-        reads_non_local: false,
-        callees: Vec::new(),
-        local_nocap,
-        local_ro,
-        param_calls,
-        alias: StackAliasInfo::default(),
-        has_ret_val,
+        writes_non_local: false, reads_non_local: false, callees: Vec::new(),
+        local_nocap, local_ro, param_calls, alias: StackAliasInfo::default(), has_ret_val,
     };
-    for inst in &func.insts {
-        record_inst_effect(inst, &alias, &mut eff);
-    }
+    for inst in &func.insts { record_inst_effect(inst, &alias, &mut eff); }
     eff.alias = alias;
     eff
 }
@@ -137,14 +115,9 @@ fn init_ret_masks(func: &IrFunc) -> (u64, u64) {
     (arg_m, slice_m)
 }
 
-fn step_summary(
-    func: &IrFunc, eff: &LocalEffects, summaries: &FuncSummaries, check_ret: bool,
-) -> FuncSummary {
-    let writes_mem = eff.writes_non_local
-        || eff.callees.iter().any(|&c| call_writes_mem(c, summaries));
-    let is_pure = !writes_mem
-        && !eff.reads_non_local
-        && eff.callees.iter().all(|&c| call_is_pure(c, summaries));
+fn step_summary(func: &IrFunc, eff: &LocalEffects, summaries: &FuncSummaries, check_ret: bool) -> FuncSummary {
+    let writes_mem = eff.writes_non_local || eff.callees.iter().any(|&c| call_writes_mem(c, summaries));
+    let is_pure = !writes_mem && !eff.reads_non_local && eff.callees.iter().all(|&c| call_is_pure(c, summaries));
     let (mut nocapture_args, mut readonly_args) = (eff.local_nocap, eff.local_ro);
     for &(callee, arg_idx, mask) in &eff.param_calls {
         if !call_arg_is_nocapture(callee, arg_idx, summaries) { nocapture_args &= !mask; }
@@ -152,11 +125,8 @@ fn step_summary(
     }
     let prev = summaries[&func.id];
     let has_any = prev.returns_nonneg || prev.returns_lt_arg != 0 || prev.returns_lt_slice_len != 0;
-    let ret = if check_ret && has_any {
-        func_ret_summary(func, &eff.alias, summaries)
-    } else {
-        RetSummary { nonneg: prev.returns_nonneg, lt_arg: prev.returns_lt_arg, lt_slice_len: prev.returns_lt_slice_len }
-    };
+    let ret = if check_ret && has_any { func_ret_summary(func, &eff.alias, summaries) }
+        else { RetSummary { nonneg: prev.returns_nonneg, lt_arg: prev.returns_lt_arg, lt_slice_len: prev.returns_lt_slice_len } };
     FuncSummary {
         is_pure, writes_mem, readonly_args: readonly_args & nocapture_args, nocapture_args,
         returns_nonneg: prev.returns_nonneg && ret.nonneg,
@@ -165,29 +135,33 @@ fn step_summary(
     }
 }
 
-pub fn summarize_module(ir: &IrModule) -> FuncSummaries {
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(super) enum RetMode { None, Called, All }
+
+pub(super) fn summarize_module_with(ir: &IrModule, ret_mode: RetMode) -> FuncSummaries {
     let effects: Vec<(FuncId, LocalEffects)> = ir.funcs.iter().map(|f| (f.id, scan_local_effects(f))).collect();
+    let called: HashSet<FuncId> = if ret_mode == RetMode::Called {
+        effects.iter().flat_map(|(_, e)| e.callees.iter().copied()).collect()
+    } else { HashSet::new() };
     let mut summaries: FuncSummaries = HashMap::with_capacity(effects.len());
     for (func, (id, eff)) in ir.funcs.iter().zip(&effects) {
-        let writes_mem = eff.writes_non_local;
-        let is_pure = !writes_mem && !eff.reads_non_local;
-        let (returns_lt_arg, returns_lt_slice_len) = if eff.has_ret_val { init_ret_masks(func) } else { (0, 0) };
+        let want_ret = eff.has_ret_val && (ret_mode == RetMode::All || (ret_mode == RetMode::Called && called.contains(id)));
+        let (returns_lt_arg, returns_lt_slice_len) = if want_ret { init_ret_masks(func) } else { (0, 0) };
         summaries.insert(*id, FuncSummary {
-            is_pure, writes_mem, readonly_args: eff.local_ro, nocapture_args: eff.local_nocap,
-            returns_nonneg: eff.has_ret_val, returns_lt_arg, returns_lt_slice_len,
+            is_pure: !eff.writes_non_local && !eff.reads_non_local, writes_mem: eff.writes_non_local,
+            readonly_args: eff.local_ro, nocapture_args: eff.local_nocap,
+            returns_nonneg: want_ret, returns_lt_arg, returns_lt_slice_len,
         });
     }
-    let mut check_ret = true;
+    let mut check_ret = ret_mode != RetMode::None;
     for _ in 0..=(effects.len() * 8 + 8) {
         let (mut changed, mut ret_flipped) = (false, false);
         for (func, (id, eff)) in ir.funcs.iter().zip(&effects) {
-            let prev = summaries[id];
-            let next = step_summary(func, eff, &summaries, check_ret);
+            let (prev, next) = (summaries[id], step_summary(func, eff, &summaries, check_ret));
             if next != prev {
                 if (prev.returns_nonneg && !next.returns_nonneg)
                     || (prev.returns_lt_arg & !next.returns_lt_arg) != 0
-                    || (prev.returns_lt_slice_len & !next.returns_lt_slice_len) != 0
-                { ret_flipped = true; }
+                    || (prev.returns_lt_slice_len & !next.returns_lt_slice_len) != 0 { ret_flipped = true; }
                 summaries.insert(*id, next);
                 changed = true;
             }
@@ -197,3 +171,5 @@ pub fn summarize_module(ir: &IrModule) -> FuncSummaries {
     }
     summaries
 }
+
+pub fn summarize_module(ir: &IrModule) -> FuncSummaries { summarize_module_with(ir, RetMode::All) }

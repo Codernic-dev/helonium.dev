@@ -73,7 +73,7 @@ pub struct FnCtx {
     pub nl_str_id: u32,
 }
 
-fn emit_jump_or_branch(
+pub(super) fn emit_jump_or_branch(
     inst: &crate::ir::Inst,
     words: &mut Vec<u32>,
     vreg_base: u32,

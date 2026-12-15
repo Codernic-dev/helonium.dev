@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::inst_def;
+use super::fast_hash::{FastMap, FastSet};
 use crate::ir::{Inst, IrBinOp, VReg};
-use std::collections::{HashMap, HashSet};
 
 pub(super) fn mark_escaped_elem(
     inst: &Inst,
-    stack_regs: &HashMap<VReg, (u32, u32)>,
-    dyn_regs: &HashMap<VReg, u32>,
-    escaped: &mut HashSet<u32>,
+    stack_regs: &FastMap<VReg, (u32, u32)>,
+    dyn_regs: &FastMap<VReg, u32>,
+    escaped: &mut FastSet<u32>,
 ) {
     match *inst {
         Inst::LoadElem { dst, ptr, idx, .. } => {
@@ -26,17 +26,17 @@ pub(super) fn mark_escaped_elem(
 
 pub(super) fn stack_root_of(
     v: VReg,
-    stack_regs: &HashMap<VReg, (u32, u32)>,
-    dyn_stack_regs: &HashMap<VReg, u32>,
+    stack_regs: &FastMap<VReg, (u32, u32)>,
+    dyn_stack_regs: &FastMap<VReg, u32>,
 ) -> Option<u32> {
     stack_regs.get(&v).map(|&(r, _)| r).or_else(|| dyn_stack_regs.get(&v).copied())
 }
 
 pub(super) fn try_propagate_dyn_reg(
     inst: &Inst,
-    defs: &HashMap<VReg, usize>,
-    stack_regs: &HashMap<VReg, (u32, u32)>,
-    dyn_stack_regs: &mut HashMap<VReg, u32>,
+    defs: &FastMap<VReg, usize>,
+    stack_regs: &FastMap<VReg, (u32, u32)>,
+    dyn_stack_regs: &mut FastMap<VReg, u32>,
 ) -> bool {
     let Some(dst) = inst_def(inst) else { return false; };
     if defs.get(&dst).copied().unwrap_or(0) != 1

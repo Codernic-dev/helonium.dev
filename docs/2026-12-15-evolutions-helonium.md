@@ -474,4 +474,70 @@
   - `HELO_SKIP_METAL_SHIMS=1 RUSTFLAGS="-D warnings" cargo check --target x86_64-apple-darwin --lib --bins`: `0` errors, `0` warnings.
   - `codernic-pirsig-audit --json`: `0` violations across `src/codegen/x86_64/` (`26/26`), `src/codegen/arm64/` (`24/24`), and `tests/` (`116/116`); `src/` `603/621` passed (`145` violations, all pre-existing `[UNSAFE_BLOCK]` / `[RAW_POINTER]` / `[FROM_RAW_PARTS]`, `0` file/fn LOC violations).
 
+## 16. Cycle 26 — `helonium-core` `explore` (2026-12-15)
+
+### Parallel Breakthrough Probes & Merged Tracks
+
+1. **`f64` & `i64` Min/Max SIMD Reduction Vectorization (`src/codegen/minmax_match.rs`, `src/codegen/x86_64/loop_simd_minmax_x64.rs`, `src/codegen/arm64/loop_simd_minmax_arm64.rs`, `src/sema/method_builtins_bytes.rs`, `tests/v51_simd_minmax_tests.rs`) — MERGED**:
+   - Added shared IR min/max loop matcher (`src/codegen/minmax_match.rs`, `183` LOC) recognizing both one-armed (`if v < acc { acc = v; }`) and two-armed (`acc = if v > acc { v } else { acc };`) top-tested and bottom-tested slice reduction loops for `f64` and `i64`.
+   - Implemented x86_64 AVX2 (`vminpd`/`vmaxpd` with `elem` as `src1` and `acc` as `src2` to preserve `acc` on NaN; signed `vpcmpgtq` + `vpblendvb` for `i64`; `vmovq` + `vbroadcastsd`/`vpbroadcastq` initial `acc` broadcast; Win64 `xmm6..9` save/restore) and ARM64 NEON (`fmin.2d`/`fmax.2d` + `fminp`/`fmaxp`, `cmgt.2d` + `bsl.16b` + `orr.16b`, `dup.2d` broadcast), plus `Bytes::as_f64_slice` / `Bytes::as_mut_f64_slice`.
+   - Verified in `tests/v51_simd_minmax_tests.rs` (`186` LOC, `3/3` passing, including `.hl` JIT, Win64 opcode parity, and `qemu-aarch64` ELF parity): `BENCH_V51_SIMD_MINMAX_10M f64_scalar_us=11235 f64_simd_us=453` (**24.8x** speedup) and `i64_scalar_us=3794 i64_simd_us=520` (**7.3x** speedup).
+
+2. **JIT Provenance, Seccomp `futex`/`mmap` Hardening & Win64 ABI Parity (`src/rt/plugin_os_sandbox_linux_seccomp.rs`, `plugin_os_sandbox.rs`, `plugin_os_sandbox_win.rs`, `src/codegen/jit/ffi.rs`, `src/codegen/x86_64/inst_simd.rs`, `loop_simd_x64.rs`, `loop_unroll_x64.rs`, `tests/v51_sandbox_jit_parity_tests.rs`) — MERGED**:
+   - Replaced unfiltered `futex` seccomp allowlist entry with `push_futex_filter` (zero upper 32 bits, non-PI ops `{0, 1, 3, 4, 5, 9, 10}` + optional `0x180`), added `args[5] == 0` (`offset == 0`) to `push_mmap_filter`, and raised `close_range` fallback fd range to `3..4096`.
+   - Made Windows `SetProcessMitigationPolicy` fail closed (`should_fail_win_mitigation`) and added `PROCESS_STRICT_HANDLE_CHECK_POLICY` (`3`) + `PROCESS_FONT_DISABLE_POLICY` (`12`).
+   - Hardened `src/codegen/jit/ffi.rs` (`validate_blob_header` rejects `HPLG`/`PK\x03\x04`/`#!`, `aarch64` `off + 4 <= blob.len()`, `x86_64` `0xcc` `INT3` tail padding) and fixed Win64 callee-saved `RSI`/`RDI` clobbers in `src/codegen/x86_64/inst_simd.rs` (`emit_x64_i8_dot`, `emit_x64_i32_hadd`, `emit_x64_f32_fma`).
+   - Verified in `tests/v51_sandbox_jit_parity_tests.rs` (`182` LOC, `3/3` passing).
+
+3. **IR Optimizer Algorithmic & Pipeline Breakthrough (`src/ir/opt/fast_hash.rs`, `gvn_key.rs`, `pool.rs`, `gvn_state.rs`, `func_attrs.rs`, `dead.rs`, `licm*.rs`, `mod.rs`, et al.) — MERGED**:
+   - Eliminated O(N^2) `kill_vreg` `HashMap::retain` scans via version-tagged O(1) `GvnState` (`gvn_key.rs`/`gvn_state.rs`), replaced `std::thread::scope` per-call thread spawns with a persistent zero-`unsafe` `OnceLock<Mutex<Pool>>` (`pool.rs`), added `RetMode::{None, Called, All}` targeted IPA summarization (`func_attrs.rs`), switched internal optimizer maps to `FxBuildHasher` (`fast_hash.rs`), moved `dead::mark_live_vregs` to flat CSR arrays, and added pre-guards/dirty-flag skipping.
+   - Achieved **3.0x–8.2x** `optimize_module` speedups (`v31` `opt_10x_us`: `7773`, `v32` `opt_50x_us`: `9003`, `v41` `opt_50x_us`: `10407`) and **-25% to -48%** cold JIT/bin cache latency (`PROJECT_JIT_DISK_CACHE cold_us=425`, `PROJECT_BIN_DISK_CACHE cold_us=204`).
+
+### Post-Merge Verification
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `131` blocks (`463` passed, `0` failed, `0` ignored) |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v51_simd_minmax_tests --test v51_sandbox_jit_parity_tests --test v31_ir_throughput_cache_tests --test v32_ir_licm_strength_tests --test v32_jit_disk_cache_tests --test v33_project_disk_cache_tests --test v41_ir_mem2reg_field_tests --test v46_codegen_simd_reduce_tests --test v50_bitwise_simd_and_or_tests -- --nocapture` | `31` passed, `0` failed; `BENCH_V51_SIMD_MINMAX_10M f64_scalar_us=11235 f64_simd_us=453 i64_scalar_us=3794 i64_simd_us=520`; `BENCH_V32 opt_50x_us=9003`; `BENCH_V41_MEM2REG_FIELD opt_50x_us=10407` |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins` | `0` errors, `0` warnings |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 RUSTFLAGS="-D warnings" cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json` (`src/ir/opt`, `src/codegen/x86_64`, `src/codegen/arm64`, `src/sema`, `tests`) | `0` violations (`41/41`, `27/27`, `25/25`, `85/85`, `118/118`) |
+
+### Dead-Ends & Next-Cycle Recommendations
+
+- **Dead-End**: Raising `par_each_func`'s sequential threshold to `4096` insts without a persistent pool regressed small multi-function modules on 32 cores; resolved via persistent `OnceLock<Mutex<Pool>>` (`src/ir/opt/pool.rs`).
+- **Dead-End**: Native `MAP_JIT` (`pthread_jit_write_protect_np`), `aarch64` `__clear_cache`, and Windows `JOB_OBJECT` / `SetProcessMitigationPolicy` / Win64 AVX2 runtime execution remain unexecutable on the Linux host and require native Apple Silicon macOS and Windows CI runners.
+- **Next-Cycle Recommendations**:
+  - Converge Cycle 26 changes onto `main` and push to `origin/main`.
+  - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 `xmm6..11` / `rsi`/`rdi` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
+  - Extend SIMD vectorization to elementwise array-to-array arithmetic/bitwise maps (`c[i] = a[i] + b[i]` / `a[i] ^ b[i]`) and `f32` slice reductions.
+
+### Cycle 26 `converge` Gate (2026-12-15)
+
+- Converged all Cycle 26 changes (`src/codegen/minmax_match.rs`, `src/codegen/x86_64/loop_simd_minmax_x64.rs`, `src/codegen/arm64/loop_simd_minmax_arm64.rs`, `src/codegen/x86_64/inst_simd.rs`, `src/codegen/jit/ffi.rs`, `src/rt/plugin_os_sandbox*.rs`, `src/ir/opt/{fast_hash,gvn_key,pool,gvn_state,func_attrs,dead,licm*,mod,...}.rs`, `src/sema/method_builtins_bytes.rs`, `tests/v51_simd_minmax_tests.rs`, `tests/v51_sandbox_jit_parity_tests.rs`) onto `main`.
+- Post-merge verification:
+  - `cargo clippy --all-targets -- -D warnings`: `0` warnings.
+  - `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet`: `131` test result blocks (`463` passed, `0` failed, `0` ignored).
+  - `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v51_simd_minmax_tests --test v51_sandbox_jit_parity_tests --test v31_ir_throughput_cache_tests --test v32_ir_licm_strength_tests --test v32_jit_disk_cache_tests --test v33_project_disk_cache_tests --test v41_ir_mem2reg_field_tests --test v46_codegen_simd_reduce_tests --test v50_bitwise_simd_and_or_tests -- --nocapture`: `31 / 31` passed, `0` failed:
+    - `BENCH_V51_SIMD_MINMAX_10M`: `f64_scalar_us=11124 f64_simd_us=492` (`22.6x` speedup), `i64_scalar_us=3797 i64_simd_us=536` (`7.1x` speedup).
+    - `BENCH_PROBE` (`v31`): `alg_insts=35->11`, `inline_20x_us=2726`, `opt_10x_us=7949`.
+    - `BENCH_V32`: `opt_50x_us=10509` (`muls=192->0`).
+    - `BENCH_V41_MEM2REG_FIELD`: `opt_50x_us=10670` (`mem_ops=304->0`, `stack_bytes=640->0`).
+    - `JIT_DISK_CACHE_LATENCY`: `cold_us=323 warm_disk_us=4 warm_mem_us=0`.
+    - `PROJECT_JIT_DISK_CACHE`: `cold_us=409 warm_us=18`; `PROJECT_BIN_DISK_CACHE`: `cold_us=197 warm_us=16`.
+    - `BENCH_V46_SIMD_ADD`: `simd_add_10m_us=245 kernel_only_us=232`.
+    - `BENCH_V50_HL_SLICE_10M`: `xor_10m_us=316 and_10m_us=318 or_10m_us=336`.
+  - `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins`: `0` errors, `0` warnings.
+  - `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins`: `0` errors, `0` warnings.
+  - `HELO_SKIP_METAL_SHIMS=1 RUSTFLAGS="-D warnings" cargo check --target x86_64-apple-darwin --lib --bins`: `0` errors, `0` warnings.
+  - `codernic-pirsig-audit --json`: `0` violations across `src/ir/opt` (`41/41`), `src/ir` (`78/78`), `src/codegen/x86_64` (`27/27`), `src/codegen/arm64` (`25/25`), `src/sema` (`85/85`), `tests` (`118/118`), and all touched files (`src/codegen/jit/ffi.rs`, `src/codegen/minmax_match.rs`, `src/codegen/mod.rs`, `src/rt/plugin_os_sandbox*.rs`); all modified/added `.rs` files are `<= 200` LOC (`src/` overall `609/627` passed, `147` pre-existing `[UNSAFE_BLOCK]` / `[RAW_POINTER]` / `[FROM_RAW_PARTS]` violations in untouched files).
+  - **Next-Cycle Recommendations**:
+    - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 `xmm6..11` / `rsi`/`rdi` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
+    - Extend SIMD vectorization to elementwise array-to-array arithmetic/bitwise maps (`c[i] = a[i] + b[i]` / `a[i] ^ b[i]`) and `f32` slice reductions.
+    - Audit remaining `src/codegen/jit` and `src/rt` `[UNSAFE_BLOCK]` sites where safe wrappers or minimal unsafe surface can reduce Pirsig `src/` violation count.
+
+
+
 

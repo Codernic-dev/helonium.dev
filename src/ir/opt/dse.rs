@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::cfg::{build_blocks, inst_defs, BasicBlock};
+use super::fast_hash::FastMap;
 use super::func_attrs::FuncSummaries;
 use super::licm_mem::{build_func_mem_info_with, FuncMemInfo};
 use super::stack_alias::{
     call_clobbers_addr, call_may_access_addr, canon_stack_addr, is_non_escaped_root, ptrs_may_alias,
+    StackAliasInfo,
 };
 use crate::ir::{Inst, IrFunc, VReg};
-use std::collections::HashMap;
 
 fn is_non_escaped(v: VReg, mem: &FuncMemInfo) -> bool {
     is_non_escaped_root(v, &mem.alias).is_some()
@@ -79,7 +80,7 @@ fn dse_block_backward(
 fn dse_block_forward(
     insts: &[Inst], blk: &BasicBlock, mem: &FuncMemInfo, summaries: &FuncSummaries, dead: &mut [bool],
 ) {
-    let mut known: HashMap<(VReg, i32), VReg> = HashMap::new();
+    let mut known: FastMap<(VReg, i32), VReg> = FastMap::default();
     for (i, inst) in insts.iter().enumerate().take(blk.end).skip(blk.start) {
         if dead[i] { continue; }
         match *inst {
@@ -122,19 +123,25 @@ pub fn eliminate_dead_stores(func: &mut IrFunc) {
 }
 
 pub fn eliminate_dead_stores_with(func: &mut IrFunc, summaries: &FuncSummaries) {
-    if func.insts.is_empty() { return; }
-    let mut global_defs: HashMap<VReg, usize> = HashMap::new();
-    for ins in &func.insts {
-        for d in inst_defs(ins).into_iter().flatten() { *global_defs.entry(d).or_insert(0) += 1; }
-    }
-    let mem = build_func_mem_info_with(&func.insts, &global_defs, summaries);
+    if !func.insts.iter().any(|i| matches!(i, Inst::Store64 { .. })) { return; }
+    let mem = if func.insts.iter().any(|i| matches!(i, Inst::StackAddr { .. })) {
+        let mut global_defs: FastMap<VReg, usize> = FastMap::default();
+        for ins in &func.insts {
+            for d in inst_defs(ins).into_iter().flatten() { *global_defs.entry(d).or_insert(0) += 1; }
+        }
+        build_func_mem_info_with(&func.insts, &global_defs, summaries)
+    } else {
+        FuncMemInfo { alias: StackAliasInfo::default() }
+    };
     let blocks = build_blocks(&func.insts);
     let mut dead = vec![false; func.insts.len()];
     for blk in &blocks {
         dse_block_forward(&func.insts, blk, &mem, summaries, &mut dead);
         dse_block_backward(&func.insts, blk, &mem, summaries, &mut dead);
     }
-    super::dse_cfg::dse_cfg_backward(&func.insts, &blocks, &mem, summaries, &mut dead);
+    if blocks.len() > 1 {
+        super::dse_cfg::dse_cfg_backward(&func.insts, &blocks, &mem, summaries, &mut dead);
+    }
     if dead.iter().any(|&d| d) {
         let mut idx = 0usize;
         func.insts.retain(|_| {

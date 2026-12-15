@@ -35,6 +35,7 @@ fn run_block(
     blk: &BasicBlock, func: &IrFunc, alias: &StackAliasInfo, summaries: &FuncSummaries,
     in_st: &RetState,
 ) -> (RetState, HashMap<VReg, CondExpr>, bool, RetSummary) {
+    let track_conds = blk.end > blk.start && matches!(func.insts[blk.end - 1], Inst::Branch { .. });
     let (mut st, mut conds) = (in_st.clone(), HashMap::new());
     let (mut seen_ret, mut ret) = (false, RetSummary { nonneg: true, lt_arg: u64::MAX, lt_slice_len: u64::MAX });
     for inst in &func.insts[blk.start..blk.end] {
@@ -46,7 +47,7 @@ fn run_block(
             ret.lt_arg &= lt_p;
             ret.lt_slice_len &= lt_s;
         } else {
-            step_inst(inst, alias, summaries, &mut st, &mut conds);
+            step_inst(inst, alias, summaries, &mut st, track_conds.then_some(&mut conds));
         }
     }
     (st, conds, seen_ret, ret)
@@ -63,6 +64,9 @@ fn init_acc(func: &IrFunc) -> RetSummary {
 pub(super) fn func_ret_summary(
     func: &IrFunc, alias: &StackAliasInfo, summaries: &FuncSummaries,
 ) -> RetSummary {
+    if !func.insts.iter().any(|i| matches!(i, Inst::Ret { val: Some(_) })) {
+        return RetSummary::ZERO;
+    }
     let blocks = build_blocks(&func.insts);
     if blocks.is_empty() { return RetSummary::ZERO; }
     let mut in_states: Vec<Option<RetState>> = vec![None; blocks.len()];

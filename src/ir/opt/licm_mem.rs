@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{HashMap, HashSet};
-
 use super::cfg::{inst_def, mutates_memory};
+use super::fast_hash::{FastMap, FastSet};
 use super::func_attrs::{call_is_pure, call_writes_mem, FuncSummaries};
+use super::licm::find_inner_loops;
 use super::stack_alias::{
     build_stack_alias_info_with, call_clobbers_addr, is_non_escaped_root, ptrs_may_alias,
     stack_root, StackAliasInfo,
 };
-use crate::ir::{FuncId, Inst, IrSimdOp, LabelId, VReg};
+use crate::ir::{FuncId, Inst, IrFunc, IrSimdOp, LabelId, VReg};
 
 pub struct FuncMemInfo {
     pub alias: StackAliasInfo,
@@ -25,10 +25,40 @@ pub struct LoopMemSummary {
 
 pub fn build_func_mem_info_with(
     insts: &[Inst],
-    global_defs: &HashMap<VReg, usize>,
+    global_defs: &FastMap<VReg, usize>,
     summaries: &FuncSummaries,
 ) -> FuncMemInfo {
     FuncMemInfo { alias: build_stack_alias_info_with(insts, global_defs, summaries) }
+}
+
+pub fn build_opt_func_mem_info(insts: &[Inst], summaries: &FuncSummaries) -> FuncMemInfo {
+    if !insts.iter().any(|i| matches!(i, Inst::StackAddr { .. })) {
+        return FuncMemInfo { alias: StackAliasInfo::default() };
+    }
+    let mut global_defs = FastMap::default();
+    for ins in insts { if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; } }
+    build_func_mem_info_with(insts, &global_defs, summaries)
+}
+
+pub(super) fn run_loop_pass(
+    func: &mut IrFunc, summaries: &FuncSummaries, mem_opt: Option<&FuncMemInfo>,
+    loops_init: Option<&[(usize, usize)]>,
+    step: fn(&mut IrFunc, usize, usize, &FuncMemInfo, &FuncSummaries) -> bool,
+) -> bool {
+    let mut owned_loops;
+    let mut loops = match loops_init { Some(l) => l, None => { owned_loops = find_inner_loops(&func.insts); &owned_loops } };
+    if loops.is_empty() { return false; }
+    for ins in &func.insts { if let Inst::Label(l) = *ins { func.label_count = func.label_count.max(l.0 + 1); } }
+    let owned_mem;
+    let mem = match mem_opt { Some(m) => m, None => { owned_mem = build_opt_func_mem_info(&func.insts, summaries); &owned_mem } };
+    let mut changed = false;
+    for pass in 0..16 {
+        if pass > 0 { owned_loops = find_inner_loops(&func.insts); loops = &owned_loops; }
+        let mut stepped = false;
+        for &(start, end) in loops { if step(func, start, end, mem, summaries) { stepped = true; changed = true; break; } }
+        if !stepped { break; }
+    }
+    changed
 }
 
 pub fn summarize_loop_mem(slice: &[Inst], summaries: &FuncSummaries) -> LoopMemSummary {
@@ -97,7 +127,7 @@ fn load_elem_aliases_store_elem(ptr: VReg, idx: VReg, s_ptr: VReg, s_idx: VReg, 
 }
 
 fn has_unsafe_ctrl_before(idx: usize, slice: &[Inst]) -> bool {
-    let labels: HashSet<LabelId> = slice
+    let labels: FastSet<LabelId> = slice
         .iter()
         .filter_map(|i| if let Inst::Label(l) = *i { Some(l) } else { None })
         .collect();

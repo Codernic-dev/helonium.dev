@@ -36,12 +36,12 @@ pub fn fold_cast(kind: ScalarKind, a: i64) -> Option<i64> {
 }
 
 fn get_or_emit_const(val: i64, st: &mut GvnState, defs: &mut Vec<u32>, out: &mut Vec<Inst>) -> VReg {
-    if let Some(&v) = st.cse.get(&GvnKey::Const(val)) { return v; }
+    if let Some(v) = st.get_cse(&GvnKey::Const(val)) { return v; }
     let dst = VReg(defs.len() as u32);
     defs.push(1);
     out.push(Inst::ConstInt { dst, val });
     st.consts.insert(dst, val);
-    st.cse.insert(GvnKey::Const(val), dst);
+    st.insert_cse(GvnKey::Const(val), dst, &mut []);
     dst
 }
 
@@ -100,16 +100,16 @@ pub fn fold_identity(op: IrBinOp, dst: VReg, lhs: VReg, rhs: VReg, st: &GvnState
 fn reassoc_add(
     dst: VReg, lhs: VReg, rhs: VReg, st: &mut GvnState, defs: &mut Vec<u32>, out: &mut Vec<Inst>,
 ) -> Option<Inst> {
-    if let (Some(&c2), Some(&(base, c1))) = (st.consts.get(&rhs), st.add_off.get(&lhs)) {
+    if let (Some(&c2), Some((base, c1))) = (st.consts.get(&rhs), st.get_add_off(lhs)) {
         return Some(emit_add_const(dst, base, c1.wrapping_add(c2), st, defs, out));
     }
-    if let (Some(&c2), Some(&(base, c1))) = (st.consts.get(&lhs), st.add_off.get(&rhs)) {
+    if let (Some(&c2), Some((base, c1))) = (st.consts.get(&lhs), st.get_add_off(rhs)) {
         return Some(emit_add_const(dst, base, c1.wrapping_add(c2), st, defs, out));
     }
-    let (b1, f1) = st.mul_fac.get(&lhs).copied().unwrap_or((lhs, 1));
-    let (b2, f2) = st.mul_fac.get(&rhs).copied().unwrap_or((rhs, 1));
-    if b1 == b2 && (st.mul_fac.contains_key(&lhs) || st.mul_fac.contains_key(&rhs)) {
-        return Some(emit_mul_factor(dst, b1, f1.wrapping_add(f2), st, defs, out));
+    let (mf1, mf2) = (st.get_mul_fac(lhs), st.get_mul_fac(rhs));
+    if mf1.is_some() || mf2.is_some() {
+        let ((b1, f1), (b2, f2)) = (mf1.unwrap_or((lhs, 1)), mf2.unwrap_or((rhs, 1)));
+        if b1 == b2 { return Some(emit_mul_factor(dst, b1, f1.wrapping_add(f2), st, defs, out)); }
     }
     None
 }
@@ -121,21 +121,21 @@ pub fn reassoc_binop(
     match op {
         IrBinOp::Add => reassoc_add(dst, lhs, rhs, st, defs, out),
         IrBinOp::Sub => {
-            if let (Some(&c2), Some(&(base, c1))) = (st.consts.get(&rhs), st.add_off.get(&lhs)) {
+            if let (Some(&c2), Some((base, c1))) = (st.consts.get(&rhs), st.get_add_off(lhs)) {
                 return Some(emit_add_const(dst, base, c1.wrapping_sub(c2), st, defs, out));
             }
-            let (b1, f1) = st.mul_fac.get(&lhs).copied().unwrap_or((lhs, 1));
-            let (b2, f2) = st.mul_fac.get(&rhs).copied().unwrap_or((rhs, 1));
-            if b1 == b2 && (st.mul_fac.contains_key(&lhs) || st.mul_fac.contains_key(&rhs)) {
-                return Some(emit_mul_factor(dst, b1, f1.wrapping_sub(f2), st, defs, out));
+            let (mf1, mf2) = (st.get_mul_fac(lhs), st.get_mul_fac(rhs));
+            if mf1.is_some() || mf2.is_some() {
+                let ((b1, f1), (b2, f2)) = (mf1.unwrap_or((lhs, 1)), mf2.unwrap_or((rhs, 1)));
+                if b1 == b2 { return Some(emit_mul_factor(dst, b1, f1.wrapping_sub(f2), st, defs, out)); }
             }
             None
         }
         IrBinOp::Mul => {
-            if let (Some(&c2), Some(&(base, c1))) = (st.consts.get(&rhs), st.mul_fac.get(&lhs)) {
+            if let (Some(&c2), Some((base, c1))) = (st.consts.get(&rhs), st.get_mul_fac(lhs)) {
                 return Some(emit_mul_factor(dst, base, c1.wrapping_mul(c2), st, defs, out));
             }
-            if let (Some(&c2), Some(&(base, c1))) = (st.consts.get(&lhs), st.mul_fac.get(&rhs)) {
+            if let (Some(&c2), Some((base, c1))) = (st.consts.get(&lhs), st.get_mul_fac(rhs)) {
                 return Some(emit_mul_factor(dst, base, c1.wrapping_mul(c2), st, defs, out));
             }
             None

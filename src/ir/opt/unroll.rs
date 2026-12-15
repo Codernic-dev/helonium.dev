@@ -16,6 +16,7 @@ fn global_def_counts(func: &IrFunc) -> HashMap<VReg, usize> {
 }
 
 fn peephole_identities(func: &mut IrFunc) {
+    if !func.insts.iter().any(|i| matches!(i, Inst::ConstInt { val: 0 | 1, .. })) { return; }
     let defs = global_def_counts(func);
     let mut consts: HashMap<VReg, i64> = HashMap::new();
     for inst in &func.insts {
