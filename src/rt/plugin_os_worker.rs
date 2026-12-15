@@ -6,7 +6,8 @@ use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
 
 use crate::rt::bytes_store::{alloc_bytes_buf, read_bytes_buf};
-use crate::rt::plugin_os_ipc::spawn_isolated_worker;
+use crate::rt::crypto::hmac_sha256;
+use crate::rt::plugin_os_ipc::{build_canonical_ipc_header, generate_prov_key, spawn_isolated_worker};
 use crate::rt::plugin_rt::get_plugin_blob;
 use crate::rt::plugin_sandbox;
 
@@ -27,8 +28,9 @@ fn resolve_worker_exe() -> Option<PathBuf> {
 }
 
 fn encode_worker_req(
-    cap_mask: u32, max_ticks: i64, max_bytes: i64, method: &str, input: &[u8], blob: &[u8],
+    limits: (u32, i64, i64), method: &str, input: &[u8], blob: &[u8], prov_key: &[u8; 32],
 ) -> Result<Vec<u8>, String> {
+    let (cap_mask, max_ticks, max_bytes) = limits;
     const MAX_METHOD_BYTES: usize = 4096;
     const MAX_PART_BYTES: usize = 32 * 1024 * 1024;
     const MAX_TOTAL_BODY: usize = 64 * 1024 * 1024;
@@ -40,16 +42,13 @@ fn encode_worker_req(
         .ok_or_else(|| "SandboxError: request exceeds limit".to_string())?;
     let to_u32 = |n: usize| u32::try_from(n).map_err(|_| "SandboxError: request exceeds limit".to_string());
     let (m_u32, in_u32, b_u32) = (to_u32(method.len())?, to_u32(input.len())?, to_u32(blob.len())?);
-    let mut req = Vec::with_capacity(32 + total_body);
-    req.extend_from_slice(&cap_mask.to_le_bytes());
-    req.extend_from_slice(&max_ticks.max(0).to_le_bytes());
-    req.extend_from_slice(&max_bytes.max(0).to_le_bytes());
-    req.extend_from_slice(&m_u32.to_le_bytes());
-    req.extend_from_slice(&in_u32.to_le_bytes());
-    req.extend_from_slice(&b_u32.to_le_bytes());
+    let mut req = Vec::with_capacity(64 + total_body);
+    req.extend_from_slice(&build_canonical_ipc_header(cap_mask, max_ticks, max_bytes, m_u32, in_u32, b_u32));
     req.extend_from_slice(method.as_bytes());
     req.extend_from_slice(input);
     req.extend_from_slice(blob);
+    let mac = hmac_sha256(prov_key, &req);
+    req.extend_from_slice(&mac);
     Ok(req)
 }
 
@@ -146,11 +145,15 @@ pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks
         plugin_sandbox::set_last_trap("SandboxError: helo worker binary not found".into());
         return 0;
     };
-    let req = match encode_worker_req(cap_mask, max_ticks, max_bytes, method, &read_bytes_buf(payload_h), &blob) {
+    let prov_key = match generate_prov_key() {
+        Ok(k) => k,
+        Err(msg) => { plugin_sandbox::set_last_trap(msg); return 0; }
+    };
+    let req = match encode_worker_req((cap_mask, max_ticks, max_bytes), method, &read_bytes_buf(payload_h), &blob, &prov_key) {
         Ok(r) => r,
         Err(msg) => { plugin_sandbox::set_last_trap(msg); return 0; }
     };
-    let Ok(mut child) = spawn_isolated_worker(exe) else {
+    let Ok(mut child) = spawn_isolated_worker(exe, &prov_key) else {
         plugin_sandbox::set_last_trap("SandboxError: failed to spawn isolated worker".into());
         return 0;
     };
@@ -179,7 +182,7 @@ mod tests {
     }
     #[test]
     fn worker_req_bounds_and_reply_validation() {
-        assert!(super::encode_worker_req(0, 1, 1, &"m".repeat(4097), &[], &[]).is_err());
+        assert!(super::encode_worker_req((0, 1, 1), &"m".repeat(4097), &[], &[], &[0u8; 32]).is_err());
         #[cfg(unix)]
         {
             use std::os::unix::process::ExitStatusExt;

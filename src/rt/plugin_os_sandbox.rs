@@ -2,7 +2,9 @@
 
 use crate::codegen::jit::MappedJitModule;
 use crate::rt::bytes_store::{alloc_bytes_buf, read_bytes_buf};
-use crate::rt::plugin_os_ipc::{read_bounded_worker_request, write_worker_reply};
+use crate::rt::plugin_os_ipc::{
+    decode_hex_32, read_bounded_worker_request, verify_worker_provenance, write_worker_reply,
+};
 use crate::rt::plugin_sandbox::SandboxGuard;
 
 pub use crate::rt::plugin_os_worker::call_plugin_isolated;
@@ -146,19 +148,27 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
 fn apply_kernel_sandbox(_max_ticks: i64, _max_bytes: i64) -> Result<(), String> { Ok(()) }
 
 pub fn run_sandbox_worker_main() -> i32 {
-    let (cap_mask, max_ticks, max_bytes, m_len, in_len, body) = match read_bounded_worker_request() {
+    let prov_key = std::env::var("HELO_SANDBOX_PROV_KEY").ok().and_then(|s| decode_hex_32(&s));
+    std::env::remove_var("HELO_SANDBOX_PROV_KEY");
+    let req = match read_bounded_worker_request() {
         Ok(req) => req,
         Err(msg) => return write_worker_reply(0, msg),
     };
-    let method = String::from_utf8_lossy(&body[..m_len]).into_owned();
-    let input = body[m_len..m_len + in_len].to_vec();
-    let mapped = match MappedJitModule::map_verified_blob(&body[m_len + in_len..]) {
+    let Some(prov_key) = prov_key else {
+        return write_worker_reply(0, b"SandboxError: JIT provenance verification failed");
+    };
+    if !verify_worker_provenance(&prov_key, &req) {
+        return write_worker_reply(0, b"SandboxError: JIT provenance verification failed");
+    }
+    let method = String::from_utf8_lossy(&req.body[..req.m_len]).into_owned();
+    let input = req.body[req.m_len..req.m_len + req.in_len].to_vec();
+    let mapped = match MappedJitModule::map_verified_blob(&req.body[req.m_len + req.in_len..]) {
         Ok(m) => m,
         Err(e) => return write_worker_reply(0, e.as_bytes()),
     };
-    if let Err(e) = apply_kernel_sandbox(max_ticks, max_bytes) { return write_worker_reply(0, e.as_bytes()); }
+    if let Err(e) = apply_kernel_sandbox(req.max_ticks, req.max_bytes) { return write_worker_reply(0, e.as_bytes()); }
     let in_h = alloc_bytes_buf(input);
-    let guard = SandboxGuard::enter(cap_mask, max_ticks, usize::try_from(max_bytes).unwrap_or(usize::MAX), method, 0, 0, in_h);
+    let guard = SandboxGuard::enter(req.cap_mask, req.max_ticks, usize::try_from(req.max_bytes).unwrap_or(usize::MAX), method, 0, 0, in_h);
     let _ = mapped.execute();
     let out = guard.finish();
     if let Some(t) = out.trapped { return write_worker_reply(0, t.message().as_bytes()); }

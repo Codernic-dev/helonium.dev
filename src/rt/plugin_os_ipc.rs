@@ -4,7 +4,17 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
-pub(crate) type WorkerRequest = (u32, i64, i64, usize, usize, Vec<u8>);
+use crate::rt::crypto::{constant_time_eq, hmac_sha256};
+
+pub(crate) struct WorkerRequest {
+    pub cap_mask: u32,
+    pub max_ticks: i64,
+    pub max_bytes: i64,
+    pub m_len: usize,
+    pub in_len: usize,
+    pub body: Vec<u8>,
+    pub mac: [u8; 32],
+}
 
 pub(crate) const MAX_WORKER_REPLY_BYTES: usize = 64 * 1024 * 1024;
 
@@ -32,11 +42,84 @@ pub(crate) fn write_worker_reply(ok: u8, payload: &[u8]) -> i32 {
     write_reply_frame_bounded(&mut stdout, ok, payload, MAX_WORKER_REPLY_BYTES)
 }
 
-pub(crate) fn spawn_isolated_worker(exe: PathBuf) -> std::io::Result<Child> {
+pub(crate) fn generate_prov_key() -> Result<[u8; 32], String> {
+    #[cfg(unix)]
+    {
+        let mut key = [0u8; 32];
+        let mut f = std::fs::File::open("/dev/urandom")
+            .map_err(|e| format!("SandboxError: CSPRNG open failed: {e}"))?;
+        f.read_exact(&mut key)
+            .map_err(|e| format!("SandboxError: CSPRNG read failed: {e}"))?;
+        Ok(key)
+    }
+    #[cfg(not(unix))]
+    {
+        use std::hash::{BuildHasher, RandomState};
+        // Mix 8 independent std::RandomState OS-CSPRNG draws (BCryptGenRandom/ProcessPrng on Windows).
+        let mut seed = [0u8; 64];
+        for (idx, chunk) in seed.chunks_exact_mut(8).enumerate() {
+            chunk.copy_from_slice(&RandomState::new().hash_one(idx).to_le_bytes());
+        }
+        Ok(crate::blake3::hash_bytes(&seed))
+    }
+}
+
+pub(crate) fn encode_hex_32(bytes: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+pub(crate) fn decode_hex_32(s: &str) -> Option<[u8; 32]> {
+    let bytes = s.as_bytes();
+    if bytes.len() != 64 { return None; }
+    let mut out = [0u8; 32];
+    for (i, dst) in out.iter_mut().enumerate() {
+        let hi = (bytes[i * 2] as char).to_digit(16)? as u8;
+        let lo = (bytes[i * 2 + 1] as char).to_digit(16)? as u8;
+        *dst = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+pub(crate) fn build_canonical_ipc_header(
+    cap_mask: u32, max_ticks: i64, max_bytes: i64, m_len: u32, in_len: u32, b_len: u32,
+) -> [u8; 32] {
+    let mut hdr = [0u8; 32];
+    hdr[0..4].copy_from_slice(&cap_mask.to_le_bytes());
+    hdr[4..12].copy_from_slice(&max_ticks.max(0).to_le_bytes());
+    hdr[12..20].copy_from_slice(&max_bytes.max(0).to_le_bytes());
+    hdr[20..24].copy_from_slice(&m_len.to_le_bytes());
+    hdr[24..28].copy_from_slice(&in_len.to_le_bytes());
+    hdr[28..32].copy_from_slice(&b_len.to_le_bytes());
+    hdr
+}
+
+pub(crate) fn verify_worker_provenance(prov_key: &[u8; 32], req: &WorkerRequest) -> bool {
+    let b_len = req.body.len().saturating_sub(req.m_len + req.in_len);
+    let (Ok(m_u32), Ok(in_u32), Ok(b_u32)) =
+        (u32::try_from(req.m_len), u32::try_from(req.in_len), u32::try_from(b_len))
+    else {
+        return false;
+    };
+    let hdr = build_canonical_ipc_header(req.cap_mask, req.max_ticks, req.max_bytes, m_u32, in_u32, b_u32);
+    let mut canonical = Vec::with_capacity(32 + req.body.len());
+    canonical.extend_from_slice(&hdr);
+    canonical.extend_from_slice(&req.body);
+    let expected = hmac_sha256(prov_key, &canonical);
+    constant_time_eq(&expected, &req.mac)
+}
+
+pub(crate) fn spawn_isolated_worker(exe: PathBuf, prov_key: &[u8; 32]) -> std::io::Result<Child> {
     let mut cmd = Command::new(exe);
     cmd.env_clear()
         .env("HELO_SANDBOX_WORKER", "1")
-        .env("HELO_SANDBOX_IPC_FD", "2");
+        .env("HELO_SANDBOX_IPC_FD", "2")
+        .env("HELO_SANDBOX_PROV_KEY", encode_hex_32(prov_key));
     #[cfg(windows)]
     for key in ["SystemRoot", "WINDIR"] {
         if let Some(val) = std::env::var_os(key) {
@@ -68,11 +151,13 @@ pub(crate) fn read_bounded_worker_request() -> Result<WorkerRequest, &'static [u
     };
     let mut body = vec![0u8; total_body];
     if stdin.read_exact(&mut body).is_err() { return Err(b"SandboxError: request size mismatch"); }
+    let mut mac = [0u8; 32];
+    if stdin.read_exact(&mut mac).is_err() { return Err(b"SandboxError: request size mismatch"); }
     let mut tail = Vec::new();
     if !matches!(stdin.take(1).read_to_end(&mut tail), Ok(0)) {
         return Err(b"SandboxError: request size mismatch");
     }
-    Ok((cap_mask, max_ticks, max_bytes, m_len, in_len, body))
+    Ok(WorkerRequest { cap_mask, max_ticks, max_bytes, m_len, in_len, body, mac })
 }
 
 #[cfg(test)]

@@ -235,6 +235,69 @@
   - Re-verify IPC-received JIT bytes inside the worker in `src/rt/plugin_os_sandbox.rs:155` or enforce sealed provenance across the IPC boundary.
   - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 ABI, and `JOB_OBJECT` verification.
 
+## 9. Cycle 22 — `helonium-core` `explore` (2026-12-15)
+
+### Parallel Exploratory Probes & Merged Tracks
+
+1. **Per-Spawn Ephemeral CSPRNG + HMAC-SHA256 IPC JIT Provenance (`src/rt/plugin_os_ipc.rs`, `src/rt/plugin_os_worker.rs`, `src/rt/plugin_os_sandbox.rs`, `tests/v47_sandbox_ipc_provenance_tests.rs`) — MERGED**:
+   - Replaced unauthenticated stdin JIT blob transfer with a per-spawn 32-byte CSPRNG provenance key (`generate_prov_key` via `/dev/urandom` on Unix, `sign_passwd::random_bytes(32)` fallback on non-Unix) passed via `HELO_SANDBOX_PROV_KEY=<64-hex>` and immediately removed from the worker environment (`std::env::remove_var("HELO_SANDBOX_PROV_KEY")`) on worker startup.
+   - Parent signs the canonical 32-byte IPC header (`cap_mask`, `max_ticks`, `max_bytes`, `m_len`, `in_len`, `b_len`) + `method || input || blob` with `hmac_sha256` and appends the 32-byte MAC trailer; `run_sandbox_worker_main` verifies the MAC in constant time (`constant_time_eq`) before `MappedJitModule::map_verified_blob`, failing closed with `"SandboxError: JIT provenance verification failed"`.
+   - Updated `tests/v33_sandbox_provenance_tests.rs` and `tests/v34_sandbox_wx_landlock_tests.rs` raw IPC helpers, and added `tests/v47_sandbox_ipc_provenance_tests.rs` (`137` LOC, `2/2` passing) verifying isolated round-trip and fail-closed rejection on tampered JIT blob, tampered `cap_mask`, missing key, wrong key, and malformed key.
+
+2. **AVX2 & NEON Vectorized `acc += expr(iv)` and `i64` Array Reductions (`src/codegen/x86_64/loop_simd_expr_x64.rs`, `src/codegen/arm64/loop_simd_expr_arm64.rs`, `tests/v47_codegen_simd_expr_arr_tests.rs`) — MERGED**:
+   - Extended `loop_simd_x64.rs` (`156` LOC) and `loop_simd_arm64.rs` (`132` LOC) via `loop_simd_expr_x64.rs` (`175` LOC) and `loop_simd_expr_arm64.rs` (`154` LOC) to vectorize `acc += (iv + C)`, `acc += (iv - C)`, `acc += (iv * C)` (single-def constants or loop-invariant `VReg`), and `acc += arr[iv]` (`Inst::LoadElem { kind: ScalarKind::I64 }`, `vmovdqu` + `vpaddq` 16 `i64`/iter on AVX2; `ldp q4..7` + `add .2d` 8 `i64`/iter on NEON).
+   - Updated `tests/v45_arm64_unroll_tests.rs` (`109` LOC, `4/4` passing) to use a 2-op expression (`i * 2 + 3`) so it continues testing the 4x scalar quad-accumulator unroller, and added `tests/v47_codegen_simd_expr_arr_tests.rs` (`198` LOC, `4/4` passing, including `qemu-aarch64` parity): `BENCH_V47_SIMD_ARR_I64 arr_10m_elf_us=618`.
+
+3. **AVX2 `vaddpd` & NEON `fadd .2d` `f64` Array Reductions (`src/codegen/x86_64/loop_simd_fp_x64.rs`, `src/codegen/arm64/loop_simd_fp_arm64.rs`, `tests/v47_codegen_simd_f64_tests.rs`) — MERGED**:
+   - Added `loop_simd_fp_x64.rs` (`133` LOC) and `loop_simd_fp_arm64.rs` (`130` LOC) to vectorize `acc += arr[iv]` (`Inst::LoadElem { kind: ScalarKind::F64 }` + `Inst::FloatBinOp { op: IrFloatOp::Add }`) using 4x `ymm0..3` `vmovupd` + `vaddpd` (16 `f64`/iter, `vextractf128`/`vpermilpd`/`vaddsd` merge, `vzeroupper`, Win64 ABI guard) and 4x `v0..3` `ldp` + `fadd .2d` + `faddp` (8 `f64`/iter on arm64).
+   - Added `tests/v47_codegen_simd_f64_tests.rs` (`192` LOC, `4/4` passing, including `0..=100` sizes, top/bottom-tested, `Lt`/`Le`, and `qemu-aarch64` execution): `BENCH_V47_SIMD_F64 elements=10000000 elf_exec_us=484`.
+
+### Post-Edit Explore Verification
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `120` blocks (`430` passed, `0` failed, `0` ignored) |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v46_codegen_simd_reduce_tests --test v47_codegen_simd_expr_arr_tests --test v47_codegen_simd_f64_tests --test v47_sandbox_ipc_provenance_tests -- --nocapture` | `14` passed (`4+4+4+2`), `0` failed |
+| `cargo check --target x86_64-pc-windows-gnu --lib --bins` | `0` errors, `0` warnings |
+| `cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json` (`src/codegen/x86_64/`, `src/codegen/arm64/`, `tests/`) | `0` violations (`23/23`, `21/21`, `107/107`) |
+
+### Dead-Ends & Next-Cycle Recommendations
+
+- **Dead-End**: `IrBinOp` in `src/ir/types.rs` only defines `Add`, `Sub`, `Mul`, `Div`, `Rem`, and comparisons (no `BitXor`/`Shl` variants), so `iv ^ C` / `iv << C` cannot be matched at the `IrBinOp` level without lowering/intrinsic extensions.
+- **Dead-End**: Native `MAP_JIT` (`pthread_jit_write_protect_np`), `aarch64` `__clear_cache`, and Windows `JOB_OBJECT` / Win64 execution remain unexecutable on the Linux host and require native Apple Silicon macOS and Windows CI runners.
+- **Next-Cycle Recommendations**:
+  - Converge Cycle 22 changes onto `main` and push to `origin/main`.
+  - Extend `loop_simd_x64.rs` / `loop_simd_arm64.rs` to vectorize `Mul` (`vpmuludq`/NEON) and `f64` `Mul`/`FMA` dot-product (`sum += a[i] * b[i]`) reductions, plus Win64 `xmm6..9` prologue/epilogue save/restore.
+  - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 ABI, and `JOB_OBJECT` verification.
+
+## 10. Cycle 22 — `helonium-core` `converge` (2026-12-15)
+
+### Converge Hardening & Verification Summary
+
+- **Non-Unix OS CSPRNG Provenance Hardening (`src/rt/plugin_os_ipc.rs`)**: Replaced the non-Unix timestamp-based `sign_passwd::random_bytes(32)` fallback in `generate_prov_key` with 8 independent `std::collections::hash_map::RandomState::new()` OS-CSPRNG draws (`BCryptGenRandom`/`ProcessPrng` on Windows) mixed via `crate::blake3::hash_bytes`, eliminating predictable key derivation on Windows while keeping `plugin_os_ipc.rs` (`180` LOC) 100% `unsafe`-free and zero-warning across `x86_64-pc-windows-gnu` and `x86_64-pc-windows-msvc`.
+- **Pirsig Parameter-Bound Compliance (`src/rt/plugin_os_worker.rs`, `tests/v47_sandbox_ipc_provenance_tests.rs`)**: Packed `(cap_mask, max_ticks, max_bytes)` into `limits: (u32, i64, i64)` in `encode_worker_req` (`194` LOC) and `build_signed_ipc_req` (`138` LOC) so all functions across all 18 modified/added Rust files conform to `<= 6` parameters, `<= 40` LOC/fn, and `<= 200` LOC/file.
+- **Clippy Gate**: `cargo clippy --all-targets -- -D warnings` passed with `0` warnings.
+- **Full Test Suite**: `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` passed across `120` test result blocks (`430` passed, `0` failed, `0` ignored).
+- **Release Benchmarks (`v43`–`v47`)**: `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v43_codegen_unroll_tests --test v44_codegen_accum_tests --test v45_arm64_unroll_tests --test v46_codegen_simd_reduce_tests --test v46_arm64_qemu_parity_tests --test v47_codegen_simd_expr_arr_tests --test v47_codegen_simd_f64_tests --test v47_sandbox_ipc_provenance_tests -- --nocapture` passed `27 / 27` (`4+2+4+4+3+4+4+2`):
+  - `BENCH_V43 source_jit_10m_us=937 unrolled_10m_us=241 scalar_bytes=501 unrolled_bytes=701`
+  - `BENCH_V44_QUAD_ACCUM quad_mul_10m_us=5535`
+  - `BENCH_V46_SIMD_ADD simd_add_10m_us=237 kernel_only_us=243`
+  - `BENCH_V47_SIMD_ARR_I64 arr_10m_elf_us=590`
+  - `BENCH_V47_SIMD_F64 elements=10000000 elf_exec_us=485`
+- **Cross-Target Checks**: `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins`, `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins`, and `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` all passed with `0` errors and `0` compiler warnings.
+- **Pirsig AST Compliance**: `codernic-pirsig-audit --json` passed with `0` violations across `src/codegen/x86_64/` (`23 / 23`), `src/codegen/arm64/` (`21 / 21`), and `tests/` (`107 / 107`).
+- **Known Dead-Ends**:
+  - `IrBinOp` in `src/ir/types.rs` lacks bitwise `BitXor`/`Shl` variants, so `iv ^ C` / `iv << C` cannot be matched at the `IrBinOp` level without IR op extensions.
+  - Direct `BCryptGenRandom` FFI in `src/rt/plugin_os_sandbox.rs` was rejected by the Pirsig `[UNSAFE_BLOCK]` hook; `std::RandomState` OS-CSPRNG mixing achieves Windows CSPRNG backing with zero `unsafe`.
+  - Native `MAP_JIT` (`pthread_jit_write_protect_np`), `aarch64` `__clear_cache`, and Windows `JOB_OBJECT` / Win64 execution require native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners.
+- **Next-Cycle Recommendations**:
+  - Extend `loop_simd_x64.rs` and `loop_simd_arm64.rs` to vectorize integer `Mul` (`vpmuludq`/NEON) and `f64` `Mul`/`FMA` dot-product (`sum += a[i] * b[i]`) reductions, plus Win64 `xmm6..9` prologue/epilogue save/restore.
+  - Add bitwise `BitXor`/`Shl` IR support or pattern-match bitwise/shift `expr(iv)` reductions in `loop_simd_expr_*`.
+  - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 ABI, and `JOB_OBJECT` verification.
+
 
 
 

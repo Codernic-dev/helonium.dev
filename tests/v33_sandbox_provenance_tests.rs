@@ -85,7 +85,9 @@ fn wasm32_v3_plugin_cannot_be_exported_as_native_blob_or_isolated_jit() {
 #[test]
 fn worker_rejects_wasm_magic_even_with_valid_jit_offsets_in_raw_ipc() {
     let wasm = minimal_wasm_bytes_with_jit_like_offsets();
-    let mut req = Vec::with_capacity(32 + wasm.len());
+    let key = [0x33u8; 32];
+    let key_hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    let mut req = Vec::with_capacity(64 + wasm.len());
     req.extend_from_slice(&0u32.to_le_bytes());
     req.extend_from_slice(&1000i64.to_le_bytes());
     req.extend_from_slice(&65536i64.to_le_bytes());
@@ -93,9 +95,12 @@ fn worker_rejects_wasm_magic_even_with_valid_jit_offsets_in_raw_ipc() {
     req.extend_from_slice(&0u32.to_le_bytes());
     req.extend_from_slice(&(wasm.len() as u32).to_le_bytes());
     req.extend_from_slice(&wasm);
+    let mac = helonium::rt::crypto::hmac_sha256(&key, &req);
+    req.extend_from_slice(&mac);
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_helo"))
         .env("HELO_SANDBOX_WORKER", "1")
+        .env("HELO_SANDBOX_PROV_KEY", key_hex)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

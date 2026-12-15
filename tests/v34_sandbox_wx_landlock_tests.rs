@@ -6,7 +6,9 @@ mod linux_wx_sandbox {
     use std::process::{Command, ExitStatus, Stdio};
 
     fn spawn_worker_with_blob(blob: &[u8]) -> (ExitStatus, Vec<u8>) {
-        let mut req = Vec::with_capacity(32 + blob.len());
+        let key = [0x5au8; 32];
+        let key_hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        let mut req = Vec::with_capacity(64 + blob.len());
         req.extend_from_slice(&0u32.to_le_bytes());
         req.extend_from_slice(&100_000i64.to_le_bytes());
         req.extend_from_slice(&65_536i64.to_le_bytes());
@@ -14,9 +16,12 @@ mod linux_wx_sandbox {
         req.extend_from_slice(&0u32.to_le_bytes());
         req.extend_from_slice(&(blob.len() as u32).to_le_bytes());
         req.extend_from_slice(blob);
+        let mac = helonium::rt::crypto::hmac_sha256(&key, &req);
+        req.extend_from_slice(&mac);
 
         let mut child = Command::new(env!("CARGO_BIN_EXE_helo"))
             .env("HELO_SANDBOX_WORKER", "1")
+            .env("HELO_SANDBOX_PROV_KEY", key_hex)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

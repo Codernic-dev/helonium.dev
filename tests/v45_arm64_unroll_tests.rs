@@ -35,13 +35,14 @@ fn make_top_loop(op: IrBinOp, red_op: IrBinOp, const_limit: Option<i64>) -> Vec<
         Inst::Branch { cond: VReg(5), then_lbl: LabelId(1), else_lbl: LabelId(2) },
         Inst::Label(LabelId(1)),
         Inst::BinOp { op: IrBinOp::Add, dst: VReg(7), lhs: VReg(2), rhs: VReg(4) },
-        Inst::BinOp { op: red_op, dst: VReg(3), lhs: VReg(3), rhs: VReg(7) },
+        Inst::BinOp { op: IrBinOp::Mul, dst: VReg(8), lhs: VReg(7), rhs: VReg(4) },
+        Inst::BinOp { op: red_op, dst: VReg(3), lhs: VReg(3), rhs: VReg(8) },
         Inst::BinOp { op: IrBinOp::Add, dst: VReg(2), lhs: VReg(2), rhs: VReg(4) },
         Inst::Jump(LabelId(0)), Inst::Label(LabelId(2)), Inst::Ret { val: Some(VReg(3)) },
     ]);
     vec![IrFunc {
         id: FuncId(0), name: "main".into(), is_main: true, param_count: 2,
-        param_kinds: vec![IrParamKind::I64; 2], vreg_count: 8, label_count: 3,
+        param_kinds: vec![IrParamKind::I64; 2], vreg_count: 9, label_count: 3,
         local_stack_bytes: 0, src_file: "v45.hl".into(), src_line: 1, insts,
     }]
 }
@@ -53,7 +54,8 @@ fn make_bottom_loop(op: IrBinOp) -> Vec<IrFunc> {
         Inst::ConstInt { dst: VReg(4), val: 1 },
         Inst::Jump(LabelId(0)), Inst::Label(LabelId(0)),
         Inst::BinOp { op: IrBinOp::Add, dst: VReg(6), lhs: VReg(2), rhs: VReg(4) },
-        Inst::BinOp { op: IrBinOp::Add, dst: VReg(3), lhs: VReg(3), rhs: VReg(6) },
+        Inst::BinOp { op: IrBinOp::Mul, dst: VReg(7), lhs: VReg(6), rhs: VReg(4) },
+        Inst::BinOp { op: IrBinOp::Add, dst: VReg(3), lhs: VReg(3), rhs: VReg(7) },
         Inst::BinOp { op: IrBinOp::Add, dst: VReg(2), lhs: VReg(2), rhs: VReg(4) },
         Inst::BinOp { op, dst: VReg(5), lhs: VReg(2), rhs: VReg(1) },
         Inst::Branch { cond: VReg(5), then_lbl: LabelId(0), else_lbl: LabelId(1) },
@@ -61,7 +63,7 @@ fn make_bottom_loop(op: IrBinOp) -> Vec<IrFunc> {
     ];
     vec![IrFunc {
         id: FuncId(0), name: "main".into(), is_main: true, param_count: 2,
-        param_kinds: vec![IrParamKind::I64; 2], vreg_count: 7, label_count: 2,
+        param_kinds: vec![IrParamKind::I64; 2], vreg_count: 8, label_count: 2,
         local_stack_bytes: 0, src_file: "v45.hl".into(), src_line: 1, insts,
     }]
 }
@@ -98,7 +100,7 @@ fn arm64_bottom_loop_and_const_fold_guard() {
 
 #[test]
 fn arm64_hl_source_unrolls_cleanly() {
-    let src = "fn sum_n(n: i64) -> i64 { let mut s = 0; let mut i = 0; while i < n { s = s + (i + 3); i = i + 1; } return s; }\nfn main() -> i64 { return sum_n(10000); }";
+    let src = "fn sum_n(n: i64) -> i64 { let mut s = 0; let mut i = 0; while i < n { s = s + (i * 2 + 3); i = i + 1; } return s; }\nfn main() -> i64 { return sum_n(10000); }";
     let (_, ir) = check_source_verified(src).expect("check_source_verified");
     let blob = emit_verified_hosted_blob(&ir, Target::LinuxArm64).expect("emit_verified_hosted_blob arm64");
     let words = words_from_blob(blob.as_bytes());

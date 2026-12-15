@@ -173,7 +173,7 @@ pub fn try_emit_unrolled_loop_x64(
     st: &mut EmitStateX64<'_>, ctx: &FnCtxX64, opt: &X64FnOpt,
 ) -> Option<usize> {
     let cand = match_top_tested(f, idx, opt, consts).or_else(|| match_bottom_tested(f, idx, opt, consts))?;
-    if let Some(end) = super::loop_simd_x64::try_emit_simd_reduce_x64(f, &cand, st, ctx, opt) { return Some(end); }
+    if let Some(end) = super::loop_simd_x64::try_emit_simd_reduce_x64(f, &cand, consts, st, ctx, opt) { return Some(end); }
     let body_slice = &f.insts[cand.body_start..cand.iv_step_start];
     let step_len = cand.iv_step_end - cand.iv_step_start + 1;
     let accum = build_accum_plan(body_slice, cand.bounds.iv, cand.bounds.limit, ctx.abi == OsAbi::Windows);
