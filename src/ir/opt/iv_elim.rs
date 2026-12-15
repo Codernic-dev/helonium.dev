@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{HashMap, HashSet};
-
 use super::cfg::{inst_def, push_uses, rewrite_uses};
+use super::fast_hash::{FastMap, FastSet};
+use super::licm::find_inner_loops;
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
 
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -19,47 +19,34 @@ struct IvInfo {
     helper_pos: Option<usize>,
 }
 
-struct LoopCtx {
+struct LoopCtx<'a> {
     start: usize,
     end: usize,
-    defs: HashMap<VReg, usize>,
-    consts: HashMap<VReg, i64>,
-    loop_defs: HashSet<VReg>,
-    in_loop_defs: HashMap<VReg, usize>,
+    defs: &'a FastMap<VReg, usize>,
+    consts: &'a FastMap<VReg, i64>,
+    loop_defs: FastSet<VReg>,
+    in_loop_defs: FastMap<VReg, usize>,
 }
 
-fn find_inner_loops(insts: &[Inst]) -> Vec<(usize, usize)> {
-    if !insts.iter().any(|i| matches!(i, Inst::Jump(_))) { return Vec::new(); }
-    let mut lbl_pos = HashMap::new();
-    for (i, inst) in insts.iter().enumerate() {
-        if let Inst::Label(l) = *inst { lbl_pos.insert(l, i); }
-    }
-    let mut loops = Vec::new();
-    for (i, inst) in insts.iter().enumerate() {
-        if let Inst::Jump(target) = *inst {
-            if let Some(&start) = lbl_pos.get(&target) {
-                if start < i && !insts[start + 1..i].iter().any(|x| matches!(*x, Inst::Label(l) if l == target)) {
-                    loops.push((start, i));
-                }
-            }
-        }
-    }
-    loops
-}
-
-fn build_loop_ctx(insts: &[Inst], start: usize, end: usize) -> LoopCtx {
-    let mut defs = HashMap::new();
-    let mut consts = HashMap::new();
+fn build_func_defs_consts(insts: &[Inst]) -> (FastMap<VReg, usize>, FastMap<VReg, i64>) {
+    let mut defs = FastMap::default();
     for ins in insts {
         if let Some(d) = inst_def(ins) { *defs.entry(d).or_insert(0) += 1; }
     }
+    let mut consts = FastMap::default();
     for ins in insts {
         if let Inst::ConstInt { dst, val } = *ins {
             if defs.get(&dst).copied().unwrap_or(0) == 1 { consts.insert(dst, val); }
         }
     }
-    let mut loop_defs = HashSet::new();
-    let mut in_loop_defs = HashMap::new();
+    (defs, consts)
+}
+
+fn build_loop_ctx<'a>(
+    insts: &[Inst], start: usize, end: usize, defs: &'a FastMap<VReg, usize>, consts: &'a FastMap<VReg, i64>,
+) -> LoopCtx<'a> {
+    let mut loop_defs = FastSet::default();
+    let mut in_loop_defs = FastMap::default();
     for ins in &insts[start..=end] {
         if let Some(d) = inst_def(ins) {
             loop_defs.insert(d);
@@ -80,7 +67,7 @@ fn loop_tail_start(insts: &[Inst], start: usize, end: usize) -> Option<usize> {
     if has_ctrl { None } else { Some(tail) }
 }
 
-fn extract_step(ins: &Inst, var: VReg, ctx: &LoopCtx) -> Option<ValSpec> {
+fn extract_step(ins: &Inst, var: VReg, ctx: &LoopCtx<'_>) -> Option<ValSpec> {
     let Inst::BinOp { op, lhs, rhs, .. } = *ins else { return None; };
     let other = match op {
         IrBinOp::Add if lhs == var => rhs,
@@ -94,7 +81,7 @@ fn extract_step(ins: &Inst, var: VReg, ctx: &LoopCtx) -> Option<ValSpec> {
     Some(ctx.consts.get(&other).map_or(ValSpec::Reg(other), |&c| ValSpec::Const(c)))
 }
 
-fn find_init_before(insts: &[Inst], var: VReg, ctx: &LoopCtx) -> Option<ValSpec> {
+fn find_init_before(insts: &[Inst], var: VReg, ctx: &LoopCtx<'_>) -> Option<ValSpec> {
     if insts[ctx.end + 1..].iter().any(|i| inst_def(i) == Some(var)) { return None; }
     let mut init = None;
     for ins in &insts[..ctx.start] {
@@ -113,7 +100,7 @@ fn find_init_before(insts: &[Inst], var: VReg, ctx: &LoopCtx) -> Option<ValSpec>
     init
 }
 
-fn match_iv_at(insts: &[Inst], pos: usize, ctx: &LoopCtx) -> Option<IvInfo> {
+fn match_iv_at(insts: &[Inst], pos: usize, ctx: &LoopCtx<'_>) -> Option<IvInfo> {
     let d = inst_def(&insts[pos])?;
     if ctx.in_loop_defs.get(&d).copied().unwrap_or(0) != 1 { return None; }
     let (step, helper_pos) = if let Some(s) = extract_step(&insts[pos], d, ctx) {
@@ -143,12 +130,14 @@ fn has_intervening_use(insts: &[Inst], iv1: &IvInfo, iv2: &IvInfo, end: usize) -
     false
 }
 
-fn eliminate_loop_redundant_ivs(insts: &mut [Inst], start: usize, end: usize) {
+fn eliminate_loop_redundant_ivs(
+    insts: &mut [Inst], start: usize, end: usize, defs: &FastMap<VReg, usize>, consts: &FastMap<VReg, i64>,
+) {
     let Some(tail) = loop_tail_start(insts, start, end) else { return; };
-    let ctx = build_loop_ctx(insts, start, end);
+    let ctx = build_loop_ctx(insts, start, end, defs, consts);
     let ivs: Vec<IvInfo> = (tail..end).filter_map(|pos| match_iv_at(insts, pos, &ctx)).collect();
     if ivs.len() < 2 { return; }
-    let mut replaced: HashSet<VReg> = HashSet::new();
+    let mut replaced = FastSet::default();
     for i in 0..ivs.len() {
         if replaced.contains(&ivs[i].var) { continue; }
         for j in (i + 1)..ivs.len() {
@@ -166,11 +155,13 @@ fn eliminate_loop_redundant_ivs(insts: &mut [Inst], start: usize, end: usize) {
 
 pub fn eliminate_redundant_ivs(func: &mut IrFunc) {
     let loops = find_inner_loops(&func.insts);
-    let mut done = HashSet::<LabelId>::new();
+    if loops.is_empty() { return; }
+    let (defs, consts) = build_func_defs_consts(&func.insts);
+    let mut done = FastSet::<LabelId>::default();
     for (start, end) in loops {
         if let Inst::Label(hdr) = func.insts[start] {
             if done.insert(hdr) {
-                eliminate_loop_redundant_ivs(&mut func.insts, start, end);
+                eliminate_loop_redundant_ivs(&mut func.insts, start, end, &defs, &consts);
             }
         }
     }

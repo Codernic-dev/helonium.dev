@@ -34,16 +34,16 @@ pub unsafe extern "C" fn helo_rt_call(op: u64, args: usize, rets: usize) -> u64 
 /// # Safety
 /// Reads 64-bit slot value from address.
 pub fn read_arg(args_ptr: usize, idx: usize) -> u64 {
-    if args_ptr == 0 { return 0; }
-    let addr = args_ptr + idx * 8;
+    let Some(addr) = idx.checked_mul(8).and_then(|off| args_ptr.checked_add(off)) else { return 0; };
+    if args_ptr == 0 || !addr.is_multiple_of(std::mem::align_of::<u64>()) { return 0; }
     unsafe { std::ptr::NonNull::new(addr as _).map(|p: std::ptr::NonNull<u64>| *p.as_ref()).unwrap_or(0) }
 }
 
 /// # Safety
 /// Writes 64-bit slot value to address.
 pub fn write_ret(rets_ptr: usize, idx: usize, val: u64) {
-    if rets_ptr == 0 { return; }
-    let addr = rets_ptr + idx * 8;
+    let Some(addr) = idx.checked_mul(8).and_then(|off| rets_ptr.checked_add(off)) else { return; };
+    if rets_ptr == 0 || !addr.is_multiple_of(std::mem::align_of::<u64>()) { return; }
     unsafe {
         if let Some(mut p) = std::ptr::NonNull::new(addr as _) {
             *p.as_mut() = val;
@@ -133,6 +133,9 @@ const RTLD_DEFAULT: usize = 0;
 /// # Safety
 /// Resolves a dynamic symbol via dlsym.
 pub unsafe fn resolve_symbol(sym_name: &str) -> Result<usize, String> {
+    if sym_name.is_empty() || sym_name.as_bytes().contains(&0) {
+        return Err(format!("invalid symbol name: {}", sym_name));
+    }
     let mut c_str = Vec::with_capacity(sym_name.len() + 1);
     c_str.extend_from_slice(sym_name.as_bytes());
     c_str.push(0);

@@ -2,114 +2,115 @@
 
 use super::fast_hash::FastMap;
 use super::func_attrs::{call_writes_mem, FuncSummaries};
-pub use super::gvn_key::{gvn_key, is_single_def, key_single_def, mark_v, CseEntry, GvnKey};
+pub use super::gvn_key::{
+    gvn_key, is_single_def, key_single_def, mark_v, CseEntry, GvnKey, RegSlot, TAG_ADD, TAG_COPY,
+    TAG_MUL, TAG_NONE,
+};
 use super::stack_alias::{call_clobbers_addr, is_non_escaped_root, ptrs_may_alias, StackAliasInfo};
 use crate::ir::{FuncId, VReg};
 
 #[derive(Clone)]
 pub struct GvnState {
-    pub consts: FastMap<VReg, i64>,
-    pub copies: FastMap<VReg, (VReg, u32)>,
+    pub regs: Vec<RegSlot>,
+    pub const_cse: FastMap<i64, (VReg, u32)>,
     pub cse: FastMap<GvnKey, CseEntry>,
     pub mem: FastMap<(VReg, i64), (VReg, u32, u32)>,
-    pub add_off: FastMap<VReg, (VReg, u32, i64)>,
-    pub mul_fac: FastMap<VReg, (VReg, u32, i64)>,
-    pub ver: FastMap<VReg, u32>,
 }
 
 impl GvnState {
-    pub fn new() -> Self {
-        Self {
-            consts: FastMap::default(), copies: FastMap::default(), cse: FastMap::default(),
-            mem: FastMap::default(), add_off: FastMap::default(), mul_fac: FastMap::default(), ver: FastMap::default(),
-        }
+    pub fn with_vregs(n: usize) -> Self {
+        Self { regs: vec![RegSlot::EMPTY; n], const_cse: FastMap::default(), cse: FastMap::default(), mem: FastMap::default() }
     }
-
     #[inline]
-    pub fn ver(&self, v: VReg) -> u32 { self.ver.get(&v).copied().unwrap_or(0) }
-
+    fn ensure_reg(&mut self, v: VReg) {
+        if v.0 as usize >= self.regs.len() { self.regs.resize(v.0 as usize + 1, RegSlot::EMPTY); }
+    }
+    #[inline]
+    pub fn ver(&self, v: VReg) -> u32 { self.regs.get(v.0 as usize).map_or(0, |s| s.ver) }
+    #[inline]
+    pub fn get_const(&self, v: VReg) -> Option<i64> {
+        self.regs.get(v.0 as usize).filter(|s| s.has_const).map(|s| s.val)
+    }
+    #[inline]
+    pub fn set_const(&mut self, v: VReg, val: i64) {
+        self.ensure_reg(v);
+        let s = &mut self.regs[v.0 as usize];
+        s.has_const = true; s.val = val;
+    }
+    #[inline]
+    pub fn get_const_cse(&self, val: i64) -> Option<VReg> {
+        self.const_cse.get(&val).and_then(|&(d, dv)| (dv == self.ver(d)).then_some(d))
+    }
+    pub fn insert_const_cse(&mut self, val: i64, dst: VReg, seen: &mut [bool]) {
+        mark_v(dst, seen);
+        let dv = self.ver(dst);
+        if !self.const_cse.get(&val).is_some_and(|&(d, v)| v == self.ver(d)) { self.const_cse.insert(val, (dst, dv)); }
+    }
     fn key_vers(&self, k: &GvnKey) -> (u32, u32) {
         match *k {
-            GvnKey::Const(_) => (0, 0),
             GvnKey::Bin(_, l, r) => (self.ver(l), self.ver(r)),
             GvnKey::Un(_, s) | GvnKey::Cast(_, s) | GvnKey::Load64(s, _) => (self.ver(s), 0),
             GvnKey::LoadElem(p, i, _) => (self.ver(p), self.ver(i)),
         }
     }
-
     fn cse_live(&self, k: &GvnKey, e: CseEntry) -> bool {
         let (v0, v1) = self.key_vers(k);
         e.d_ver == self.ver(e.dst) && e.op0_ver == v0 && e.op1_ver == v1
     }
-
     pub fn get_cse(&self, k: &GvnKey) -> Option<VReg> {
         self.cse.get(k).and_then(|&e| self.cse_live(k, e).then_some(e.dst))
     }
-
-    pub fn insert_cse(&mut self, k: GvnKey, dst: VReg, seen: &mut [bool]) {
-        if self.get_cse(&k).is_some() { return; }
+    pub fn insert_cse_fresh(&mut self, k: GvnKey, dst: VReg, seen: &mut [bool]) {
         let (op0_ver, op1_ver) = self.key_vers(&k);
         mark_v(dst, seen);
         match k {
             GvnKey::Bin(_, l, r) => { mark_v(l, seen); mark_v(r, seen); }
             GvnKey::Un(_, s) | GvnKey::Cast(_, s) | GvnKey::Load64(s, _) => mark_v(s, seen),
             GvnKey::LoadElem(p, i, _) => { mark_v(p, seen); mark_v(i, seen); }
-            GvnKey::Const(_) => {}
         }
         self.cse.insert(k, CseEntry { dst, d_ver: self.ver(dst), op0_ver, op1_ver });
     }
-
-    pub fn insert_copy(&mut self, dst: VReg, src: VReg, seen: &mut [bool]) {
-        mark_v(src, seen); self.copies.insert(dst, (src, self.ver(src)));
+    pub fn set_expr(&mut self, dst: VReg, tag: u8, r: VReg, val: i64, seen: &mut [bool]) {
+        mark_v(r, seen);
+        let rv = self.ver(r);
+        self.ensure_reg(dst);
+        let s = &mut self.regs[dst.0 as usize];
+        s.tag = tag; s.ref_reg = r; s.ref_ver = rv;
+        if tag != TAG_COPY { s.val = val; }
     }
-
-    pub fn insert_add_off(&mut self, dst: VReg, base: VReg, off: i64, seen: &mut [bool]) {
-        mark_v(base, seen); self.add_off.insert(dst, (base, self.ver(base), off));
-    }
-
-    pub fn insert_mul_fac(&mut self, dst: VReg, base: VReg, fac: i64, seen: &mut [bool]) {
-        mark_v(base, seen); self.mul_fac.insert(dst, (base, self.ver(base), fac));
-    }
-
     pub fn insert_mem(&mut self, key: (VReg, i64), val: VReg, seen: &mut [bool]) {
         mark_v(key.0, seen); mark_v(val, seen);
         self.mem.insert(key, (val, self.ver(key.0), self.ver(val)));
     }
-
-    pub fn get_add_off(&self, v: VReg) -> Option<(VReg, i64)> {
-        self.add_off.get(&v).and_then(|&(b, bv, o)| (bv == self.ver(b)).then_some((b, o)))
+    #[inline]
+    pub fn get_expr(&self, v: VReg, tag: u8) -> Option<(VReg, i64)> {
+        let s = self.regs.get(v.0 as usize)?;
+        (s.tag == tag && s.ref_ver == self.ver(s.ref_reg)).then_some((s.ref_reg, s.val))
     }
-
-    pub fn get_mul_fac(&self, v: VReg) -> Option<(VReg, i64)> {
-        self.mul_fac.get(&v).and_then(|&(b, bv, f)| (bv == self.ver(b)).then_some((b, f)))
-    }
-
     pub fn get_mem(&self, base: VReg, off: i64) -> Option<VReg> {
         self.mem.get(&(base, off)).and_then(|&(val, bv, vv)| {
             (bv == self.ver(base) && vv == self.ver(val)).then_some(val)
         })
     }
-
     pub fn inherit_join(&self, defs: &[u32]) -> Self {
-        let mut s = Self { ver: self.ver.clone(), ..Self::new() };
-        for (&k, &v) in &self.consts { if is_single_def(k, defs) { s.consts.insert(k, v); } }
-        for (&k, &(v, vv)) in &self.copies {
-            if vv == self.ver(v) && is_single_def(k, defs) && is_single_def(v, defs) { s.copies.insert(k, (v, vv)); }
+        let mut regs = self.regs.clone();
+        for (idx, s) in regs.iter_mut().enumerate() {
+            if !is_single_def(VReg(idx as u32), defs) { s.has_const = false; s.tag = TAG_NONE; }
+            else if s.tag != TAG_NONE && (s.ref_ver != self.ver(s.ref_reg) || !is_single_def(s.ref_reg, defs)) {
+                s.tag = TAG_NONE;
+            }
         }
-        for (k, &e) in &self.cse {
+        let mut s = Self { regs, const_cse: FastMap::default(), cse: FastMap::default(), mem: FastMap::default() };
+        for (&val, &(d, dv)) in &self.const_cse {
+            if dv == self.ver(d) && is_single_def(d, defs) { s.const_cse.insert(val, (d, dv)); }
+        }
+        for (&k, &e) in &self.cse {
             if !matches!(k, GvnKey::Load64(_, _) | GvnKey::LoadElem(_, _, _))
-                && self.cse_live(k, e) && is_single_def(e.dst, defs) && key_single_def(k, defs)
-            { s.cse.insert(k.clone(), e); }
-        }
-        for (&k, &(b, bv, o)) in &self.add_off {
-            if bv == self.ver(b) && is_single_def(k, defs) && is_single_def(b, defs) { s.add_off.insert(k, (b, bv, o)); }
-        }
-        for (&k, &(b, bv, f)) in &self.mul_fac {
-            if bv == self.ver(b) && is_single_def(k, defs) && is_single_def(b, defs) { s.mul_fac.insert(k, (b, bv, f)); }
+                && self.cse_live(&k, e) && is_single_def(e.dst, defs) && key_single_def(&k, defs)
+            { s.cse.insert(k, e); }
         }
         s
     }
-
     pub fn intersect_preds_mem(&mut self, preds: &[&GvnState], defs: &[u32]) {
         let Some((first, rest)) = preds.split_first() else { return; };
         for (&(base, off), &(val, bv, vv)) in &first.mem {
@@ -117,37 +118,37 @@ impl GvnState {
                 && rest.iter().all(|p| p.get_mem(base, off) == Some(val))
             { self.mem.insert((base, off), (val, self.ver(base), self.ver(val))); }
         }
-        for (k, &e) in &first.cse {
-            if matches!(k, GvnKey::Load64(_, _) | GvnKey::LoadElem(_, _, _)) && first.cse_live(k, e)
-                && is_single_def(e.dst, defs) && key_single_def(k, defs)
-                && rest.iter().all(|p| p.get_cse(k) == Some(e.dst))
+        for (&k, &e) in &first.cse {
+            if matches!(k, GvnKey::Load64(_, _) | GvnKey::LoadElem(_, _, _)) && first.cse_live(&k, e)
+                && is_single_def(e.dst, defs) && key_single_def(&k, defs) && rest.iter().all(|p| p.get_cse(&k) == Some(e.dst))
             {
-                let (v0, v1) = self.key_vers(k);
-                self.cse.insert(k.clone(), CseEntry { dst: e.dst, d_ver: self.ver(e.dst), op0_ver: v0, op1_ver: v1 });
+                let (v0, v1) = self.key_vers(&k);
+                self.cse.insert(k, CseEntry { dst: e.dst, d_ver: self.ver(e.dst), op0_ver: v0, op1_ver: v1 });
             }
         }
     }
-
+    #[inline]
     pub fn resolve(&self, mut v: VReg) -> VReg {
         for _ in 0..16 {
-            if let Some(&(c, cv)) = self.copies.get(&v) { if cv == self.ver(c) { v = c; continue; } }
+            if let Some(s) = self.regs.get(v.0 as usize) {
+                if s.tag == TAG_COPY && s.ref_ver == self.ver(s.ref_reg) { v = s.ref_reg; continue; }
+            }
             break;
         }
         v
     }
-
+    #[inline]
     pub fn kill_vreg(&mut self, v: VReg, seen: &[bool]) {
-        self.consts.remove(&v);
-        self.copies.remove(&v);
-        self.add_off.remove(&v);
-        self.mul_fac.remove(&v);
-        if seen.get(v.0 as usize).copied().unwrap_or(false) { *self.ver.entry(v).or_insert(0) += 1; }
+        let idx = v.0 as usize;
+        if let Some(s) = self.regs.get_mut(idx) {
+            s.has_const = false; s.tag = TAG_NONE;
+            if seen.get(idx).copied().unwrap_or(false) { s.ver += 1; }
+        }
     }
-
     pub fn resolve_addr(&self, addr: VReg, offset: i32) -> (VReg, i64) {
         let (mut base, mut off) = (addr, offset as i64);
         for _ in 0..8 {
-            if let Some((b, c)) = self.get_add_off(base) { base = b; off = off.wrapping_add(c); } else { break; }
+            if let Some((b, c)) = self.get_expr(base, TAG_ADD) { base = b; off = off.wrapping_add(c); } else { break; }
         }
         (self.resolve(base), off)
     }

@@ -141,6 +141,7 @@ pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks
         plugin_sandbox::set_last_trap("SandboxError: isolated worker requires native JIT plugin".into());
         return 0;
     };
+    let eff_caps = cap_mask & crate::rt::get_allowed_rt_mask();
     let Some(exe) = resolve_worker_exe() else {
         plugin_sandbox::set_last_trap("SandboxError: helo worker binary not found".into());
         return 0;
@@ -149,7 +150,7 @@ pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks
         Ok(k) => k,
         Err(msg) => { plugin_sandbox::set_last_trap(msg); return 0; }
     };
-    let req = encode_worker_req((cap_mask, max_ticks, max_bytes), method, &read_bytes_buf(payload_h), &blob, &prov_key);
+    let req = encode_worker_req((eff_caps, max_ticks, max_bytes), method, &read_bytes_buf(payload_h), &blob, &prov_key);
     let child_res = req.as_ref().ok().map(|_| spawn_isolated_worker(exe, &prov_key));
     prov_key.fill(0);
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);

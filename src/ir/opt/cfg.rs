@@ -143,8 +143,10 @@ pub fn build_blocks(insts: &[Inst]) -> Vec<BasicBlock> {
         for slot in &mut inst_to_blk[s..e] { *slot = bi; }
         BasicBlock { start: s, end: e, succs: Vec::new(), preds: Vec::new() }
     }).collect();
-    let lpos = label_positions(insts);
-    link_blocks(&mut blocks, insts, &lpos, &inst_to_blk);
+    if blocks.len() > 1 || matches!(insts.last(), Some(Inst::Jump(_) | Inst::Branch { .. })) {
+        let lpos = label_positions(insts);
+        link_blocks(&mut blocks, insts, &lpos, &inst_to_blk);
+    }
     blocks
 }
 
@@ -164,8 +166,9 @@ fn link_blocks(blocks: &mut [BasicBlock], insts: &[Inst], lpos: &FastMap<LabelId
         }
     }
     for bi in 0..n {
-        let succs = blocks[bi].succs.clone();
-        for s in succs { blocks[s].preds.push(bi); }
+        let (s0, s1) = (blocks[bi].succs.first().copied(), blocks[bi].succs.get(1).copied());
+        if let Some(s) = s0 { blocks[s].preds.push(bi); }
+        if let Some(s) = s1 { blocks[s].preds.push(bi); }
     }
 }
 

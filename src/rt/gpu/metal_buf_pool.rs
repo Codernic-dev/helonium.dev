@@ -142,6 +142,15 @@ pub fn mps_sgemm_buf(
     ha: u32, off_a: usize, hb: u32, off_b: usize, hc: u32, off_c: usize,
     m: usize, k: usize, n: usize, ta: bool, tb: bool, alpha: f32, beta: f32,
 ) -> bool {
+    if off_a.checked_mul(4).is_none()
+        || off_b.checked_mul(4).is_none()
+        || off_c.checked_mul(4).is_none()
+        || u32::try_from(m).is_err()
+        || u32::try_from(k).is_err()
+        || u32::try_from(n).is_err()
+    {
+        return false;
+    }
     #[cfg(target_os = "macos")]
     unsafe {
         helo_metal_mps_sgemm_buf(

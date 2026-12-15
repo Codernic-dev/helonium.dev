@@ -8,6 +8,7 @@ use crate::ir::{Inst, IrBinOp, IrFloatOp, IrFunc, ScalarKind, VReg};
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SimdMapKind {
     I64,
+    F32,
     F64,
 }
 
@@ -134,6 +135,9 @@ fn step_body_inst(
         Inst::FloatBinOp { op, dst, lhs, rhs } if kind == ScalarKind::F64 && st.op_res.is_none() && valid_dst(dst, &st.defs) => {
             map_float_op(op).is_some_and(|mop| record_op(dst, mop, lhs, rhs, st))
         }
+        Inst::Float32BinOp { op, dst, lhs, rhs } if kind == ScalarKind::F32 && st.op_res.is_none() && valid_dst(dst, &st.defs) => {
+            map_float_op(op).is_some_and(|mop| record_op(dst, mop, lhs, rhs, st))
+        }
         _ => false,
     }
 }
@@ -148,6 +152,7 @@ pub(crate) fn match_simd_map_loop(
     };
     let map_kind = match kind {
         ScalarKind::I64 => SimdMapKind::I64,
+        ScalarKind::F32 => SimdMapKind::F32,
         ScalarKind::F64 => SimdMapKind::F64,
         _ => return None,
     };

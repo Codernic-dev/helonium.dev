@@ -135,6 +135,13 @@ pub(super) fn collect_assigned_locals(ast: &Ast, cf: &CheckedFn, blk: &Block) ->
     out
 }
 
+fn is_nonneg_add_to_local(ast: &Ast, cf: &CheckedFn, target_lid: LocalId, expr: ExprId) -> bool {
+    let Expr::Binary { op: BinOp::Add, lhs, rhs } = ast.expr(expr) else { return false };
+    let is_t = |e: ExprId| cf.meta(e).local == Some(target_lid);
+    let is_c = |e: ExprId| matches!(ast.expr(e), Expr::Int(c) if *c >= 0);
+    (is_t(*lhs) && is_c(*rhs)) || (is_c(*lhs) && is_t(*rhs))
+}
+
 pub(super) fn is_monotone_inc(ast: &Ast, cf: &CheckedFn, blk: &Block, target_lid: LocalId) -> bool {
     let mut found_inc = false;
     for &sid in &blk.stmts {
@@ -142,6 +149,7 @@ pub(super) fn is_monotone_inc(ast: &Ast, cf: &CheckedFn, blk: &Block, target_lid
             if cf.meta(*target).local == Some(target_lid) {
                 match (op, ast.expr(*value)) {
                     (AssignOp::AddAssign, Expr::Int(c)) if *c >= 0 => found_inc = true,
+                    (AssignOp::Assign, _) if is_nonneg_add_to_local(ast, cf, target_lid, *value) => found_inc = true,
                     _ => return false,
                 }
             }

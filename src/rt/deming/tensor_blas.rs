@@ -23,7 +23,18 @@ extern "C" {
     );
 }
 
+fn gemm_dims_valid(a_len: usize, b_len: usize, out_len: usize, m: usize, k: usize, n: usize) -> bool {
+    if m == 0 || k == 0 || n == 0 { return false; }
+    let Some(mk) = m.checked_mul(k) else { return false; };
+    let Some(kn) = k.checked_mul(n) else { return false; };
+    let Some(mn) = m.checked_mul(n) else { return false; };
+    a_len >= mk && b_len >= kn && out_len >= mn
+}
+
 pub fn sgemm_f32(a: &[f32], b: &[f32], out: &mut [f32], m: usize, k: usize, n: usize, ta: bool, tb: bool) {
+    if !gemm_dims_valid(a.len(), b.len(), out.len(), m, k, n) { return; }
+    #[cfg(target_os = "macos")]
+    if m > i32::MAX as usize || n > i32::MAX as usize || k > i32::MAX as usize { return; }
     #[cfg(target_os = "macos")]
     unsafe {
         let (op_a, lda) = if ta { (112, m as i32) } else { (111, k as i32) };
@@ -33,6 +44,7 @@ pub fn sgemm_f32(a: &[f32], b: &[f32], out: &mut [f32], m: usize, k: usize, n: u
     }
     #[cfg(not(target_os = "macos"))]
     {
+        out[..m * n].fill(0.0);
         for i in 0..m {
             for p in 0..k {
                 let av = if ta { a[p * m + i] } else { a[i * k + p] };
@@ -43,6 +55,7 @@ pub fn sgemm_f32(a: &[f32], b: &[f32], out: &mut [f32], m: usize, k: usize, n: u
 }
 
 pub fn sgemm_accel_ta(a: &[f64], b: &[f64], out: &mut [f64], m: usize, k: usize, n: usize) {
+    if !gemm_dims_valid(a.len(), b.len(), out.len(), m, k, n) { return; }
     if m.saturating_mul(k).saturating_mul(n) < 131_072 {
         dgemm_accel_ta(a, b, out, m, k, n);
         return;
@@ -60,6 +73,7 @@ pub fn sgemm_accel_ta(a: &[f64], b: &[f64], out: &mut [f64], m: usize, k: usize,
 }
 
 fn dgemm_scalar(a: &[f64], b: &[f64], out: &mut [f64], m: usize, k: usize, n: usize) {
+    out[..m * n].fill(0.0);
     for i in 0..m {
         for p in 0..k {
             let av = a[i * k + p];
@@ -70,6 +84,7 @@ fn dgemm_scalar(a: &[f64], b: &[f64], out: &mut [f64], m: usize, k: usize, n: us
 
 #[cfg(target_os = "macos")]
 pub fn dgemm_accel(a: &[f64], b: &[f64], out: &mut [f64], m: usize, k: usize, n: usize) {
+    if !gemm_dims_valid(a.len(), b.len(), out.len(), m, k, n) { return; }
     let ops = m.saturating_mul(k).saturating_mul(n);
     if ops < 4096 || m > i32::MAX as usize || n > i32::MAX as usize || k > i32::MAX as usize {
         dgemm_scalar(a, b, out, m, k, n);
@@ -137,7 +152,9 @@ pub fn ternary_gemm_amx(
 
 #[cfg(target_os = "macos")]
 pub fn dgemm_accel_ta(a: &[f64], b: &[f64], out: &mut [f64], m: usize, k: usize, n: usize) {
-    if m.saturating_mul(k).saturating_mul(n) < 4096 {
+    if !gemm_dims_valid(a.len(), b.len(), out.len(), m, k, n) { return; }
+    if m.saturating_mul(k).saturating_mul(n) < 4096 || m > i32::MAX as usize || n > i32::MAX as usize || k > i32::MAX as usize {
+        out[..m * n].fill(0.0);
         for i in 0..m { for p in 0..k { let av = a[p * m + i]; for j in 0..n { out[i * n + j] += av * b[p * n + j]; } } }
         return;
     }
@@ -151,6 +168,7 @@ pub fn dgemm_accel_ta(a: &[f64], b: &[f64], out: &mut [f64], m: usize, k: usize,
 
 #[cfg(not(target_os = "macos"))]
 pub fn dgemm_accel_ta(a: &[f64], b: &[f64], out: &mut [f64], m: usize, k: usize, n: usize) {
+    if !gemm_dims_valid(a.len(), b.len(), out.len(), m, k, n) { return; }
     let mut at = vec![0.0f64; m * k];
     for p in 0..k { for i in 0..m { at[i * k + p] = a[p * m + i]; } }
     dgemm_accel(&at, b, out, m, k, n);
@@ -158,6 +176,7 @@ pub fn dgemm_accel_ta(a: &[f64], b: &[f64], out: &mut [f64], m: usize, k: usize,
 
 #[cfg(not(target_os = "macos"))]
 pub fn dgemm_accel(a: &[f64], b: &[f64], out: &mut [f64], m: usize, k: usize, n: usize) {
+    if !gemm_dims_valid(a.len(), b.len(), out.len(), m, k, n) { return; }
     let n_threads = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(4).min(m.max(1));
     if m < 16 || m.saturating_mul(k).saturating_mul(n) < 65536 || n_threads <= 1 {
         dgemm_scalar(a, b, out, m, k, n);
@@ -165,7 +184,7 @@ pub fn dgemm_accel(a: &[f64], b: &[f64], out: &mut [f64], m: usize, k: usize, n:
     }
     let chunk = m.div_ceil(n_threads);
     std::thread::scope(|s| {
-        for (tid, out_chunk) in out.chunks_mut(chunk * n).enumerate() {
+        for (tid, out_chunk) in out[..m * n].chunks_mut(chunk * n).enumerate() {
             let r0 = tid * chunk;
             let rows = out_chunk.len() / n;
             s.spawn(move || {

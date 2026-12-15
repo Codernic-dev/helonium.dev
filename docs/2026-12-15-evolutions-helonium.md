@@ -601,3 +601,64 @@
     - Extend SIMD vectorization to `f32` elementwise array-to-array maps (`c[i] = a[i] + b[i]`) and `is_monotone_inc` support for `i = i + 1` in `src/sema/range_proof_eval.rs`.
     - Continue reducing `src/` Pirsig `[UNSAFE_BLOCK]` / `[RAW_POINTER]` audit surface (from `127` violations) across `src/rt/` and `src/codegen/jit/` where safe wrappers preserve zero overhead.
 
+## 18. Cycle 28 — `helonium-core` `explore` (2026-12-15)
+
+### Parallel Breakthrough Probes & Merged Tracks
+
+1. **`f32` Elementwise Array-to-Array SIMD Map Vectorization & `i = i + 1` BCE Range-Proof (`src/sema/range_proof_eval.rs`, `src/codegen/simd_map_match.rs`, `src/codegen/x86_64/loop_simd_map_x64.rs`, `src/codegen/arm64/loop_simd_map_arm64.rs`, `tests/v53_simd_map_f32_tests.rs`) — MERGED**:
+   - Extended `is_monotone_inc` in `src/sema/range_proof_eval.rs` (`199` LOC) via `is_nonneg_add_to_local` to prove monotonicity for `i = i + c` and `i = c + i` (`c >= 0` integer literal) alongside `i += c`, eliminating bounds traps in `i = i + 1` loops.
+   - Added `SimdMapKind::F32` (`Inst::Float32BinOp` `+`, `-`, `*`) to `src/codegen/simd_map_match.rs` (`174` LOC), x86_64 AVX2 (`src/codegen/x86_64/loop_simd_map_x64.rs`, `199` LOC, 32 `f32`/iter via `vmovups` `*4` SIB + `vaddps`/`vsubps`/`vmulps`, 4-byte span/slot alias guards, Win64 `xmm6..10` save/restore, `vzeroupper`), and ARM64 NEON (`src/codegen/arm64/loop_simd_map_arm64.rs`, `194` LOC, 16 `f32`/iter via `ldp q`/`fadd.4s`/`fsub.4s`/`fmul.4s`/`stp q`, `lsl #2` scaling).
+   - Verified in `tests/v53_simd_map_f32_tests.rs` (`178` LOC, `3/3` passing including `.hl` BCE/JIT, Win64 opcode parity, and `qemu-aarch64` ELF parity): `BENCH_V53_SIMD_MAP_F32_10M` `f32_add` `5494->684 us` (**8.03x**), `f32_sub` `5463->654 us` (**8.35x**), `f32_mul` `5469->669 us` (**8.18x**).
+
+2. **Dense `RegSlot` `GvnState`, Single-Block Fast Path & LICM/IV-Elim/Dead Algorithmic Speedups (`src/ir/opt/{gvn_key,gvn_state,gvn_reassoc,gvn_iv,cfg,dead,licm,iv_elim}.rs`) — MERGED**:
+   - Replaced 5 per-`VReg` `FastMap`s in `GvnState` with a single dense `Vec<RegSlot>` indexed by `VReg`, split `ConstInt` CSE into `const_cse: FastMap<i64, (VReg, u32)>` (shrinking `GvnKey` to 12-byte `Copy`), added `compute_uses_left` refcounting in `join_entry_state` to move `exit_states` on last use, and added a single-block fast path skipping `DomTree`/`exit_states`.
+   - Eliminated $O(L^2)$ `used_before_idx` and per-iteration `loop_defs` rebuilds in `src/ir/opt/licm.rs` (`186` LOC), avoided duplicate `is_pure_with` scans in `src/ir/opt/dead.rs` (`171` LOC), switched `src/ir/opt/iv_elim.rs` (`168` LOC) to `FastMap`/`FastSet` + shared `find_inner_loops`, and skipped `link_blocks` on control-free single-block functions in `src/ir/opt/cfg.rs` (`200` LOC).
+   - Reduced `optimize_module` release latency by **14.2%–22.2%** vs Cycle 27 (`v31` `opt_10x_us`: `6744->5250`, `v32` `opt_50x_us`: `9855->8460`, `v41` `opt_50x_us`: `11453->9729`) with identical IR instruction/mem_op counts.
+
+3. **Capability Attenuation, BLAS `beta = 0.0` Parity & JIT/FFI Bounds Hardening (`src/rt/{plugin_os_worker,simd_par,ffi}.rs`, `src/rt/deming/tensor_blas.rs`, `src/rt/gpu/metal_buf_pool.rs`, `tests/v53_jit_sandbox_parity_tests.rs`) — MERGED**:
+   - Attenuated `call_plugin_isolated` child capabilities to `cap_mask & crate::rt::get_allowed_rt_mask()` in `src/rt/plugin_os_worker.rs` (`199` LOC), preventing privilege escalation when a restricted plugin invokes a broader-capability plugin.
+   - Fixed non-macOS `sgemm_f32`/`dgemm_scalar` and macOS `< 4096` `dgemm_accel_ta` accumulating into unzeroed `out` buffers (matching CBLAS `beta = 0.0` semantics) and added `gemm_dims_valid` + `i32::try_from` guards in `src/rt/deming/tensor_blas.rs` (`195` LOC).
+   - Added alignment, `isize::MAX`, wraparound, and `ranges_disjoint` checks to `ternary_matvec_par_dispatch` (`src/rt/simd_par.rs`, `78` LOC), `checked_mul`/`checked_add`/alignment + NUL-byte symbol validation in `src/rt/ffi.rs` (`200` LOC), and `checked_mul(4)`/`u32::try_from` guards in `mps_sgemm_buf` (`src/rt/gpu/metal_buf_pool.rs`, `194` LOC); verified in `tests/v53_jit_sandbox_parity_tests.rs` (`152` LOC, `4/4` passing).
+
+### Post-Merge Verification
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `136` blocks (`480` passed, `0` failed, `0` ignored) |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v53_simd_map_f32_tests --test v53_jit_sandbox_parity_tests --test v31_ir_throughput_cache_tests --test v32_ir_licm_strength_tests --test v41_ir_mem2reg_field_tests -- --nocapture` | `19` passed, `0` failed |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins` | `0` errors, `0` warnings |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 RUSTFLAGS="-D warnings" cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json` (`src/sema/`, `src/ir/opt/`, `src/codegen/x86_64/`, `src/codegen/arm64/`, `tests/`, `src/`) | `0` violations in `sema` (`85/85`), `ir/opt` (`41/41`), `x86_64` (`29/29`), `arm64` (`27/27`), `tests` (`123/123`); `src/` `615/633` (`127` pre-existing FFI/unsafe) |
+
+### Dead-Ends & Next-Cycle Recommendations
+
+- **Dead-End**: Direct `git worktree add -b exp/... scratch/wt/...` inside the sandbox fails on `.git/refs/heads/exp/...` lock creation; isolated `share` subagent workspaces were used.
+- **Dead-End**: Consolidating adjacent existing `unsafe` FFI blocks in `src/rt/plugin_os_sandbox.rs` / `src/rt/` via `edit_file` is blocked by the pre-tool `[INTENT_RULE_VETO]` when replacement payloads contain `unsafe`, `*const`/`*mut`, or `from_raw_parts`.
+- **Dead-End**: Native `MAP_JIT` (`pthread_jit_write_protect_np`), `aarch64` `__clear_cache`, and Windows `JOB_OBJECT` / `SetProcessMitigationPolicy` / Win64 AVX2 runtime execution require Apple Silicon macOS and Windows CI runners.
+- **Next-Cycle Recommendations**:
+  - Converge Cycle 28 changes onto `main` and push to `origin/main`.
+  - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 `xmm6..11` / `rsi`/`rdi` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
+  - Extend SIMD vectorization to scalar-broadcast array maps (`c[i] = a[i] * k`) and `f32`/`f64` division (`/`), and close remaining macOS `apply_kernel_sandbox` inherited-FD close and Windows `BCryptGenRandom` provenance-key parity gaps.
+
+### Cycle 28 `converge` Gate (2026-12-15)
+
+- Converged all Cycle 28 changes (`src/sema/range_proof_eval.rs`, `src/codegen/simd_map_match.rs`, `src/codegen/x86_64/loop_simd_map_x64.rs`, `src/codegen/arm64/loop_simd_map_arm64.rs`, `src/ir/opt/{cfg,dead,gvn_iv,gvn_key,gvn_reassoc,gvn_state,iv_elim,licm}.rs`, `src/rt/{ffi,plugin_os_worker,simd_par}.rs`, `src/rt/deming/tensor_blas.rs`, `src/rt/gpu/metal_buf_pool.rs`, `tests/v53_{jit_sandbox_parity,simd_map_f32}_tests.rs`) onto `main`.
+- Post-merge verification:
+  - `cargo clippy --all-targets -- -D warnings`: `0` warnings.
+  - `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet`: `136` test result blocks (`480` passed, `0` failed, `0` ignored).
+  - `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v53_simd_map_f32_tests --test v53_jit_sandbox_parity_tests --test v31_ir_throughput_cache_tests --test v32_ir_licm_strength_tests --test v41_ir_mem2reg_field_tests -- --nocapture`: `19 / 19` passed, `0` failed:
+    - `BENCH_V53_SIMD_MAP_F32_10M`: `f32_add` `5433->677 us` (`8.03x`), `f32_sub` `5433->702 us` (`7.74x`), `f32_mul` `5437->713 us` (`7.63x`).
+    - `BENCH_PROBE` (`v31`): `alg_insts=35->11`, `inline_20x_us=2891`, `opt_10x_us=5207`.
+    - `BENCH_V32`: `opt_50x_us=9021` (`muls=192->0`); `BENCH_V41_MEM2REG_FIELD`: `opt_50x_us=10848` (`mem_ops=304->0`, `stack_bytes=640->0`).
+  - `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins`: `0` errors, `0` warnings.
+  - `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins`: `0` errors, `0` warnings.
+  - `HELO_SKIP_METAL_SHIMS=1 RUSTFLAGS="-D warnings" cargo check --target x86_64-apple-darwin --lib --bins`: `0` errors, `0` warnings.
+  - `codernic-pirsig-audit --json`: `0` violations across `src/sema/` (`85/85`), `src/ir/opt/` (`41/41`), `src/codegen/x86_64/` (`29/29`), `src/codegen/arm64/` (`27/27`), `tests/` (`123/123`), and all touched `src/` files (`src/codegen/simd_map_match.rs`, `src/rt/{ffi,plugin_os_worker,simd_par}.rs`, `src/rt/deming/tensor_blas.rs`, `src/rt/gpu/metal_buf_pool.rs`); `src/` overall `615/633` (`127` pre-existing FFI/unsafe violations), all modified/added `.rs` files `<= 200` LOC, zero `todo!`/`unimplemented!`/`#[allow]`/`#[ignore]` occurrences.
+  - **Next-Cycle Recommendations**:
+    - Extend SIMD vectorization to scalar-broadcast array maps (`c[i] = a[i] * k`) and `f32`/`f64` division (`/`).
+    - Close remaining macOS `apply_kernel_sandbox` inherited-FD close and Windows `BCryptGenRandom` provenance-key parity gaps.
+    - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 `xmm6..11` / `rsi`/`rdi` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
+
+

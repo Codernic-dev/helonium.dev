@@ -49,22 +49,23 @@ fn has_inner_label(slice: &[Inst], target: LabelId) -> bool {
 }
 
 fn collect_invariant_indices(
-    slice: &[Inst],
-    global_defs: &FastMap<VReg, usize>,
-    mem: &FuncMemInfo,
-    summaries: &FuncSummaries,
+    slice: &[Inst], global_defs: &FastMap<VReg, usize>, mem: &FuncMemInfo, summaries: &FuncSummaries,
 ) -> Vec<usize> {
     let lmem = summarize_loop_mem(slice, summaries);
-    let mut hoisted: FastSet<usize> = FastSet::default();
-    let mut uses = Vec::new();
+    let (mut def_counts, mut seen_uses) = (FastMap::<VReg, u32>::default(), FastSet::<VReg>::default());
+    let (mut used_before, mut uses) = (vec![false; slice.len()], Vec::new());
+    for (idx, ins) in slice.iter().enumerate() {
+        for d in inst_defs(ins).into_iter().flatten() { *def_counts.entry(d).or_insert(0) += 1; }
+        if let Some(d) = inst_def(ins) { used_before[idx] = seen_uses.contains(&d); }
+        uses.clear();
+        push_uses(ins, &mut uses);
+        seen_uses.extend(uses.iter().copied());
+    }
+    let mut hoisted = vec![false; slice.len()];
     loop {
         let mut changed = false;
-        let loop_defs: FastSet<VReg> = slice.iter().enumerate()
-            .filter(|(idx, _)| !hoisted.contains(idx))
-            .flat_map(|(_, ins)| inst_defs(ins).into_iter().flatten())
-            .collect();
         for (idx, ins) in slice.iter().enumerate() {
-            if idx == 0 || hoisted.contains(&idx) { continue; }
+            if idx == 0 || hoisted[idx] || used_before[idx] { continue; }
             if !is_hoistable_pure(ins, summaries) && !is_hoistable_load(ins, idx, slice, mem, &lmem, summaries) {
                 continue;
             }
@@ -72,26 +73,15 @@ fn collect_invariant_indices(
             if global_defs.get(&d).copied().unwrap_or(0) != 1 { continue; }
             uses.clear();
             push_uses(ins, &mut uses);
-            if uses.iter().all(|u| !loop_defs.contains(u)) && !used_before_idx(slice, d, idx) {
-                hoisted.insert(idx);
+            if uses.iter().all(|u| def_counts.get(u).copied().unwrap_or(0) == 0) {
+                hoisted[idx] = true;
+                if let Some(c) = def_counts.get_mut(&d) { *c -= 1; }
                 changed = true;
             }
         }
         if !changed { break; }
     }
-    let mut out: Vec<usize> = hoisted.into_iter().collect();
-    out.sort_unstable();
-    out
-}
-
-fn used_before_idx(slice: &[Inst], v: VReg, idx: usize) -> bool {
-    let mut uses = Vec::new();
-    for ins in &slice[..idx] {
-        uses.clear();
-        push_uses(ins, &mut uses);
-        if uses.contains(&v) { return true; }
-    }
-    false
+    (0..slice.len()).filter(|&i| hoisted[i]).collect()
 }
 
 pub(super) fn preheader_insert_pos(insts: &[Inst], start: usize, end: usize) -> Option<usize> {

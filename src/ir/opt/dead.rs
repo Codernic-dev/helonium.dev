@@ -25,7 +25,7 @@ pub fn is_pure_inst(inst: &Inst) -> bool {
 
 fn strip_unreachable_blocks(func: &mut IrFunc) {
     let blocks = build_blocks(&func.insts);
-    if blocks.is_empty() { return; }
+    if blocks.len() <= 1 { return; }
     let mut reachable = vec![false; blocks.len()];
     let mut work = vec![0usize];
     reachable[0] = true;
@@ -109,15 +109,17 @@ fn is_pure_with(inst: &Inst, summaries: &FuncSummaries) -> bool {
         || matches!(inst, Inst::Call { func, .. } | Inst::CallPair { func, .. } if call_is_pure(*func, summaries))
 }
 
-fn mark_live_vregs(func: &IrFunc, max_v: usize, summaries: &FuncSummaries) -> Vec<bool> {
+fn mark_live_vregs(func: &IrFunc, max_v: usize, summaries: &FuncSummaries) -> (Vec<bool>, Vec<bool>) {
     let mut head = vec![u32::MAX; max_v];
     let mut next = Vec::<(usize, u32)>::new();
     let mut live = vec![false; max_v];
+    let mut pure_def = vec![false; func.insts.len()];
     let mut work = Vec::new();
     let mut uses = Vec::new();
     for (idx, inst) in func.insts.iter().enumerate() {
         let defs = inst_defs(inst);
         if is_pure_with(inst, summaries) && defs[0].is_some() {
+            pure_def[idx] = true;
             for d in defs.into_iter().flatten() {
                 let node = next.len() as u32;
                 next.push((idx, head[d.0 as usize]));
@@ -145,7 +147,7 @@ fn mark_live_vregs(func: &IrFunc, max_v: usize, summaries: &FuncSummaries) -> Ve
             }
         }
     }
-    live
+    (live, pure_def)
 }
 
 pub fn eliminate_dead_insts(func: &mut IrFunc) {
@@ -153,15 +155,17 @@ pub fn eliminate_dead_insts(func: &mut IrFunc) {
 }
 
 pub fn eliminate_dead_insts_with(func: &mut IrFunc, summaries: &FuncSummaries) {
+    if func.insts.is_empty() { return; }
     if func.insts.iter().any(|i| matches!(i, Inst::Branch { .. } | Inst::Jump(_))) {
         strip_unreachable_blocks(func);
     }
     strip_unused_labels(func);
     let max_v = max_vreg_bound(func);
-    let live = mark_live_vregs(func, max_v, summaries);
+    let (live, pure_def) = mark_live_vregs(func, max_v, summaries);
+    let mut idx = 0usize;
     func.insts.retain(|inst| {
-        !is_pure_with(inst, summaries)
-            || inst_defs(inst)[0].is_none()
-            || inst_defs(inst).into_iter().flatten().any(|d| live[d.0 as usize])
+        let i = idx;
+        idx += 1;
+        !pure_def[i] || inst_defs(inst).into_iter().flatten().any(|d| live[d.0 as usize])
     });
 }

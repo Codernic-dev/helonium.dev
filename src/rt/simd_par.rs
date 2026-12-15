@@ -39,6 +39,13 @@ pub fn ternary_matvec_slice_cpu(
     });
 }
 
+fn ranges_disjoint(a: usize, a_bytes: usize, b: usize, b_bytes: usize) -> bool {
+    let (Some(a_end), Some(b_end)) = (a.checked_add(a_bytes), b.checked_add(b_bytes)) else {
+        return false;
+    };
+    a_end <= b || b_end <= a
+}
+
 pub fn ternary_matvec_par_dispatch(args_ptr: usize, _rets_ptr: usize) -> u64 {
     let a = |i: usize| read_arg(args_ptr, i);
     let (w_ptr, w_len) = (a(0) as usize, a(1) as usize);
@@ -47,8 +54,22 @@ pub fn ternary_matvec_par_dispatch(args_ptr: usize, _rets_ptr: usize) -> u64 {
     let (rows, cols, threads) = (a(6) as i64, a(7) as i64, a(8) as i64);
     if w_ptr == 0 || x_ptr == 0 || o_ptr == 0 || rows <= 0 || cols <= 0 { return 0; }
     let (ru, cu) = (rows as usize, cols as usize);
-    let stride = (cu + 3) >> 2;
-    if o_len < ru || x_len < cu || w_len < ru.saturating_mul(stride) { return 0; }
+    let stride = cu.div_ceil(4);
+    let Some(min_w) = ru.checked_mul(stride) else { return 0; };
+    let Some(o_bytes) = o_len.checked_mul(std::mem::size_of::<i32>()) else { return 0; };
+    let max_bytes = isize::MAX as usize;
+    if o_len < ru
+        || x_len < cu
+        || w_len < min_w
+        || w_len > max_bytes
+        || x_len > max_bytes
+        || o_bytes > max_bytes
+        || !o_ptr.is_multiple_of(std::mem::align_of::<i32>())
+        || !ranges_disjoint(o_ptr, o_bytes, w_ptr, w_len)
+        || !ranges_disjoint(o_ptr, o_bytes, x_ptr, x_len)
+    {
+        return 0;
+    }
     let w = unsafe { std::slice::from_raw_parts(w_ptr as *const u8, w_len) };
     let x = unsafe { std::slice::from_raw_parts(x_ptr as *const i8, x_len) };
     let out = unsafe { std::slice::from_raw_parts_mut(o_ptr as *mut i32, o_len) };
