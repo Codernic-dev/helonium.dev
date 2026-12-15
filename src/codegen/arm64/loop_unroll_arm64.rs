@@ -13,22 +13,22 @@ use super::loop_accum_arm64::{
 use crate::ir::opt::cfg::inst_def;
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
 
-struct LoopBounds {
-    iv: VReg,
-    limit: VReg,
-    cmp_op: IrBinOp,
-    cmp_inst_idx: usize,
+pub(super) struct LoopBounds {
+    pub(super) iv: VReg,
+    pub(super) limit: VReg,
+    pub(super) cmp_op: IrBinOp,
+    pub(super) cmp_inst_idx: usize,
 }
 
-struct UnrollCand {
-    bounds: LoopBounds,
-    body_start: usize,
-    iv_step_start: usize,
-    iv_step_end: usize,
-    end_idx: usize,
-    hdr_lbl: LabelId,
-    body_lbl: Option<LabelId>,
-    exit_lbl: LabelId,
+pub(super) struct UnrollCand {
+    pub(super) bounds: LoopBounds,
+    pub(super) body_start: usize,
+    pub(super) iv_step_start: usize,
+    pub(super) iv_step_end: usize,
+    pub(super) end_idx: usize,
+    pub(super) hdr_lbl: LabelId,
+    pub(super) body_lbl: Option<LabelId>,
+    pub(super) exit_lbl: LabelId,
 }
 
 fn match_iv_cmp(ins: &Inst, iv: VReg) -> Option<(IrBinOp, VReg, VReg)> {
@@ -94,7 +94,7 @@ fn match_bottom_tested(
     })
 }
 
-fn emit_b_placeholder(words: &mut Vec<u32>) -> usize {
+pub(super) fn emit_b_placeholder(words: &mut Vec<u32>) -> usize {
     let idx = words.len();
     words.push(0x1400_0000);
     idx
@@ -105,7 +105,7 @@ fn emit_b_cond_placeholder(words: &mut Vec<u32>, cond: u32) -> usize {
     emit_b_placeholder(words)
 }
 
-fn emit_preheader_bound_arm64(
+pub(super) fn emit_preheader_bound_arm64(
     words: &mut Vec<u32>, vreg_base: u32, consts: &HashMap<VReg, i64>, b: &LoopBounds, br: u32, adj: i64,
 ) -> Option<usize> {
     if let Some(&c) = consts.get(&b.limit) {
@@ -118,7 +118,7 @@ fn emit_preheader_bound_arm64(
     Some(emit_b_cond_placeholder(words, 0x6))
 }
 
-fn emit_unroll_guard_arm64(
+pub(super) fn emit_unroll_guard_arm64(
     words: &mut Vec<u32>, vreg_base: u32, consts: &HashMap<VReg, i64>,
     b: &LoopBounds, adj: i64, bound_reg: Option<u32>,
 ) -> Vec<usize> {
@@ -138,7 +138,7 @@ fn emit_unroll_guard_arm64(
     disps
 }
 
-fn emit_scalar_tail_arm64(
+pub(super) fn emit_scalar_tail_arm64(
     f: &IrFunc, cand: &UnrollCand, scalar_off: usize, st: &mut EmitStateArm64<'_>, vreg_base: u32,
 ) {
     let Inst::BinOp { op, lhs, rhs, .. } = f.insts[cand.bounds.cmp_inst_idx] else { return; };
@@ -172,6 +172,7 @@ pub fn try_emit_unrolled_loop_arm64(
     st: &mut EmitStateArm64<'_>, vreg_base: u32,
 ) -> Option<usize> {
     let cand = match_top_tested(f, idx, consts, use_counts).or_else(|| match_bottom_tested(f, idx, consts, use_counts))?;
+    if let Some(end) = super::loop_simd_arm64::try_emit_simd_reduce_arm64(f, &cand, consts, st, vreg_base) { return Some(end); }
     let body_slice = &f.insts[cand.body_start..cand.iv_step_start];
     let step_len = cand.iv_step_end - cand.iv_step_start + 1;
     let accum = build_accum_plan_arm64(body_slice, cand.bounds.iv, cand.bounds.limit);

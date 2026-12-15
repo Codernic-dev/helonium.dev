@@ -10,6 +10,20 @@ use crate::ir::opt::cfg::{inst_def, push_uses};
 use crate::ir::opt::regalloc::VLoc;
 use crate::ir::{Inst, IrBinOp, IrFunc, VReg};
 
+pub fn match_iv_step_x64(insts: &[Inst], end: usize, consts: &HashMap<VReg, i64>) -> Option<(VReg, usize)> {
+    if let Inst::Mov { dst: iv, src: tmp } = insts[end] {
+        if end >= 1 {
+            if let Inst::BinOp { op: IrBinOp::Add, dst, lhs, rhs } = insts[end - 1] {
+                if dst == tmp && ((lhs == iv && consts.get(&rhs) == Some(&1)) || (rhs == iv && consts.get(&lhs) == Some(&1))) {
+                    return Some((iv, end - 1));
+                }
+            }
+        }
+    }
+    let Inst::BinOp { op: IrBinOp::Add, dst, lhs, rhs } = insts[end] else { return None; };
+    ((dst == lhs && consts.get(&rhs) == Some(&1)) || (dst == rhs && consts.get(&lhs) == Some(&1))).then_some((dst, end))
+}
+
 pub fn collect_single_def_consts(f: &IrFunc) -> HashMap<VReg, i64> {
     let mut defs = vec![0u32; f.vreg_count as usize];
     for ins in &f.insts {
@@ -133,10 +147,11 @@ pub fn emit_accum_merge(code: &mut Vec<u8>, plan: &AccumPlan) {
 }
 
 pub fn emit_unrolled_body_x64(
-    body_and_step: &[Inst], iv: VReg, plan: Option<&AccumPlan>,
+    body_and_step: &[Inst], step_len: usize, iv: VReg, plan: Option<&AccumPlan>,
     st: &mut EmitStateX64<'_>, ctx: &FnCtxX64, opt: &X64FnOpt,
 ) {
-    let (body, iv_step) = (&body_and_step[..body_and_step.len() - 1], &body_and_step[body_and_step.len() - 1]);
+    let split = body_and_step.len() - step_len;
+    let (body, iv_step) = (&body_and_step[..split], &body_and_step[split..]);
     let iv_hw_opt = plan.and_then(|p| p.iv_hw);
     for k in 0..4usize {
         let prev_iv = if k > 0 {
@@ -151,7 +166,9 @@ pub fn emit_unrolled_body_x64(
         for inst in body { emit_straight_inst_x64(inst, st.code, st.fixups, ctx, opt); }
         if let (Some(p), Some(old)) = (plan, prev_acc) { swap_vloc_x64(p.acc, old); }
         if let Some(old) = prev_iv { swap_vloc_x64(iv, old); }
-        if iv_hw_opt.is_none() { emit_straight_inst_x64(iv_step, st.code, st.fixups, ctx, opt); }
+        if iv_hw_opt.is_none() {
+            for ins in iv_step { emit_straight_inst_x64(ins, st.code, st.fixups, ctx, opt); }
+        }
     }
     if let Some(iv_hw) = iv_hw_opt { emit_alu_reg_imm32(st.code, 0, iv_hw, 4); }
 }

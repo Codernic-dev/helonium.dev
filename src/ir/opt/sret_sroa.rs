@@ -47,13 +47,15 @@ fn sorted_live_offs(live_offs: &HashSet<u32>) -> Vec<u32> {
 }
 
 fn promote_callee_to_regs(f: &mut IrFunc, info: &CalleeSretInfo, offs: &[u32]) {
-    let rvs: Vec<VReg> = offs.iter().map(|_| {
+    let hybrid = offs.len() >= 3;
+    let (reg_offs, sret_offs) = if hybrid { (&offs[..2], &offs[2..]) } else { (offs, &[][..]) };
+    let rvs: Vec<VReg> = reg_offs.iter().map(|_| {
         let r = VReg(f.vreg_count);
         f.vreg_count += 1;
         r
     }).collect();
-    let mut out = Vec::with_capacity(f.insts.len() + offs.len());
-    for (&off, &rv) in offs.iter().zip(&rvs) {
+    let mut out = Vec::with_capacity(f.insts.len() + reg_offs.len());
+    for (&off, &rv) in reg_offs.iter().zip(&rvs) {
         if !is_written_in_entry(&f.insts, off, &info.sret_regs) {
             out.push(Inst::ConstInt { dst: rv, val: 0 });
         }
@@ -62,11 +64,14 @@ fn promote_callee_to_regs(f: &mut IrFunc, info: &CalleeSretInfo, offs: &[u32]) {
         match *inst {
             Inst::Store64 { src, addr, offset } if info.sret_regs.contains_key(&addr) => {
                 let eff = info.sret_regs[&addr] + offset as i64;
-                if let Some(pos) = offs.iter().position(|&o| eff == o as i64) {
+                if let Some(pos) = reg_offs.iter().position(|&o| eff == o as i64) {
                     out.push(Inst::Mov { dst: rvs[pos], src });
+                } else if sret_offs.iter().any(|&o| eff == o as i64) {
+                    out.push(inst.clone());
                 }
             }
-            Inst::Mov { dst, .. } | Inst::BinOp { dst, .. } if info.sret_regs.contains_key(&dst) => {}
+            Inst::Mov { dst, .. } | Inst::BinOp { dst, .. }
+                if !hybrid && info.sret_regs.contains_key(&dst) => {}
             Inst::Ret { val: None } => match rvs.as_slice() {
                 [v0, v1] => out.push(Inst::RetPair { v0: *v0, v1: *v1 }),
                 [v0] => out.push(Inst::Ret { val: Some(*v0) }),
@@ -76,19 +81,7 @@ fn promote_callee_to_regs(f: &mut IrFunc, info: &CalleeSretInfo, offs: &[u32]) {
         }
     }
     f.insts = out;
-    shift_vregs_drop_param0(f);
-}
-
-fn eliminate_dead_sret_stores(f: &mut IrFunc, info: &CalleeSretInfo, live_offs: &HashSet<u32>) {
-    f.insts.retain(|inst| {
-        if let Inst::Store64 { addr, offset, .. } = *inst {
-            if let Some(&base) = info.sret_regs.get(&addr) {
-                let eff = base + offset as i64;
-                return eff >= 0 && live_offs.contains(&(eff as u32));
-            }
-        }
-        true
-    });
+    if !hybrid { shift_vregs_drop_param0(f); }
 }
 
 fn rewrite_const_loads(
@@ -132,18 +125,18 @@ fn rewrite_const_loads(
 
 fn rewrite_caller_sites(caller: &mut IrFunc, plans: &HashMap<FuncId, CallerPlan>) {
     let has_promoted = caller.insts.iter().any(|i| {
-        matches!(i, Inst::Call { dst: None, func, .. } if plans.get(func).is_some_and(|p| p.live_offs.len() <= 2))
+        matches!(i, Inst::Call { dst: None, func, .. } if plans.contains_key(func))
     });
     if !has_promoted { return; }
     let mut out = Vec::with_capacity(caller.insts.len());
     let orig = std::mem::take(&mut caller.insts);
     for inst in orig {
         if let Inst::Call { dst: None, func, mut args } = inst {
-            if let Some(plan) = plans.get(&func).filter(|p| p.live_offs.len() <= 2) {
-                let sret_arg = args.remove(0);
+            if let Some(plan) = plans.get(&func) {
                 let offs = sorted_live_offs(&plan.live_offs);
+                let sret_arg = if offs.len() >= 3 { args[0] } else { args.remove(0) };
                 match offs.as_slice() {
-                    [off0, off1] => {
+                    [off0, off1, ..] => {
                         let (t0, t1) = (VReg(caller.vreg_count), VReg(caller.vreg_count + 1));
                         caller.vreg_count += 2;
                         out.push(Inst::CallPair { dst0: t0, dst1: t1, func, args });
@@ -156,7 +149,7 @@ fn rewrite_caller_sites(caller: &mut IrFunc, plans: &HashMap<FuncId, CallerPlan>
                         out.push(Inst::Call { dst: Some(tmp), func, args });
                         out.push(Inst::Store64 { src: tmp, addr: sret_arg, offset: *off0 as i32 });
                     }
-                    _ => out.push(Inst::Call { dst: None, func, args }),
+                    [] => out.push(Inst::Call { dst: None, func, args }),
                 }
                 continue;
             }
@@ -183,12 +176,8 @@ pub fn run_sret_sroa(ir: &mut IrModule) {
     for f in &mut ir.funcs {
         let Some(plan) = plans.get(&f.id) else { continue; };
         let Some(info) = cands.get(&f.id) else { continue; };
-        if plan.live_offs.len() <= 2 {
-            let offs = sorted_live_offs(&plan.live_offs);
-            promote_callee_to_regs(f, info, &offs);
-        } else {
-            eliminate_dead_sret_stores(f, info, &plan.live_offs);
-        }
+        let offs = sorted_live_offs(&plan.live_offs);
+        promote_callee_to_regs(f, info, &offs);
     }
     for caller in &mut ir.funcs {
         rewrite_caller_sites(caller, &plans);

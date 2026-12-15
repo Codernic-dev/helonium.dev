@@ -168,6 +168,74 @@
   - Native `MAP_JIT` (`pthread_jit_write_protect_np`), `aarch64` `__clear_cache` / `arm64` unroll / `RetPair` execution, and Windows `JOB_OBJECT` runtime execution require native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners.
   - Direct `git worktree add -b exp/...` inside the sandbox previously failed on `.git/refs/heads/exp/...` ref lock creation.
 
+## 7. Cycle 21 — `helonium-core` `explore` (2026-12-15)
+
+### Parallel Breakthrough Probes Conducted & Merged
+
+1. **AVX2 `vpaddq` (`x86_64`) & NEON `add .2d` + `addp` (`arm64`) Vectorized Loop Reductions (`src/codegen/`) — MERGED**:
+   - **Dead-End First**: Initial 128-bit SSE2 `paddq` probe on `x86_64` (`1830 us` vs `1821 us` baseline) hit the same 4-`i64`/cycle throughput ceiling as 4x scalar `add`; discarded SSE2 in favor of 256-bit AVX2 `vpaddq`.
+   - Added `src/codegen/x86_64/loop_simd_x64.rs` (`152` LOC) and `src/codegen/arm64/loop_simd_arm64.rs` (`129` LOC), wired into `src/codegen/x86_64/{mod.rs (24), loop_unroll_x64.rs (197), loop_accum_x64.rs (174)}` and `src/codegen/arm64/{mod.rs (22), loop_unroll_arm64.rs (196)}`.
+   - Vectorizes single-instruction counted-loop `acc = acc + iv` / `iv + acc` reductions (`step == 1`) using 4x `ymm` AVX2 accumulators (`16` `i64`/iter, runtime-gated via `is_x86_feature_detected!("avx2")` with `vzeroupper` and scalar remainder tail) and 4x NEON `add .2d` + `addp d0, v0.2d` (`8` `i64`/iter) on `arm64`.
+   - Added `tests/v46_codegen_simd_reduce_tests.rs` (`152` LOC, `4/4` passing) and updated `tests/v45_arm64_unroll_tests.rs` (`107` LOC, `4/4` passing):
+     - `BENCH_V43 source_jit_10m_us`: `4708 -> 923` (`-80.4%`)
+     - `BENCH_V43 unrolled_10m_us`: `1821 -> 239` (`-86.9%`, `7.6x` speedup)
+     - `BENCH_V46_SIMD_ADD`: `simd_add_10m_us=240 kernel_only_us=235`
+
+2. **Hybrid `RetPair` + `sret` Scalarization for 3+ Field Struct Returns (`src/ir/opt/sret_sroa.rs`) — MERGED**:
+   - Extended `promote_callee_to_regs` and `rewrite_caller_sites` in `src/ir/opt/sret_sroa.rs` (`185` LOC) to promote the first 2 live non-constant fields of 3+ field `sret` structs into `RetPair` / `CallPair` (`rax+rdx` / `x0+x1`) while keeping `VReg(0)` `sret` only for remaining fields (`offs[2..]`) and eliminating dead/constant `sret` stores.
+   - Added `tests/v46_ir_hybrid_sret_tests.rs` (`189` LOC, `4/4` passing): `BENCH_V46_HYBRID_SRET opt_50x_us=44980 mem_ops=99->49 (-50.5%) stack_bytes=576->576 total_insts=517->514`.
+
+3. **End-to-End `Target::LinuxArm64` `qemu-aarch64` Execution & JIT/Seccomp/Pirsig Audit (`tests/v46_arm64_qemu_parity_tests.rs`) — MERGED**:
+   - Added `tests/v46_arm64_qemu_parity_tests.rs` (`157` LOC, `2/2` passing under `/usr/bin/qemu-aarch64`): empirically verified `arm64` 4x-unrolled top/bottom quad `Add`/`Mul` loops (`top_add(0,100)=4950`, `top_mul(1,6)=720`, `bottom_add(0,101)=5050`) and `RetPair`/`CallPair` struct returns (`exit 42`) matching host JIT.
+   - Audited `src/` Pirsig status (`591/608` passing; `17` files with `145` `AstSafety` violations, `0` LOC/fn-length violations) and `src/codegen/jit/` + `src/rt/plugin_os_sandbox*.rs` against `../protocols/` (noting `src/rt/plugin_os_sandbox.rs:155` maps IPC-received JIT bytes via `MappedJitModule::map_verified_blob` without in-worker re-verification).
+
+### Post-Edit Explore Verification
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | All test suites passed (`0` failed) |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v43_codegen_unroll_tests --test v44_codegen_accum_tests --test v44_ir_struct_ret_sroa_tests --test v45_arm64_unroll_tests --test v45_ir_retpair_abi_tests --test v46_codegen_simd_reduce_tests --test v46_ir_hybrid_sret_tests --test v46_arm64_qemu_parity_tests -- --nocapture` | `28` passed (`4+2+4+4+4+4+4+2`), `0` failed |
+| `codernic-pirsig-audit --json src/codegen/x86_64/` | `0` violations |
+| `codernic-pirsig-audit --json src/codegen/arm64/` | `0` violations |
+| `codernic-pirsig-audit --json src/ir/opt/` | `0` violations |
+| `codernic-pirsig-audit --json tests/` | `0` violations |
+
+### Dead-Ends & Next-Cycle Recommendations
+
+- **Dead-End**: 128-bit SSE2 `paddq` on `x86_64` (`1830 us` vs `1821 us`) does not beat 4x scalar `add` due to 4-`i64`/cycle port saturation; 256-bit AVX2 `vpaddq` is required.
+- Extend `loop_simd_x64.rs` / `loop_simd_arm64.rs` to also vectorize `acc += expr(iv)` (e.g., `iv + k` or array/slice reduction) and `Mul` (`vpmuludq`/NEON) or `f64` reductions (`vaddpd`).
+- Add `qemu-aarch64` execution coverage for `arm64` NEON `loop_simd_arm64` (`add .2d` + `addp`) and hybrid 3+ field `sret` in `v46_arm64_qemu_parity_tests.rs`.
+- Converge Cycle 21 changes onto `main` and push to `origin/main`; run native `cargo test` on Apple Silicon macOS and Windows CI runners for `MAP_JIT` and `JOB_OBJECT` verification.
+
+## 8. Cycle 21 — `helonium-core` `converge` (2026-12-15)
+
+### Converge Hardening & Verification Summary
+
+- **Win64 Non-Volatile XMM ABI Guard (`src/codegen/x86_64/loop_simd_x64.rs`, `tests/v46_codegen_simd_reduce_tests.rs`)**: Guarded `try_emit_simd_reduce_x64` on `ctx.abi == OsAbi::Windows` so Windows x64 falls back to the 4x scalar unroller instead of clobbering callee-saved `xmm6..xmm9`; verified via `OsAbi::Windows` regression check in `v46_codegen_simd_reduce_tests.rs` (`157` LOC).
+- **`qemu-aarch64` Parity & Scratch Discipline Hardening (`tests/v46_arm64_qemu_parity_tests.rs`)**: Migrated ELF execution from `std::env::temp_dir()` + raw `fs::write`/`Command::new` to `common::make_work_dir`, `common::write_executable_atomic`, and `common::run_command_with_retry` (`target/helo_test_tmp/`), added ELF opcode verification confirming NEON `add .2d` + `addp d0, v0.2d` execution under `/usr/bin/qemu-aarch64`, and added `qemu_arm64_hybrid_3field_sret_parity` (`195` LOC, `3/3` passing).
+- **Clippy Gate**: `cargo clippy --all-targets -- -D warnings` passed with `0` warnings.
+- **Full Test Suite**: `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` passed across `117` test result blocks (`420` passed, `0` failed, `0` ignored).
+- **Release Benchmarks (`v43`–`v46`)**: `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v43_codegen_unroll_tests --test v43_ir_mem2reg_call_promo_tests --test v44_codegen_accum_tests --test v44_ir_struct_ret_sroa_tests --test v45_arm64_unroll_tests --test v45_ir_retpair_abi_tests --test v46_codegen_simd_reduce_tests --test v46_ir_hybrid_sret_tests --test v46_arm64_qemu_parity_tests -- --nocapture` passed `33 / 33` (`4+4+2+4+4+4+4+4+3`):
+  - `BENCH_V43 source_jit_10m_us=1004 unrolled_10m_us=237 scalar_bytes=501 unrolled_bytes=701`
+  - `BENCH_V43_DYN_STACK_CALL_PROMO opt_50x_us=40755 mem_ops=194->50 stack_bytes=1920->1920 loop_insts=240->288 loop_mem=48->0 total_insts=532->508`
+  - `BENCH_V44_QUAD_ACCUM quad_mul_10m_us=5555`
+  - `BENCH_V44_STRUCT_RET_SROA opt_50x_us=47393 mem_ops=50->0 stack_bytes=384->0 total_insts=418->415`
+  - `BENCH_V45_RETPAIR_ABI opt_50x_us=41154 mem_ops=74->0 stack_bytes=384->0 total_insts=466->464`
+  - `BENCH_V46_SIMD_ADD simd_add_10m_us=250 kernel_only_us=231`
+  - `BENCH_V46_HYBRID_SRET opt_50x_us=43533 mem_ops=99->49 stack_bytes=576->576 total_insts=517->514`
+- **Cross-Target Checks**: `cargo check --target x86_64-pc-windows-gnu --lib --bins`, `cargo check --target x86_64-pc-windows-msvc --lib --bins`, and `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` all passed with `0` errors and `0` compiler warnings.
+- **Pirsig AST Compliance**: `codernic-pirsig-audit --json` passed with `0` violations across `src/codegen/x86_64/`, `src/codegen/arm64/`, `src/ir/opt/`, and `tests/`. All 12 changed/added Rust files (`1727` total LOC) stay within `<= 197` LOC/file and `<= 40` LOC/fn with zero `#[allow]`, `#[ignore]`, `todo!()`, or `unimplemented!()`.
+- **Known Dead-Ends**:
+  - 128-bit SSE2 `paddq` on `x86_64` (`1830 us` vs `1821 us`) does not beat 4x scalar `add` due to 4-`i64`/cycle port saturation; 256-bit AVX2 `vpaddq` is required.
+  - Native `MAP_JIT` (`pthread_jit_write_protect_np`), `aarch64` `__clear_cache`, and Windows `JOB_OBJECT` / Win64 execution require native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners.
+  - Direct `git worktree add -b exp/...` inside the sandbox previously failed on `.git/refs/heads/exp/...` ref lock creation.
+- **Next-Cycle Recommendations**:
+  - Extend `loop_simd_x64.rs` and `loop_simd_arm64.rs` to vectorize `acc += expr(iv)`, slice/array reductions, `Mul` (`vpmuludq`/NEON), and `f64` (`vaddpd`) reductions (and add Win64 `xmm6..9` prologue/epilogue save/restore if AVX2 loop reduction is desired on Windows).
+  - Re-verify IPC-received JIT bytes inside the worker in `src/rt/plugin_os_sandbox.rs:155` or enforce sealed provenance across the IPC boundary.
+  - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 ABI, and `JOB_OBJECT` verification.
+
+
 
 
 
