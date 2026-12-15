@@ -15,12 +15,14 @@ pub(super) const DISALLOW_WIN32K_SYSTEM_CALLS: u32 = 0x0000_0001;
 pub(super) const PROCESS_EXTENSION_POINT_DISABLE_POLICY: i32 = 6;
 pub(super) const DISABLE_EXTENSION_POINTS: u32 = 0x0000_0001;
 pub(super) const PROCESS_IMAGE_LOAD_POLICY: i32 = 10;
-pub(super) const IMAGE_LOAD_HARDENING_FLAGS: u32 = 0x0000_0007;
+pub(super) const IMAGE_LOAD_HARDENING_FLAGS: u32 = 0x0000_0003;
 pub(super) const PROCESS_FONT_DISABLE_POLICY: i32 = 12;
 pub(super) const DISABLE_NONSYSTEM_FONTS: u32 = 0x0000_0001;
 pub(super) const PROCESS_CHILD_PROCESS_POLICY: i32 = 14;
 pub(super) const NO_CHILD_PROCESS_CREATION: u32 = 0x0000_0001;
+pub(super) const WIN_ERROR_ACCESS_DENIED: i32 = 5;
 pub(super) const WIN_ERROR_NOT_SUPPORTED: i32 = 50;
+pub(super) const WIN_ERROR_INVALID_PARAMETER: i32 = 87;
 
 pub(super) const WIN_MITIGATION_POLICIES: &[(i32, u32)] = &[
     (PROCESS_DYNAMIC_CODE_POLICY, DYNAMIC_CODE_PROHIBIT),
@@ -33,7 +35,13 @@ pub(super) const WIN_MITIGATION_POLICIES: &[(i32, u32)] = &[
 ];
 
 pub(super) fn should_fail_win_mitigation(policy: i32, err: Option<i32>) -> bool {
-    let is_critical = matches!(policy, PROCESS_DYNAMIC_CODE_POLICY | PROCESS_CHILD_PROCESS_POLICY);
+    if policy == PROCESS_DYNAMIC_CODE_POLICY {
+        return !matches!(err, Some(WIN_ERROR_ACCESS_DENIED) | Some(WIN_ERROR_INVALID_PARAMETER));
+    }
+    if policy == PROCESS_IMAGE_LOAD_POLICY {
+        return !matches!(err, Some(WIN_ERROR_NOT_SUPPORTED) | Some(WIN_ERROR_INVALID_PARAMETER));
+    }
+    let is_critical = policy == PROCESS_CHILD_PROCESS_POLICY;
     !matches!(err, Some(WIN_ERROR_NOT_SUPPORTED)) || is_critical
 }
 

@@ -25,6 +25,21 @@ pub fn emit_call(
     }
 }
 
+pub fn emit_call_pair(
+    func: crate::sema::FuncId,
+    dst0: u32,
+    dst1: u32,
+    args: &[VReg],
+    ctx: &EmitCtx,
+    out: &mut Vec<u8>,
+) {
+    emit_call(func, Some(dst0), args, ctx, out);
+    out.push(0x23);
+    out.push(0x02);
+    out.push(0x21);
+    write_u32_leb128(dst1, out);
+}
+
 pub fn emit_print_str(ptr: u32, len: u32, ctx: &EmitCtx, out: &mut Vec<u8>) {
     if ctx.target == Target::Wasm32Web {
         let log_idx = ctx.web_imports.get(8).copied().unwrap_or(0);

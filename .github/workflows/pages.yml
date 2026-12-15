@@ -59,7 +59,7 @@ jobs:
         run: cargo test --lib --no-fail-fast
       - name: Core runtime, borrow, JIT & sandbox conformance tests
         run: |
-          cargo test --test v01_basics_tests --test v28_jit_concurrency_tests --test v29_borrow_soundness_tests --test v29_jit_chaos_reentrancy_tests --test v29_plugin_hostile_sandbox_tests --test v30_borrow_differential_tests --no-fail-fast
+          cargo test --test v01_basics_tests --test v28_jit_concurrency_tests --test v29_borrow_soundness_tests --test v29_jit_chaos_reentrancy_tests --test v29_plugin_hostile_sandbox_tests --test v30_borrow_differential_tests --test v57_ir_soundness_and_jit_fuzz_tests --no-fail-fast
 
   wiki-and-editors:
     name: VitePress Wiki & Tree-sitter C11

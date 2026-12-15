@@ -50,3 +50,11 @@ pub fn emit_global_mut_i32(init_val: i32, out: &mut Vec<u8>) {
     super::leb128::write_i32_leb128(init_val, out);
     out.push(0x0B);
 }
+
+pub fn emit_global_mut_i64(init_val: i64, out: &mut Vec<u8>) {
+    out.push(VAL_I64);
+    out.push(0x01);
+    out.push(0x42);
+    super::leb128::write_i64_leb128(init_val, out);
+    out.push(0x0B);
+}

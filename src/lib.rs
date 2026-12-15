@@ -114,6 +114,8 @@ pub fn check_source_verified_with_opts(
     cap_mask: u32,
 ) -> Result<(CompileTimings, VerifiedIr), Vec<Diagnostic>> {
     let (timings, ir_mod) = check_source_with_opts(src, features, cap_mask)?;
+    crate::ir::verify::verify_ir_module(&ir_mod)
+        .map_err(|msg| vec![Diagnostic::error("E0602", span::Span::new(0, 0), msg)])?;
     Ok((timings, VerifiedIr::from_checked(ir_mod)))
 }
 

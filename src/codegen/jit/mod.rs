@@ -101,6 +101,7 @@ impl VerifiedJitBlob {
 }
 
 pub fn emit_verified_hosted_blob(ir: &VerifiedIr, target: crate::codegen::Target) -> Result<VerifiedJitBlob, String> {
+    crate::ir::verify::verify_ir_module(&ir.0)?;
     emit_hosted_blob(&ir.0, target).map(VerifiedJitBlob)
 }
 

@@ -60,8 +60,9 @@ pub(crate) fn generate_prov_key() -> Result<[u8; 32], String> {
         for (idx, chunk) in seed.chunks_exact_mut(8).enumerate() {
             chunk.copy_from_slice(&RandomState::new().hash_one(idx).to_le_bytes());
         }
+        let key = crate::blake3::hash_bytes(&seed);
         crate::rt::crypto::zeroize::zeroize_bytes(&mut seed);
-        Ok(crate::blake3::hash_bytes(&seed))
+        Ok(key)
     }
 }
 

@@ -21,8 +21,8 @@ use imports_exports::{
 };
 use leb128::{write_i32_leb128, write_u32_leb128};
 use sections::{
-    emit_func_type, emit_global_mut_i32, emit_memory_section, emit_section, SEC_CODE, SEC_DATA,
-    SEC_FUNC, SEC_GLOBAL, SEC_TYPE, VAL_I64,
+    emit_func_type, emit_global_mut_i32, emit_global_mut_i64, emit_memory_section, emit_section,
+    SEC_CODE, SEC_DATA, SEC_FUNC, SEC_GLOBAL, SEC_TYPE, VAL_I64,
 };
 
 pub use vm_exec::{validate_and_run_wasm, WasmRunOutcome};
@@ -70,7 +70,7 @@ fn build_function_signatures(
         let ret = f.is_main
             || f.insts
                 .iter()
-                .any(|i| matches!(i, Inst::Ret { val: Some(_) }));
+                .any(|i| matches!(i, Inst::Ret { val: Some(_) } | Inst::RetPair { .. }));
         has_ret.push(ret);
         let params = vec![VAL_I64; f.param_count as usize];
         let results = if ret { vec![VAL_I64] } else { vec![] };
@@ -111,9 +111,10 @@ fn emit_func_section(type_indices: &[u32], out: &mut Vec<u8>) {
 
 fn emit_globals_section(out: &mut Vec<u8>) {
     let mut payload = Vec::with_capacity(32);
-    write_u32_leb128(2, &mut payload);
+    write_u32_leb128(3, &mut payload);
     emit_global_mut_i32(STACK_START, &mut payload);
     emit_global_mut_i32(HEAP_START, &mut payload);
+    emit_global_mut_i64(0, &mut payload);
     emit_section(SEC_GLOBAL, &payload, out);
 }
 

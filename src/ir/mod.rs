@@ -37,6 +37,7 @@ mod temp_drop;
 mod types;
 pub mod types_compact;
 pub mod types_simd;
+pub mod verify;
 
 pub use gpu_ir::{GpuBinding, GpuBindingKind, GpuInst, GpuIrModule, GpuKernel, GpuKernelFlavor, GpuMathIntrinsic};
 pub use gpu_ir_lower::lower_to_gpu_ir;

@@ -2,7 +2,7 @@
 
 use crate::codegen::Target;
 use crate::ir::{Inst, IrBinOp, IrFloatOp, IrFloatUnOp, IrUnOp};
-use super::inst_calls::{emit_call, emit_exit, emit_print_int, emit_print_str, emit_rt_call};
+use super::inst_calls::{emit_call, emit_call_pair, emit_exit, emit_print_int, emit_print_str, emit_rt_call};
 use super::leb128::{write_i32_leb128, write_i64_leb128, write_u32_leb128};
 
 pub struct EmitCtx<'a> {
@@ -31,6 +31,7 @@ pub fn emit_inst(inst: &Inst, ctx: &EmitCtx, out: &mut Vec<u8>) {
         Inst::FloatBinOp { op, dst, lhs, rhs } => emit_float_binop(*op, dst.0, lhs.0, rhs.0, out),
         Inst::FloatUnOp { op, dst, src } => emit_float_unop(*op, dst.0, src.0, out),
         Inst::Call { dst, func, args } => emit_call(*func, dst.as_ref().map(|r| r.0), args, ctx, out),
+        Inst::CallPair { dst0, dst1, func, args } => emit_call_pair(*func, dst0.0, dst1.0, args, ctx, out),
         Inst::PrintInt { val, .. } => emit_print_int(val.0, ctx, out),
         Inst::PrintBool { val, .. } => emit_print_int(val.0, ctx, out),
         Inst::PrintStr { ptr, len, .. } => emit_print_str(ptr.0, len.0, ctx, out),

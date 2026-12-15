@@ -92,7 +92,7 @@ fn isolated_worker_clears_parent_env_vars() {
         "#[capabilities(sys)]\nfn main() -> i64 {\n    let v = cli::env_or(\"HELO_TEST_SECRET_ENV\", \"CLEARED\");\n    plugin::ret_bytes(Bytes::from_str(v));\n    0\n}\n",
     ).unwrap();
     let main_src = format!(
-        "use adapters::t::D;\nuse ports::t::Tool;\nfn main() {{\n    let _d = D {{}};\n    let inp = Bytes::new();\n    let p = Plugin::<Tool>::load(\"{}\");\n    let out = p.call_isolated(\"probe\", &inp, 100000, 65536);\n    assert_eq(out.to_utf8(), \"CLEARED\");\n}}\n",
+        "use adapters::t::D;\nuse ports::t::Tool;\nfn main() {{\n    let _d = D {{}};\n    let inp = Bytes::new();\n    let p = Plugin::<Tool>::load(\"{}\");\n    let out = p.call_isolated(\"probe\", &inp, 100000, 65536);\n    if out.to_utf8() != \"CLEARED\" {{ println(\"ENV_TRAP=\" + p.last_trap()); }}\n    assert_eq(out.to_utf8(), \"CLEARED\");\n}}\n",
         dir.join("env_probe.hplug").to_string_lossy().replace('\\', "/")
     );
     fs::write(dir.join("src/main.hl"), main_src).unwrap();

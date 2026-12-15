@@ -75,10 +75,10 @@ fn emit_epilogue(sp_local: u32, has_ret: bool, code: &mut Vec<u8>) {
 
 fn emit_linear_blocks(insts: &[Inst], sp_local: u32, has_ret: bool, ctx: &EmitCtx, code: &mut Vec<u8>) {
     for inst in insts {
-        if let Inst::Ret { val } = inst {
-            emit_ret_terminator(*val, sp_local, has_ret, code);
-        } else {
-            emit_inst(inst, ctx, code);
+        match inst {
+            Inst::Ret { val } => emit_ret_terminator(*val, sp_local, has_ret, code),
+            Inst::RetPair { v0, v1 } => emit_ret_pair_terminator(*v0, *v1, sp_local, code),
+            _ => emit_inst(inst, ctx, code),
         }
     }
 }
@@ -132,6 +132,15 @@ fn emit_ret_terminator(val: Option<VReg>, sp_local: u32, has_ret: bool, code: &m
     code.push(0x0F);
 }
 
+fn emit_ret_pair_terminator(v0: VReg, v1: VReg, sp_local: u32, code: &mut Vec<u8>) {
+    code.push(0x20); write_u32_leb128(sp_local, code);
+    code.push(0x24); code.push(0x00);
+    code.push(0x20); write_u32_leb128(v1.0, code);
+    code.push(0x24); code.push(0x02);
+    code.push(0x20); write_u32_leb128(v0.0, code);
+    code.push(0x0F);
+}
+
 fn emit_basic_block(
     insts: &[Inst], lbl: u32, sp_local: u32, pc_local: u32, has_ret: bool, ctx: &EmitCtx, code: &mut Vec<u8>,
 ) {
@@ -152,6 +161,11 @@ fn emit_basic_block(
             }
             Inst::Ret { val } => {
                 emit_ret_terminator(*val, sp_local, has_ret, code);
+                has_terminator = true;
+                break;
+            }
+            Inst::RetPair { v0, v1 } => {
+                emit_ret_pair_terminator(*v0, *v1, sp_local, code);
                 has_terminator = true;
                 break;
             }

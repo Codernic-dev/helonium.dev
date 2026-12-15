@@ -13,7 +13,7 @@ impl VmState {
     pub fn new(pages: usize) -> Self {
         Self {
             mem: vec![0u8; pages.max(4) * 65536],
-            globals: vec![131072, 196608],
+            globals: vec![131072, 196608, 0],
             stdout: String::new(),
             ui_trace: Vec::new(),
             next_node: 2,
