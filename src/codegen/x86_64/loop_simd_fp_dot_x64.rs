@@ -7,12 +7,12 @@ use super::loop_accum_x64::pick_bound_reg;
 use super::loop_simd_fp_x64::{
     emit_f64_simd_merge, emit_vaddpd_ymm, emit_vmovupd_load_sib, emit_vxorpd_ymm_zero,
 };
-use super::loop_simd_x64::fma_supported;
+use super::loop_simd_x64::{fma_supported, resolve_ptr_x64};
 use super::loop_unroll_x64::{
     emit_preheader_bound, emit_scalar_tail, emit_unroll_guard, EmitStateX64, UnrollCand,
 };
 use super::module::OsAbi;
-use super::regalloc_x64::{emit_load_vreg_x64, lookup_vloc};
+use super::regalloc_x64::lookup_vloc;
 use crate::ir::opt::regalloc::VLoc;
 use crate::ir::{Inst, IrFloatOp, IrFunc, ScalarKind, VReg};
 
@@ -67,16 +67,6 @@ fn match_f64_dot_x64(body: &[Inst], iv: VReg, limit: VReg) -> Option<(u8, u8, VR
         return None;
     }
     Some((iv_hw, acc_hw, pa, pb))
-}
-
-fn resolve_ptr_x64(code: &mut Vec<u8>, stack: u32, ptr: VReg, scratch: u8) -> u8 {
-    match lookup_vloc(ptr) {
-        Some(VLoc::Reg(hw)) if hw != 4 => hw,
-        _ => {
-            emit_load_vreg_x64(code, stack, scratch, ptr);
-            scratch
-        }
-    }
 }
 
 fn emit_vex_256_pd(code: &mut Vec<u8>, enc: (u8, u8, u8), dst: u8, s1: u8, s2: u8) {

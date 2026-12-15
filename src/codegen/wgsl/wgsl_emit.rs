@@ -16,8 +16,9 @@ fn wgsl_elem_ty(kind: GpuBindingKind) -> &'static str {
 fn bin_sym(op: IrBinOp) -> &'static str {
     match op {
         IrBinOp::Add => "+", IrBinOp::Sub => "-", IrBinOp::Mul => "*",
-        IrBinOp::Div => "/", IrBinOp::Rem => "%", IrBinOp::BitXor => "^",
-        IrBinOp::Shl => "<<", IrBinOp::Eq => "==",
+        IrBinOp::Div => "/", IrBinOp::Rem => "%", IrBinOp::BitAnd => "&",
+        IrBinOp::BitOr => "|", IrBinOp::BitXor => "^",
+        IrBinOp::Shl => "<<", IrBinOp::Shr => ">>", IrBinOp::Eq => "==",
         IrBinOp::Ne => "!=", IrBinOp::Lt => "<", IrBinOp::Le => "<=",
         IrBinOp::Gt => ">", IrBinOp::Ge => ">=",
     }

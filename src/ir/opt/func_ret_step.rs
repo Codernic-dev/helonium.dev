@@ -13,7 +13,7 @@ fn step_binop(op: IrBinOp, a: Iv, b: Iv) -> Iv {
     match op {
         IrBinOp::Add => a.add(b), IrBinOp::Sub => a.sub(b),
         IrBinOp::Mul => a.mul(b), IrBinOp::Div => a.div(b), IrBinOp::Rem => a.rem(b),
-        IrBinOp::BitXor | IrBinOp::Shl => Iv { lo: i64::MIN, hi: i64::MAX },
+        IrBinOp::BitAnd | IrBinOp::BitOr | IrBinOp::BitXor | IrBinOp::Shl | IrBinOp::Shr => Iv { lo: i64::MIN, hi: i64::MAX },
         _ => Iv { lo: 0, hi: 1 },
     }
 }

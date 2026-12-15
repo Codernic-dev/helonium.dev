@@ -60,14 +60,11 @@ fn fold_bin(op: IrBinOp, a: i64, b: i64) -> Option<i64> {
         IrBinOp::Mul => a.wrapping_mul(b),
         IrBinOp::Div => if b == 0 || (a == i64::MIN && b == -1) { return None; } else { a / b },
         IrBinOp::Rem => if b == 0 || (a == i64::MIN && b == -1) { return None; } else { a % b },
-        IrBinOp::BitXor => a ^ b,
-        IrBinOp::Shl => a.wrapping_shl(b as u32),
-        IrBinOp::Eq => i64::from(a == b),
-        IrBinOp::Ne => i64::from(a != b),
-        IrBinOp::Lt => i64::from(a < b),
-        IrBinOp::Le => i64::from(a <= b),
-        IrBinOp::Gt => i64::from(a > b),
-        IrBinOp::Ge => i64::from(a >= b),
+        IrBinOp::BitAnd => a & b, IrBinOp::BitOr => a | b, IrBinOp::BitXor => a ^ b,
+        IrBinOp::Shl => a.wrapping_shl(b as u32), IrBinOp::Shr => a.wrapping_shr(b as u32),
+        IrBinOp::Eq => i64::from(a == b), IrBinOp::Ne => i64::from(a != b),
+        IrBinOp::Lt => i64::from(a < b), IrBinOp::Le => i64::from(a <= b),
+        IrBinOp::Gt => i64::from(a > b), IrBinOp::Ge => i64::from(a >= b),
     })
 }
 
@@ -99,7 +96,8 @@ fn cse_key(inst: &Inst) -> Option<(VReg, CseKey)> {
 fn fold_identity(op: IrBinOp, dst: VReg, lhs: VReg, rhs: VReg, st: &BlockState) -> Option<Inst> {
     if lhs == rhs {
         return match op {
-            IrBinOp::Sub | IrBinOp::Ne | IrBinOp::Lt | IrBinOp::Gt => Some(Inst::ConstInt { dst, val: 0 }),
+            IrBinOp::Sub | IrBinOp::BitXor | IrBinOp::Ne | IrBinOp::Lt | IrBinOp::Gt => Some(Inst::ConstInt { dst, val: 0 }),
+            IrBinOp::BitAnd | IrBinOp::BitOr => Some(Inst::Mov { dst, src: lhs }),
             IrBinOp::Eq | IrBinOp::Le | IrBinOp::Ge => Some(Inst::ConstInt { dst, val: 1 }),
             _ => None,
         };
@@ -116,9 +114,14 @@ fn fold_identity(op: IrBinOp, dst: VReg, lhs: VReg, rhs: VReg, st: &BlockState) 
         (IrBinOp::Mul, Some(2), _) => Some(Inst::BinOp { op: IrBinOp::Add, dst, lhs: rhs, rhs }),
         (IrBinOp::Mul, _, Some(-1)) => Some(Inst::UnOp { op: IrUnOp::Neg, dst, src: lhs }),
         (IrBinOp::Mul, Some(-1), _) => Some(Inst::UnOp { op: IrUnOp::Neg, dst, src: rhs }),
-        (IrBinOp::Mul, _, Some(0)) | (IrBinOp::Mul, Some(0), _) | (IrBinOp::Rem, _, Some(1)) => {
-            Some(Inst::ConstInt { dst, val: 0 })
-        }
+        (IrBinOp::Mul, _, Some(0)) | (IrBinOp::Mul, Some(0), _) | (IrBinOp::Rem, _, Some(1))
+        | (IrBinOp::BitAnd, _, Some(0)) | (IrBinOp::BitAnd, Some(0), _)
+        | (IrBinOp::Shl | IrBinOp::Shr, Some(0), _) => Some(Inst::ConstInt { dst, val: 0 }),
+        (IrBinOp::BitOr | IrBinOp::BitXor | IrBinOp::Shl | IrBinOp::Shr, _, Some(0))
+        | (IrBinOp::BitAnd, _, Some(-1)) => Some(Inst::Mov { dst, src: lhs }),
+        (IrBinOp::BitOr | IrBinOp::BitXor, Some(0), _)
+        | (IrBinOp::BitAnd, Some(-1), _) => Some(Inst::Mov { dst, src: rhs }),
+        (IrBinOp::BitOr, _, Some(-1)) | (IrBinOp::BitOr, Some(-1), _) => Some(Inst::ConstInt { dst, val: -1 }),
         _ => None,
     }
 }

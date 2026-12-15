@@ -145,15 +145,19 @@ pub fn call_plugin_isolated(handle: u64, method: &str, payload_h: u64, max_ticks
         plugin_sandbox::set_last_trap("SandboxError: helo worker binary not found".into());
         return 0;
     };
-    let prov_key = match generate_prov_key() {
+    let mut prov_key = match generate_prov_key() {
         Ok(k) => k,
         Err(msg) => { plugin_sandbox::set_last_trap(msg); return 0; }
     };
-    let req = match encode_worker_req((cap_mask, max_ticks, max_bytes), method, &read_bytes_buf(payload_h), &blob, &prov_key) {
+    let req = encode_worker_req((cap_mask, max_ticks, max_bytes), method, &read_bytes_buf(payload_h), &blob, &prov_key);
+    let child_res = req.as_ref().ok().map(|_| spawn_isolated_worker(exe, &prov_key));
+    prov_key.fill(0);
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    let req = match req {
         Ok(r) => r,
         Err(msg) => { plugin_sandbox::set_last_trap(msg); return 0; }
     };
-    let Ok(mut child) = spawn_isolated_worker(exe, &prov_key) else {
+    let Some(Ok(mut child)) = child_res else {
         plugin_sandbox::set_last_trap("SandboxError: failed to spawn isolated worker".into());
         return 0;
     };

@@ -30,11 +30,13 @@ unsafe fn write_blob_and_symbols(mem: usize, blob: &[u8]) {
     std::ptr::copy_nonoverlapping(ex_ptr.to_le_bytes().as_ptr(), (mem + 16) as _, 8);
 }
 
-unsafe fn write_blob_header_and_rx(base: usize, alloc_size: usize, blob: &[u8]) -> Result<usize, String> {
-    let mem = base + JIT_GUARD_PAGE;
+unsafe fn write_blob_header_and_rx(
+    base: usize, guard_size: usize, alloc_size: usize, blob: &[u8],
+) -> Result<usize, String> {
+    let mem = base + guard_size;
     write_blob_and_symbols(mem, blob);
-    protect_none_pages(base, JIT_GUARD_PAGE)?;
-    protect_none_pages(mem + alloc_size, JIT_GUARD_PAGE)?;
+    protect_none_pages(base, guard_size)?;
+    protect_none_pages(mem + alloc_size, guard_size)?;
     protect_rx_pages(mem, alloc_size)?;
     Ok(mem)
 }
@@ -69,7 +71,7 @@ fn validate_code_offset(blob: &[u8], hdr_off: usize, label: &str, allow_zero: bo
     Ok(off)
 }
 
-fn validate_blob_header(blob: &[u8]) -> Result<(usize, usize), String> {
+fn validate_blob_header(blob: &[u8], page_align: usize) -> Result<(usize, usize), String> {
     if blob.starts_with(b"\0asm") {
         return Err("corrupt hosted native module: WASM bytecode cannot be mapped as native JIT".into());
     }
@@ -81,10 +83,11 @@ fn validate_blob_header(blob: &[u8]) -> Result<(usize, usize), String> {
     }
     let entry_off = validate_code_offset(blob, 24, "entry", false)?;
     let _tramp_off = validate_code_offset(blob, 32, "trampoline", true)?;
+    let mask = page_align.saturating_sub(1);
     let alloc_size = blob
         .len()
-        .checked_add(0x3fff)
-        .map(|n| n & !0x3fff)
+        .checked_add(mask)
+        .map(|n| n & !mask)
         .ok_or_else(|| "corrupt hosted native module: size overflow".to_string())?;
     Ok((entry_off, alloc_size))
 }
@@ -95,6 +98,7 @@ pub struct MappedJitModule {
     addr: usize,
     size: usize,
     entry_off: usize,
+    provenance_hash: [u8; 32],
 }
 
 unsafe impl Send for MappedJitModule {}
@@ -109,19 +113,24 @@ impl MappedJitModule {
     /// # Safety
     /// Caller must ensure `blob` contains valid Helonium-emitted native machine code matching the host ABI.
     pub unsafe fn map_blob(blob: &[u8]) -> Result<Self, String> {
-        let (entry_off, alloc_size) = validate_blob_header(blob)?;
-        let total_size = JIT_GUARD_PAGE
+        let guard_size = JIT_GUARD_PAGE.max(super::pages::host_page_size());
+        if !guard_size.is_power_of_two() {
+            return Err("corrupt hosted native module: non-power-of-two page size".into());
+        }
+        let (entry_off, alloc_size) = validate_blob_header(blob, guard_size)?;
+        let provenance_hash = crate::blake3::hash_bytes(blob);
+        let total_size = guard_size
             .checked_add(alloc_size)
-            .and_then(|n| n.checked_add(JIT_GUARD_PAGE))
+            .and_then(|n| n.checked_add(guard_size))
             .ok_or_else(|| "corrupt hosted native module: guard layout overflow".to_string())?;
         let base = alloc_rw_pages(total_size)?;
-        match write_blob_header_and_rx(base, alloc_size, blob) {
-            Ok(mem) => Ok(Self { base_addr: base, total_size, addr: mem, size: alloc_size, entry_off }),
+        match write_blob_header_and_rx(base, guard_size, alloc_size, blob) {
+            Ok(mem) => Ok(Self { base_addr: base, total_size, addr: mem, size: alloc_size, entry_off, provenance_hash }),
             Err(e) => {
                 free_jit_pages(base, total_size);
                 #[cfg(target_os = "macos")]
                 {
-                    if let Ok(mapped) = Self::map_blob_macos_jit(alloc_size, total_size, entry_off, blob) {
+                    if let Ok(mapped) = Self::map_blob_macos_jit(guard_size, alloc_size, total_size, entry_off, blob, provenance_hash) {
                         return Ok(mapped);
                     }
                 }
@@ -132,15 +141,17 @@ impl MappedJitModule {
 
     #[cfg(target_os = "macos")]
     unsafe fn map_blob_macos_jit(
+        guard_size: usize,
         alloc_size: usize,
         total_size: usize,
         entry_off: usize,
         blob: &[u8],
+        provenance_hash: [u8; 32],
     ) -> Result<Self, String> {
         let base = super::pages::alloc_jit_rwx_pages(total_size)?;
-        let mem = base + JIT_GUARD_PAGE;
-        if let Err(e) = protect_none_pages(base, JIT_GUARD_PAGE)
-            .and_then(|()| protect_none_pages(mem + alloc_size, JIT_GUARD_PAGE))
+        let mem = base + guard_size;
+        if let Err(e) = protect_none_pages(base, guard_size)
+            .and_then(|()| protect_none_pages(mem + alloc_size, guard_size))
         {
             free_jit_pages(base, total_size);
             return Err(e);
@@ -149,10 +160,11 @@ impl MappedJitModule {
         write_blob_and_symbols(mem, blob);
         super::pages::jit_write_protect(true);
         super::pages::invalidate_jit_icache(mem, alloc_size);
-        Ok(Self { base_addr: base, total_size, addr: mem, size: alloc_size, entry_off })
+        Ok(Self { base_addr: base, total_size, addr: mem, size: alloc_size, entry_off, provenance_hash })
     }
 
     pub fn guard_layout(&self) -> (usize, usize, usize) { (self.base_addr, self.addr, self.addr + self.size) }
+    pub fn provenance_hash(&self) -> [u8; 32] { self.provenance_hash }
 
     /// Executes the mapped JIT module under `HostExecGuard`.
     pub fn execute(&self) -> i32 {

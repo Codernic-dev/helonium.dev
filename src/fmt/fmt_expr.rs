@@ -36,9 +36,10 @@ pub fn fmt_type(id: TypeRefId, ast: &Ast, interner: &Interner) -> String {
 pub fn fmt_bin_op(op: BinOp) -> &'static str {
     match op {
         BinOp::Add => "+", BinOp::Sub => "-", BinOp::Mul => "*", BinOp::Div => "/",
-        BinOp::Rem => "%", BinOp::Eq => "==", BinOp::Ne => "!=", BinOp::Lt => "<",
-        BinOp::Le => "<=", BinOp::Gt => ">", BinOp::Ge => ">=", BinOp::And => "&&",
-        BinOp::Or => "||",
+        BinOp::Rem => "%", BinOp::BitAnd => "&", BinOp::BitOr => "|", BinOp::BitXor => "^",
+        BinOp::Shl => "<<", BinOp::Shr => ">>", BinOp::Eq => "==", BinOp::Ne => "!=",
+        BinOp::Lt => "<", BinOp::Le => "<=", BinOp::Gt => ">", BinOp::Ge => ">=",
+        BinOp::And => "&&", BinOp::Or => "||",
     }
 }
 
@@ -63,10 +64,14 @@ fn bin_prec(op: BinOp) -> u8 {
     match op {
         BinOp::Or => 1,
         BinOp::And => 2,
-        BinOp::Eq | BinOp::Ne => 3,
-        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 4,
-        BinOp::Add | BinOp::Sub => 5,
-        BinOp::Mul | BinOp::Div | BinOp::Rem => 6,
+        BinOp::BitOr => 3,
+        BinOp::BitXor => 4,
+        BinOp::BitAnd => 5,
+        BinOp::Eq | BinOp::Ne => 6,
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 7,
+        BinOp::Shl | BinOp::Shr => 8,
+        BinOp::Add | BinOp::Sub => 9,
+        BinOp::Mul | BinOp::Div | BinOp::Rem => 10,
     }
 }
 

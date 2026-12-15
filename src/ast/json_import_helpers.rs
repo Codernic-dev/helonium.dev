@@ -32,7 +32,9 @@ pub(super) fn obj_arr<'a>(v: &'a JsonVal, key: &str) -> Option<&'a [JsonVal]> {
 pub(super) fn parse_binop(s: &str) -> Result<BinOp, String> {
     match s {
         "Add" => Ok(BinOp::Add), "Sub" => Ok(BinOp::Sub), "Mul" => Ok(BinOp::Mul), "Div" => Ok(BinOp::Div),
-        "Rem" => Ok(BinOp::Rem), "Eq" => Ok(BinOp::Eq), "Ne" => Ok(BinOp::Ne), "Lt" => Ok(BinOp::Lt),
+        "Rem" => Ok(BinOp::Rem), "BitAnd" => Ok(BinOp::BitAnd), "BitOr" => Ok(BinOp::BitOr),
+        "BitXor" => Ok(BinOp::BitXor), "Shl" => Ok(BinOp::Shl), "Shr" => Ok(BinOp::Shr),
+        "Eq" => Ok(BinOp::Eq), "Ne" => Ok(BinOp::Ne), "Lt" => Ok(BinOp::Lt),
         "Le" => Ok(BinOp::Le), "Gt" => Ok(BinOp::Gt), "Ge" => Ok(BinOp::Ge), "And" => Ok(BinOp::And),
         "Or" => Ok(BinOp::Or), _ => Err(format!("unknown BinOp: {s}")),
     }

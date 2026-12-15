@@ -73,7 +73,7 @@ fn match_xor_reduce_arm64(
 }
 
 #[inline]
-fn enc_eor3_16b(vd: u32, vn: u32, vm: u32) -> u32 {
+pub(super) fn enc_eor3_16b(vd: u32, vn: u32, vm: u32) -> u32 {
     0x6e20_1c00 | (vm << 16) | (vn << 5) | vd
 }
 
@@ -101,7 +101,7 @@ fn emit_neon_xor_body(words: &mut Vec<u32>, iv_hw: u32, red_op: IrBinOp) {
     words.push(enc_add_imm12(iv_hw, iv_hw, 8));
 }
 
-fn emit_neon_xor_merge(words: &mut Vec<u32>, acc_hw: u32) {
+pub(super) fn emit_neon_xor_merge(words: &mut Vec<u32>, acc_hw: u32) {
     words.push(enc_eor3_16b(0, 0, 1));
     words.push(enc_eor3_16b(2, 2, 3));
     words.push(enc_eor3_16b(0, 0, 2));

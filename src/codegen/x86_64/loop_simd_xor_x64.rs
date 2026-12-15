@@ -9,7 +9,7 @@ use super::loop_accum_x64::pick_bound_reg;
 use super::loop_simd_expr_x64::ConstOrVReg;
 use super::loop_simd_x64::{
     avx2_supported, emit_simd_merge, emit_simd_preheader, emit_vmovq_to_gpr, emit_vmovq_to_xmm,
-    emit_vpaddq_ymm, emit_vpbroadcastq_ymm,
+    emit_vpaddq_ymm, emit_vpbroadcastq_ymm, emit_win64_restore_xmm, emit_win64_save_xmm,
 };
 use super::loop_unroll_x64::{
     emit_preheader_bound, emit_scalar_tail, emit_unroll_guard, EmitStateX64, UnrollCand,
@@ -76,7 +76,7 @@ fn match_xor_reduce_x64(
     Some((iv_hw, acc_hw, red_op, c))
 }
 
-fn emit_vpxor_ymm(code: &mut Vec<u8>, dst: u8, s1: u8, s2: u8) {
+pub(super) fn emit_vpxor_ymm(code: &mut Vec<u8>, dst: u8, s1: u8, s2: u8) {
     let b1 = (u8::from(dst < 8) << 7) | 0x40 | (u8::from(s2 < 8) << 5) | 0x01;
     let b2 = ((!s1 & 0x0f) << 3) | 0x05;
     let modrm = 0xc0 | ((dst & 7) << 3) | (s2 & 7);
@@ -108,7 +108,7 @@ fn emit_xor_body_x64(code: &mut Vec<u8>, iv_hw: u8, red_op: IrBinOp) {
     emit_alu_reg_imm32(code, 0, iv_hw, 16);
 }
 
-fn emit_xor_merge_x64(code: &mut Vec<u8>, acc_hw: u8) {
+pub(super) fn emit_xor_merge_x64(code: &mut Vec<u8>, acc_hw: u8) {
     emit_vpxor_ymm(code, 0, 0, 1);
     emit_vpxor_ymm(code, 2, 2, 3);
     emit_vpxor_ymm(code, 0, 0, 2);
@@ -125,14 +125,16 @@ pub(super) fn try_emit_simd_xor_x64(
     f: &IrFunc, cand: &UnrollCand, consts: &HashMap<VReg, i64>,
     st: &mut EmitStateX64<'_>, ctx: &FnCtxX64, opt: &X64FnOpt,
 ) -> Option<usize> {
-    if ctx.abi == OsAbi::Windows || !avx2_supported() {
+    if !avx2_supported() {
         return None;
     }
     let body_slice = &f.insts[cand.body_start..cand.iv_step_start];
     let (iv_hw, acc_hw, red_op, c) =
         match_xor_reduce_x64(body_slice, cand.bounds.iv, cand.bounds.limit, consts)?;
-    let bound_reg = pick_bound_reg(body_slice, None, false);
+    let win64 = ctx.abi == OsAbi::Windows;
+    let bound_reg = pick_bound_reg(body_slice, None, win64);
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.code.len();
+    if win64 { emit_win64_save_xmm(st.code, 6); }
     emit_xor_preheader_x64(st.code, ctx.local_stack_bytes, iv_hw, c);
     let adj = if cand.body_lbl.is_some() { 15 } else { 16 };
     let pre_jo = bound_reg.and_then(|br| {
@@ -152,6 +154,7 @@ pub(super) fn try_emit_simd_xor_x64(
         st.fixups.push(super::blob::Fixup::Rel32 { disp_pos: d, target_off: merge_off });
     }
     if red_op == IrBinOp::Add { emit_simd_merge(st.code, acc_hw); } else { emit_xor_merge_x64(st.code, acc_hw); }
+    if win64 { emit_win64_restore_xmm(st.code, 6); }
     let scalar_off = st.code.len();
     emit_scalar_tail(f, cand, scalar_off, st, ctx, opt);
     Some(cand.end_idx)

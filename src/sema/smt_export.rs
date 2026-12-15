@@ -12,7 +12,8 @@ fn smt_binop(op: BinOp) -> Option<&'static str> {
     Some(match op {
         BinOp::Add => "+", BinOp::Sub => "-", BinOp::Mul => "*", BinOp::Div => "div", BinOp::Rem => "mod",
         BinOp::Eq => "=", BinOp::Lt => "<", BinOp::Le => "<=", BinOp::Gt => ">", BinOp::Ge => ">=",
-        BinOp::And => "and", BinOp::Or => "or", BinOp::Ne => return None,
+        BinOp::And => "and", BinOp::Or => "or",
+        BinOp::Ne | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => return None,
     })
 }
 

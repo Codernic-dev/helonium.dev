@@ -59,8 +59,10 @@ impl<'a> FnChecker<'a> {
                 if !self.unify(TypeId::STR, rty) { self.type_mismatch(self.ast.expr_span(rhs), TypeId::STR, rty); }
                 TypeId::STR
             }
-            BinOp::Rem if lty.is_float() || rty.is_float() => {
-                self.diags.push(Diagnostic::error("E0369", sp, "binary operator `%` cannot be applied to float"));
+            BinOp::Rem | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr
+                if lty.is_float() || rty.is_float() =>
+            {
+                self.diags.push(Diagnostic::error("E0369", sp, "integer binary operator cannot be applied to float"));
                 TypeId::ERROR
             }
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
@@ -69,7 +71,7 @@ impl<'a> FnChecker<'a> {
                 if !self.unify(ty, rty) { self.type_mismatch(self.ast.expr_span(rhs), ty, rty); }
                 ty
             }
-            BinOp::Rem => {
+            BinOp::Rem | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
                 let ty = if lty.is_int() { lty } else if rty.is_int() { rty } else { TypeId::I64 };
                 if !self.unify(ty, lty) { self.type_mismatch(self.ast.expr_span(lhs), ty, lty); }
                 if !self.unify(ty, rty) { self.type_mismatch(self.ast.expr_span(rhs), ty, rty); }

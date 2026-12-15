@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #[cfg(unix)]
+pub(super) fn host_page_size() -> usize {
+    extern "C" { fn sysconf(name: i32) -> isize; }
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+    const SC_PAGESIZE: i32 = 29;
+    #[cfg(not(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
+    const SC_PAGESIZE: i32 = 30;
+    let ps = unsafe { sysconf(SC_PAGESIZE) };
+    if ps > 0 { ps as usize } else { 4096 }
+}
+
+#[cfg(unix)]
 /// # Safety
 /// Caller must ensure size is page-aligned and greater than zero.
 pub unsafe fn alloc_rw_pages(size: usize) -> Result<usize, String> {
@@ -125,6 +136,9 @@ pub unsafe fn invalidate_jit_icache(addr: usize, size: usize) {
         let _ = (addr, size);
     }
 }
+
+#[cfg(windows)]
+pub(super) fn host_page_size() -> usize { 4096 }
 
 #[cfg(windows)]
 /// # Safety

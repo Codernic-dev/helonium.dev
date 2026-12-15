@@ -16,8 +16,11 @@ fn emit_binop(code: &mut Vec<u8>, op: &IrBinOp) {
         IrBinOp::Mul => code.extend_from_slice(&[0x48, 0x0f, 0xaf, 0xc1]),
         IrBinOp::Div => code.extend_from_slice(&[0x48, 0x99, 0x48, 0xf7, 0xf9]),
         IrBinOp::Rem => code.extend_from_slice(&[0x48, 0x99, 0x48, 0xf7, 0xf9, 0x48, 0x89, 0xd0]),
+        IrBinOp::BitAnd => code.extend_from_slice(&[0x48, 0x21, 0xc8]),
+        IrBinOp::BitOr => code.extend_from_slice(&[0x48, 0x09, 0xc8]),
         IrBinOp::BitXor => code.extend_from_slice(&[0x48, 0x31, 0xc8]),
         IrBinOp::Shl => code.extend_from_slice(&[0x48, 0xd3, 0xe0]),
+        IrBinOp::Shr => code.extend_from_slice(&[0x48, 0xd3, 0xf8]),
         IrBinOp::Eq | IrBinOp::Ne | IrBinOp::Lt | IrBinOp::Le | IrBinOp::Gt | IrBinOp::Ge => {
             code.extend_from_slice(&[0x48, 0x39, 0xc8]);
             let set_op = match op {

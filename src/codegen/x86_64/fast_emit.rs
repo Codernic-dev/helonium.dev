@@ -27,7 +27,7 @@ fn inlineable_use(idx: usize, inst: &Inst, c: VReg, val: i64, fused: &HashSet<us
             fused.contains(&idx) && fits && (*rhs == c || *lhs == c)
         }
         IrBinOp::Div | IrBinOp::Rem => val > 0 && *rhs == c,
-        IrBinOp::BitXor | IrBinOp::Shl => false,
+        IrBinOp::BitAnd | IrBinOp::BitOr | IrBinOp::BitXor | IrBinOp::Shl | IrBinOp::Shr => false,
     }
 }
 

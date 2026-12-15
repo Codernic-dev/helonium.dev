@@ -14,8 +14,10 @@ pub(super) fn qstr(s: &str) -> String {
 pub(super) fn binop_str(op: BinOp) -> &'static str {
     match op {
         BinOp::Add => "Add", BinOp::Sub => "Sub", BinOp::Mul => "Mul", BinOp::Div => "Div",
-        BinOp::Rem => "Rem", BinOp::Eq => "Eq", BinOp::Ne => "Ne", BinOp::Lt => "Lt",
-        BinOp::Le => "Le", BinOp::Gt => "Gt", BinOp::Ge => "Ge", BinOp::And => "And", BinOp::Or => "Or",
+        BinOp::Rem => "Rem", BinOp::BitAnd => "BitAnd", BinOp::BitOr => "BitOr",
+        BinOp::BitXor => "BitXor", BinOp::Shl => "Shl", BinOp::Shr => "Shr",
+        BinOp::Eq => "Eq", BinOp::Ne => "Ne", BinOp::Lt => "Lt", BinOp::Le => "Le",
+        BinOp::Gt => "Gt", BinOp::Ge => "Ge", BinOp::And => "And", BinOp::Or => "Or",
     }
 }
 

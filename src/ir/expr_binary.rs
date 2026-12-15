@@ -7,29 +7,16 @@ use super::context::FnLower;
 use super::types::{Inst, IrBinOp, IrFloatOp, IrUnOp, IrVal, LabelId, VReg};
 
 impl<'a> FnLower<'a> {
-    fn emit_short_circuit_fallthrough(
-        &mut self,
-        rhs: ExprId,
-        res_slot: VReg,
-        end_lbl: LabelId,
-    ) {
+    fn emit_short_circuit_fallthrough(&mut self, rhs: ExprId, res_slot: VReg, end_lbl: LabelId) {
         let rval = self.lower_expr(rhs);
         let rreg = self.unwrap_scalar(rval);
-        self.emit(Inst::Store64 {
-            src: rreg,
-            addr: res_slot,
-            offset: 0,
-        });
+        self.emit(Inst::Store64 { src: rreg, addr: res_slot, offset: 0 });
         self.emit(Inst::Jump(end_lbl));
     }
 
     fn load_temp_scalar(&mut self, res_slot: VReg) -> IrVal {
         let dst = self.new_vreg();
-        self.emit(Inst::Load64 {
-            dst,
-            addr: res_slot,
-            offset: 0,
-        });
+        self.emit(Inst::Load64 { dst, addr: res_slot, offset: 0 });
         IrVal::Scalar(dst)
     }
 
@@ -122,7 +109,8 @@ impl<'a> FnLower<'a> {
             BinOp::Sub => IrBinOp::Sub,
             BinOp::Mul => IrBinOp::Mul,
             BinOp::Div => IrBinOp::Div,
-            BinOp::Rem => IrBinOp::Rem,
+            BinOp::Rem => IrBinOp::Rem, BinOp::BitAnd => IrBinOp::BitAnd, BinOp::BitOr => IrBinOp::BitOr,
+            BinOp::BitXor => IrBinOp::BitXor, BinOp::Shl => IrBinOp::Shl, BinOp::Shr => IrBinOp::Shr,
             BinOp::Eq => IrBinOp::Eq,
             BinOp::Ne => IrBinOp::Ne,
             BinOp::Lt => IrBinOp::Lt,
@@ -138,7 +126,10 @@ impl<'a> FnLower<'a> {
             rhs: rreg,
         });
         let lty = self.g.cf.meta(lhs).ty;
-        if matches!(ir_op, IrBinOp::Add | IrBinOp::Sub | IrBinOp::Mul | IrBinOp::Div | IrBinOp::Rem)
+        if matches!(
+            ir_op,
+            IrBinOp::Add | IrBinOp::Sub | IrBinOp::Mul | IrBinOp::Div | IrBinOp::Rem | IrBinOp::Shl | IrBinOp::Shr
+        )
             && matches!(lty, TypeId::I8 | TypeId::U8 | TypeId::I32 | TypeId::U32)
         {
             if let Some(kind) = super::types_compact::ScalarKind::from_type_id(lty) {

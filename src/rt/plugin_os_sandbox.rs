@@ -92,10 +92,8 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     unsafe {
         if prctl(4, 0, 0, 0, 0) != 0 { return Err("prctl(PR_SET_DUMPABLE) failed".into()); }
         if prctl(38, 1, 0, 0, 0) != 0 { return Err("prctl(NO_NEW_PRIVS) failed".into()); }
-        if syscall(linux::SYS_CLOSE_RANGE, 3usize, u32::MAX as usize, 0usize) != 0
-            && std::io::Error::last_os_error().raw_os_error() == Some(38)
-        {
-            for fd in 3..64 { let _ = close(fd); }
+        if syscall(linux::SYS_CLOSE_RANGE, 3usize, u32::MAX as usize, 0usize) != 0 {
+            for fd in 3..1024 { let _ = close(fd); }
         }
         let abi = syscall(linux::SYS_LANDLOCK_CREATE_RULESET, 0usize, 0usize, linux::LANDLOCK_CREATE_RULESET_VERSION);
         if abi >= 1 {
@@ -112,7 +110,9 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         } else if !linux::is_landlock_unsupported(std::io::Error::last_os_error().raw_os_error()) {
             return Err(format!("SandboxError: landlock_create_ruleset(version) failed: {}", std::io::Error::last_os_error()));
         }
-        let _ = prctl(65, 1, 0, 0, 0);
+        if prctl(65, 1, 0, 0, 0) != 0 && !matches!(std::io::Error::last_os_error().raw_os_error(), Some(1 | 22 | 38)) {
+            return Err("SandboxError: prctl(PR_SET_MDWE) failed".into());
+        }
         if prctl(22, 2, std::ptr::addr_of!(prog) as usize, 0, 0) != 0 { return Err("seccomp failed".into()); }
     }
     Ok(())
@@ -143,15 +143,12 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         unsafe { CloseHandle(job); }
         return Err("SandboxError: SetInformationJobObject failed".into());
     }
-    let dyn_code = win::DYNAMIC_CODE_PROHIBIT;
     if unsafe {
         let ok = AssignProcessToJobObject(job, GetCurrentProcess()) != 0;
         if ok {
-            let _ = SetProcessMitigationPolicy(
-                win::PROCESS_DYNAMIC_CODE_POLICY,
-                std::ptr::addr_of!(dyn_code) as usize,
-                std::mem::size_of::<u32>(),
-            );
+            for &(pol, val) in win::WIN_MITIGATION_POLICIES {
+                let _ = SetProcessMitigationPolicy(pol, std::ptr::addr_of!(val) as usize, std::mem::size_of::<u32>());
+            }
         } else {
             CloseHandle(job);
         }
@@ -181,15 +178,17 @@ pub fn run_sandbox_worker_main() -> i32 {
     if !prov_ok {
         return write_worker_reply(0, b"SandboxError: JIT provenance verification failed");
     }
+    let (cap_mask, max_ticks, max_bytes) = (req.cap_mask, req.max_ticks, req.max_bytes);
     let method = String::from_utf8_lossy(&req.body[..req.m_len]).into_owned();
     let input = req.body[req.m_len..req.m_len + req.in_len].to_vec();
     let mapped = match MappedJitModule::map_verified_blob(&req.body[req.m_len + req.in_len..]) {
         Ok(m) => m,
         Err(e) => return write_worker_reply(0, e.as_bytes()),
     };
-    if let Err(e) = apply_kernel_sandbox(req.max_ticks, req.max_bytes) { return write_worker_reply(0, e.as_bytes()); }
+    drop(req);
+    if let Err(e) = apply_kernel_sandbox(max_ticks, max_bytes) { return write_worker_reply(0, e.as_bytes()); }
     let in_h = alloc_bytes_buf(input);
-    let guard = SandboxGuard::enter(req.cap_mask, req.max_ticks, usize::try_from(req.max_bytes).unwrap_or(usize::MAX), method, 0, 0, in_h);
+    let guard = SandboxGuard::enter(cap_mask, max_ticks, usize::try_from(max_bytes).unwrap_or(usize::MAX), method, 0, 0, in_h);
     let _ = mapped.execute();
     let out = guard.finish();
     if let Some(t) = out.trapped { return write_worker_reply(0, t.message().as_bytes()); }

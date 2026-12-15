@@ -19,22 +19,24 @@ pub(super) enum SimdReduceKind {
     AddIv,
     AddExpr { op: IrBinOp, c: ConstOrVReg },
     AddArrI64 { ptr: VReg },
+    XorArrI64 { ptr: VReg },
+}
+
+fn match_acc_binop(tail: &[Inst], val: VReg, iv: VReg, limit: VReg) -> Option<(VReg, IrBinOp)> {
+    let Inst::BinOp { op, dst, lhs, rhs } = *tail.first()? else { return None; };
+    if !matches!(op, IrBinOp::Add | IrBinOp::BitXor) { return None; }
+    let acc = match tail.len() {
+        1 => dst,
+        2 => match tail[1] { Inst::Mov { dst: md, src: ms } if ms == dst => md, _ => return None },
+        _ => return None,
+    };
+    if acc == iv || acc == limit || acc == val { return None; }
+    ((lhs == acc && rhs == val) || (rhs == acc && lhs == val)).then_some((acc, op))
 }
 
 pub(super) fn match_acc_add(tail: &[Inst], val: VReg, iv: VReg, limit: VReg) -> Option<VReg> {
-    let Inst::BinOp { op: IrBinOp::Add, dst, lhs, rhs } = *tail.first()? else { return None; };
-    let acc = match tail.len() {
-        1 => dst,
-        2 => match tail[1] {
-            Inst::Mov { dst: md, src: ms } if ms == dst => md,
-            _ => return None,
-        },
-        _ => return None,
-    };
-    if acc == iv || acc == limit || acc == val {
-        return None;
-    }
-    ((lhs == acc && rhs == val) || (rhs == acc && lhs == val)).then_some(acc)
+    let (acc, op) = match_acc_binop(tail, val, iv, limit)?;
+    (op == IrBinOp::Add).then_some(acc)
 }
 
 fn match_expr_reduce(
@@ -79,16 +81,24 @@ pub(super) fn match_simd_reduce_arm64(
         if idx != iv || ptr == iv || ptr == elem {
             return None;
         }
-        let acc = match_acc_add(&body[1..], elem, iv, limit)?;
+        let (acc, red_op) = match_acc_binop(&body[1..], elem, iv, limit)?;
         if acc == ptr {
             return None;
         }
-        (acc, SimdReduceKind::AddArrI64 { ptr })
+        let k = if red_op == IrBinOp::BitXor {
+            SimdReduceKind::XorArrI64 { ptr }
+        } else {
+            SimdReduceKind::AddArrI64 { ptr }
+        };
+        (acc, k)
     } else {
         match_expr_reduce(body, iv, limit, consts)?
     };
     let iv_hw = allocated_reg(iv)?;
     let Some(VLoc::Reg(acc_hw)) = lookup_vloc(acc) else { return None; };
+    if matches!(kind, SimdReduceKind::XorArrI64 { .. }) && (acc_hw == 9 || acc_hw == 10) {
+        return None;
+    }
     Some((iv_hw, acc_hw as u32, kind))
 }
 
@@ -143,12 +153,16 @@ pub(super) fn emit_arr_preheader_arm64(words: &mut Vec<u32>, vreg_base: u32, ptr
     }
 }
 
-pub(super) fn emit_arr_loop_body_arm64(words: &mut Vec<u32>, iv_hw: u32, ptr_hw: u32) {
+pub(super) fn emit_arr_loop_body_arm64(words: &mut Vec<u32>, iv_hw: u32, ptr_hw: u32, is_xor: bool) {
     words.push(0x8b00_0c00 | (iv_hw << 16) | (ptr_hw << 5) | 11);
     words.push(0xad40_1564);
     words.push(0xad41_1d66);
     for k in 0..4u32 {
-        words.push(enc_add_2d(k, k, k + 4));
+        if is_xor {
+            words.push(super::loop_simd_xor_arm64::enc_eor3_16b(k, k, k + 4));
+        } else {
+            words.push(enc_add_2d(k, k, k + 4));
+        }
     }
     words.push(enc_add_imm12(iv_hw, iv_hw, 8));
 }

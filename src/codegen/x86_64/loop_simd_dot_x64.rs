@@ -5,7 +5,10 @@ use super::fast_emit::{emit_alu_reg_imm32, X64FnOpt};
 use super::fn_prologue::FnCtxX64;
 use super::loop_accum_x64::pick_bound_reg;
 use super::loop_simd_expr_x64::{emit_vmovdqu_sib, match_acc_add};
-use super::loop_simd_x64::{avx2_supported, emit_simd_merge, emit_vpaddq_ymm, emit_vpxor_ymm_zero};
+use super::loop_simd_x64::{
+    avx2_supported, emit_simd_merge, emit_vpaddq_ymm, emit_vpxor_ymm_zero, emit_win64_restore_xmm,
+    emit_win64_save_xmm, resolve_ptr_x64,
+};
 use super::loop_unroll_x64::{
     emit_preheader_bound, emit_scalar_tail, emit_unroll_guard, EmitStateX64, UnrollCand,
 };
@@ -14,7 +17,7 @@ use super::regalloc_x64::lookup_vloc;
 use crate::ir::opt::regalloc::VLoc;
 use crate::ir::{Inst, IrBinOp, IrFunc, ScalarKind, VReg};
 
-fn match_dot_i64(body: &[Inst], iv: VReg, limit: VReg) -> Option<(u8, u8, u8, u8)> {
+fn match_dot_i64(body: &[Inst], iv: VReg, limit: VReg) -> Option<(u8, u8, VReg, VReg)> {
     let Inst::LoadElem { dst: e1, ptr: p1, idx: i1, kind: ScalarKind::I64 } = *body.first()? else {
         return None;
     };
@@ -37,15 +40,14 @@ fn match_dot_i64(body: &[Inst], iv: VReg, limit: VReg) -> Option<(u8, u8, u8, u8
     if acc == p1 || acc == p2 {
         return None;
     }
-    let (Some(VLoc::Reg(iv_hw)), Some(VLoc::Reg(acc_hw)), Some(VLoc::Reg(p1_hw)), Some(VLoc::Reg(p2_hw))) =
-        (lookup_vloc(iv), lookup_vloc(acc), lookup_vloc(p1), lookup_vloc(p2))
+    let (Some(VLoc::Reg(iv_hw)), Some(VLoc::Reg(acc_hw))) = (lookup_vloc(iv), lookup_vloc(acc))
     else {
         return None;
     };
-    if iv_hw == 4 || (p1_hw & 7) == 5 || (p2_hw & 7) == 5 || p1_hw == 4 || p2_hw == 4 {
+    if iv_hw == 4 {
         return None;
     }
-    Some((iv_hw, acc_hw, p1_hw, p2_hw))
+    Some((iv_hw, acc_hw, p1, p2))
 }
 
 fn emit_vpmuludq_ymm(code: &mut Vec<u8>, dst: u8, s1: u8, s2: u8) {
@@ -89,34 +91,31 @@ fn emit_dot_body_x64(code: &mut Vec<u8>, iv_hw: u8, p1_hw: u8, p2_hw: u8) {
 pub(super) fn try_emit_simd_dot_x64(
     f: &IrFunc, cand: &UnrollCand, st: &mut EmitStateX64<'_>, ctx: &FnCtxX64, opt: &X64FnOpt,
 ) -> Option<usize> {
-    if ctx.abi == OsAbi::Windows || !avx2_supported() {
+    if !avx2_supported() { return None; }
+    let body_slice = &f.insts[cand.body_start..cand.iv_step_start];
+    let (iv_hw, acc_hw, p1, p2) = match_dot_i64(body_slice, cand.bounds.iv, cand.bounds.limit)?;
+    let win64 = ctx.abi == OsAbi::Windows;
+    let bound_reg = pick_bound_reg(body_slice, None, win64);
+    if bound_reg.is_none() && !matches!(lookup_vloc(p2), Some(VLoc::Reg(r)) if r != 4 && r != 0) {
         return None;
     }
-    let body_slice = &f.insts[cand.body_start..cand.iv_step_start];
-    let (iv_hw, acc_hw, p1_hw, p2_hw) = match_dot_i64(body_slice, cand.bounds.iv, cand.bounds.limit)?;
-    let bound_reg = pick_bound_reg(body_slice, None, false);
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.code.len();
-    for d in 0..4u8 {
-        emit_vpxor_ymm_zero(st.code, d);
-    }
+    if win64 { emit_win64_save_xmm(st.code, 4); }
+    for d in 0..4u8 { emit_vpxor_ymm_zero(st.code, d); }
+    let p1_hw = resolve_ptr_x64(st.code, ctx.local_stack_bytes, p1, 2);
+    let p2_hw = resolve_ptr_x64(st.code, ctx.local_stack_bytes, p2, 0);
     let adj = if cand.body_lbl.is_some() { 15 } else { 16 };
-    let pre_jo = bound_reg.and_then(|br| {
-        emit_preheader_bound(st.code, ctx.local_stack_bytes, opt, &cand.bounds, br, adj)
-    });
+    let pre_jo = bound_reg.and_then(|br| emit_preheader_bound(st.code, ctx.local_stack_bytes, opt, &cand.bounds, br, adj));
     let simd_hdr_off = st.code.len();
-    let mut guard_disps =
-        emit_unroll_guard(st.code, ctx.local_stack_bytes, opt, &cand.bounds, adj, bound_reg);
-    if let Some(d) = pre_jo {
-        guard_disps.push(d);
-    }
+    let mut guard_disps = emit_unroll_guard(st.code, ctx.local_stack_bytes, opt, &cand.bounds, adj, bound_reg);
+    if let Some(d) = pre_jo { guard_disps.push(d); }
     emit_dot_body_x64(st.code, iv_hw, p1_hw, p2_hw);
     let d_back = emit_jmp_placeholder(st.code);
     st.fixups.push(super::blob::Fixup::Rel32 { disp_pos: d_back, target_off: simd_hdr_off });
     let merge_off = st.code.len();
-    for d in guard_disps {
-        st.fixups.push(super::blob::Fixup::Rel32 { disp_pos: d, target_off: merge_off });
-    }
+    for d in guard_disps { st.fixups.push(super::blob::Fixup::Rel32 { disp_pos: d, target_off: merge_off }); }
     emit_simd_merge(st.code, acc_hw);
+    if win64 { emit_win64_restore_xmm(st.code, 4); }
     let scalar_off = st.code.len();
     emit_scalar_tail(f, cand, scalar_off, st, ctx, opt);
     Some(cand.end_idx)

@@ -41,6 +41,35 @@ fn strip_unreachable_blocks(func: &mut IrFunc) {
     func.insts = kept;
 }
 
+pub(super) fn strip_fallthrough_jumps(func: &mut IrFunc) {
+    let mut refs = std::collections::HashMap::<LabelId, usize>::new();
+    for inst in &func.insts {
+        match *inst {
+            Inst::Jump(l) => *refs.entry(l).or_insert(0) += 1,
+            Inst::Branch { then_lbl, else_lbl, .. } => {
+                *refs.entry(then_lbl).or_insert(0) += 1;
+                *refs.entry(else_lbl).or_insert(0) += 1;
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::with_capacity(func.insts.len());
+    let mut skip_label: Option<LabelId> = None;
+    for i in 0..func.insts.len() {
+        if let Some(sl) = skip_label.take() {
+            if matches!(func.insts[i], Inst::Label(l) if l == sl) { continue; }
+        }
+        if let (Inst::Jump(l1), Some(Inst::Label(l2))) = (&func.insts[i], func.insts.get(i + 1)) {
+            if l1 == l2 && refs.get(l1).copied() == Some(1) {
+                skip_label = Some(*l1);
+                continue;
+            }
+        }
+        out.push(func.insts[i].clone());
+    }
+    func.insts = out;
+}
+
 fn strip_unused_labels(func: &mut IrFunc) {
     let mut used = HashSet::<LabelId>::new();
     for inst in &func.insts {

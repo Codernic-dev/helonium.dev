@@ -5,8 +5,8 @@ use super::fast_emit::{emit_alu_reg_imm32, X64FnOpt};
 use super::fn_prologue::FnCtxX64;
 use super::loop_accum_x64::pick_bound_reg;
 use super::loop_simd_x64::{
-    avx2_supported, emit_vmovq_to_gpr, emit_vmovq_to_xmm, emit_win64_restore_xmm6_9,
-    emit_win64_save_xmm6_9,
+    avx2_supported, emit_vmovq_to_gpr, emit_vmovq_to_xmm, emit_win64_restore_xmm,
+    emit_win64_save_xmm,
 };
 use super::loop_unroll_x64::{
     emit_preheader_bound, emit_scalar_tail, emit_unroll_guard, EmitStateX64, UnrollCand,
@@ -109,7 +109,7 @@ pub(super) fn try_emit_simd_f64_x64(
     };
     let bound_reg = pick_bound_reg(body_slice, None, ctx.abi == OsAbi::Windows);
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.code.len();
-    if ctx.abi == OsAbi::Windows { emit_win64_save_xmm6_9(st.code); }
+    if ctx.abi == OsAbi::Windows { emit_win64_save_xmm(st.code, 4); }
     for d in 0..4u8 { emit_vxorpd_ymm_zero(st.code, d); }
     let adj = if cand.body_lbl.is_some() { 15 } else { 16 };
     let pre_jo = bound_reg.and_then(|br| emit_preheader_bound(st.code, ctx.local_stack_bytes, opt, &cand.bounds, br, adj));
@@ -122,7 +122,7 @@ pub(super) fn try_emit_simd_f64_x64(
     let merge_off = st.code.len();
     for d in guard_disps { st.fixups.push(super::blob::Fixup::Rel32 { disp_pos: d, target_off: merge_off }); }
     emit_f64_simd_merge(st.code, acc_hw);
-    if ctx.abi == OsAbi::Windows { emit_win64_restore_xmm6_9(st.code); }
+    if ctx.abi == OsAbi::Windows { emit_win64_restore_xmm(st.code, 4); }
     let scalar_off = st.code.len();
     emit_scalar_tail(f, cand, scalar_off, st, ctx, opt);
     Some(cand.end_idx)

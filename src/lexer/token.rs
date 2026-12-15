@@ -60,6 +60,7 @@ pub enum Tok {
     AmpAmp,
     Pipe,
     PipePipe,
+    Caret,
     Bang,
 
     Eq,
@@ -72,6 +73,7 @@ pub enum Tok {
     BangEq,
     Lt,
     Le,
+    LtLt,
     Gt,
     Ge,
     Question,
@@ -89,6 +91,7 @@ impl Tok {
             (b'=', b'=') => Some(Tok::EqEq),
             (b'!', b'=') => Some(Tok::BangEq),
             (b'<', b'=') => Some(Tok::Le),
+            (b'<', b'<') => Some(Tok::LtLt),
             (b'>', b'=') => Some(Tok::Ge),
             (b'&', b'&') => Some(Tok::AmpAmp),
             (b'|', b'|') => Some(Tok::PipePipe),
@@ -111,7 +114,7 @@ impl Tok {
             b'#' => Some(Tok::Hash), b'+' => Some(Tok::Plus),
             b'-' => Some(Tok::Minus), b'*' => Some(Tok::Star),
             b'/' => Some(Tok::Slash), b'%' => Some(Tok::Percent),
-            b'&' => Some(Tok::Amp), b'|' => Some(Tok::Pipe), b'!' => Some(Tok::Bang),
+            b'&' => Some(Tok::Amp), b'|' => Some(Tok::Pipe), b'^' => Some(Tok::Caret), b'!' => Some(Tok::Bang),
             b'=' => Some(Tok::Eq), b'<' => Some(Tok::Lt),
             b'>' => Some(Tok::Gt), b'?' => Some(Tok::Question), _ => None,
         }

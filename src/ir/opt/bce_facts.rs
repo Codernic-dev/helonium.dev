@@ -28,11 +28,28 @@ pub(super) fn has_len_clobber(
     })
 }
 
+fn resolve_mov_start(facts: &FuncFacts, insts: &[Inst], mut v: VReg, mut start: usize) -> (VReg, usize) {
+    for _ in 0..6 {
+        if facts.def_counts.get(&v) != Some(&1) || v.0 < facts.param_count { break; }
+        let Some(&pos) = facts.def_pos.get(&v) else { break; };
+        if let Inst::Mov { src, .. } = insts[pos] {
+            v = src;
+            start = start.min(pos);
+        } else {
+            break;
+        }
+    }
+    (v, start)
+}
+
 pub(super) fn same_len(
     facts: &FuncFacts, summaries: &FuncSummaries, insts: &[Inst],
     a: VReg, b: VReg, start: usize, end: usize,
 ) -> bool {
     if a == b && !insts[start..end].iter().any(|i| inst_def(i) == Some(a)) { return true; }
+    let (ra, s1) = resolve_mov_start(facts, insts, a, start);
+    let (rb, s2) = resolve_mov_start(facts, insts, b, s1);
+    if ra == rb && !insts[s2..end].iter().any(|i| inst_def(i) == Some(ra)) { return true; }
     let Some(&oa) = facts.len_origins.get(&a) else { return false; };
     facts.len_origins.get(&b) == Some(&oa) && !has_len_clobber(facts, summaries, insts, oa, start, end)
 }

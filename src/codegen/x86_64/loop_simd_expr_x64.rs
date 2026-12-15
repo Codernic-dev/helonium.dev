@@ -21,10 +21,12 @@ pub(super) enum SimdReduceKind {
     AddIv,
     AddExpr { op: IrBinOp, c: ConstOrVReg },
     AddArrI64 { ptr: VReg },
+    XorArrI64 { ptr: VReg },
 }
 
-pub(super) fn match_acc_add(tail: &[Inst], val: VReg, iv: VReg, limit: VReg) -> Option<VReg> {
-    let Inst::BinOp { op: IrBinOp::Add, dst, lhs, rhs } = *tail.first()? else { return None; };
+fn match_acc_binop(tail: &[Inst], val: VReg, iv: VReg, limit: VReg) -> Option<(VReg, IrBinOp)> {
+    let Inst::BinOp { op, dst, lhs, rhs } = *tail.first()? else { return None; };
+    if !matches!(op, IrBinOp::Add | IrBinOp::BitXor) { return None; }
     let acc = match tail.len() {
         1 => dst,
         2 => match tail[1] {
@@ -36,7 +38,12 @@ pub(super) fn match_acc_add(tail: &[Inst], val: VReg, iv: VReg, limit: VReg) -> 
     if acc == iv || acc == limit || acc == val {
         return None;
     }
-    ((lhs == acc && rhs == val) || (rhs == acc && lhs == val)).then_some(acc)
+    ((lhs == acc && rhs == val) || (rhs == acc && lhs == val)).then_some((acc, op))
+}
+
+pub(super) fn match_acc_add(tail: &[Inst], val: VReg, iv: VReg, limit: VReg) -> Option<VReg> {
+    let (acc, op) = match_acc_binop(tail, val, iv, limit)?;
+    (op == IrBinOp::Add).then_some(acc)
 }
 
 fn match_expr_reduce(
@@ -81,11 +88,16 @@ pub(super) fn match_simd_reduce_x64(
         if idx != iv || ptr == iv || ptr == elem {
             return None;
         }
-        let acc = match_acc_add(&body[1..], elem, iv, limit)?;
+        let (acc, red_op) = match_acc_binop(&body[1..], elem, iv, limit)?;
         if acc == ptr {
             return None;
         }
-        (acc, SimdReduceKind::AddArrI64 { ptr })
+        let k = if red_op == IrBinOp::BitXor {
+            SimdReduceKind::XorArrI64 { ptr }
+        } else {
+            SimdReduceKind::AddArrI64 { ptr }
+        };
+        (acc, k)
     } else {
         match_expr_reduce(body, iv, limit, consts)?
     };
@@ -93,6 +105,9 @@ pub(super) fn match_simd_reduce_x64(
     else {
         return None;
     };
+    if matches!(kind, SimdReduceKind::XorArrI64 { .. }) && acc_hw == 0 {
+        return None;
+    }
     Some((iv_hw, acc_hw, kind))
 }
 
@@ -155,21 +170,26 @@ pub(super) fn emit_arr_preheader_x64(code: &mut Vec<u8>, stack: u32, ptr: VReg) 
 
 pub(super) fn emit_vmovdqu_sib(code: &mut Vec<u8>, dst_ymm: u8, base: u8, iv_hw: u8, disp: u8) {
     let b1 = 0x80 | (u8::from(iv_hw < 8) << 6) | (u8::from(base < 8) << 5) | 0x01;
-    let mod_bits = if disp == 0 { 0x00 } else { 0x40 };
+    let need_disp = disp != 0 || (base & 7) == 5;
+    let mod_bits = if need_disp { 0x40 } else { 0x00 };
     let modrm = mod_bits | ((dst_ymm & 7) << 3) | 0x04;
     let sib = 0xc0 | ((iv_hw & 7) << 3) | (base & 7);
     code.extend_from_slice(&[0xc4, b1, 0x7e, 0x6f, modrm, sib]);
-    if disp != 0 {
+    if need_disp {
         code.push(disp);
     }
 }
 
-pub(super) fn emit_arr_loop_body_x64(code: &mut Vec<u8>, iv_hw: u8, base: u8) {
+pub(super) fn emit_arr_loop_body_x64(code: &mut Vec<u8>, iv_hw: u8, base: u8, is_xor: bool) {
     for k in 0..4u8 {
         emit_vmovdqu_sib(code, k + 4, base, iv_hw, k * 32);
     }
     for k in 0..4u8 {
-        emit_vpaddq_ymm(code, k, k, k + 4);
+        if is_xor {
+            super::loop_simd_xor_x64::emit_vpxor_ymm(code, k, k, k + 4);
+        } else {
+            emit_vpaddq_ymm(code, k, k, k + 4);
+        }
     }
     emit_alu_reg_imm32(code, 0, iv_hw, 16);
 }

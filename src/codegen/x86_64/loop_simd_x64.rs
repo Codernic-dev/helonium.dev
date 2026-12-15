@@ -14,6 +14,8 @@ use super::loop_unroll_x64::{
     emit_preheader_bound, emit_scalar_tail, emit_unroll_guard, EmitStateX64, UnrollCand,
 };
 use super::module::OsAbi;
+use super::regalloc_x64::{emit_load_vreg_x64, lookup_vloc};
+use crate::ir::opt::regalloc::VLoc;
 use crate::ir::{IrFunc, VReg};
 
 pub(super) fn avx2_supported() -> bool {
@@ -48,18 +50,30 @@ fn emit_vmovdqu_xmm_rsp(code: &mut Vec<u8>, load: bool, xmm: u8, disp: u8) {
     }
 }
 
-pub(super) fn emit_win64_save_xmm6_9(code: &mut Vec<u8>) {
-    code.extend_from_slice(&[0x48, 0x83, 0xec, 0x40]);
-    for i in 0..4u8 {
+pub(super) fn emit_win64_save_xmm(code: &mut Vec<u8>, count: u8) {
+    debug_assert!(count <= 7);
+    code.extend_from_slice(&[0x48, 0x83, 0xec, count * 16]);
+    for i in 0..count {
         emit_vmovdqu_xmm_rsp(code, false, 6 + i, i * 16);
     }
 }
 
-pub(super) fn emit_win64_restore_xmm6_9(code: &mut Vec<u8>) {
-    for i in 0..4u8 {
+pub(super) fn emit_win64_restore_xmm(code: &mut Vec<u8>, count: u8) {
+    debug_assert!(count <= 7);
+    for i in 0..count {
         emit_vmovdqu_xmm_rsp(code, true, 6 + i, i * 16);
     }
-    code.extend_from_slice(&[0x48, 0x83, 0xc4, 0x40]);
+    code.extend_from_slice(&[0x48, 0x83, 0xc4, count * 16]);
+}
+
+pub(super) fn resolve_ptr_x64(code: &mut Vec<u8>, stack: u32, ptr: VReg, scratch: u8) -> u8 {
+    match lookup_vloc(ptr) {
+        Some(VLoc::Reg(hw)) if hw != 4 => hw,
+        _ => {
+            emit_load_vreg_x64(code, stack, scratch, ptr);
+            scratch
+        }
+    }
 }
 
 pub(super) fn emit_vpxor_ymm_zero(code: &mut Vec<u8>, d: u8) {
@@ -136,6 +150,18 @@ pub(super) fn emit_simd_merge(code: &mut Vec<u8>, acc_hw: u8) {
     code.extend_from_slice(&[0xc5, 0xf8, 0x77]);
 }
 
+fn emit_reduce_preheader_x64(
+    code: &mut Vec<u8>, stack: u32, iv_hw: u8, kind: SimdReduceKind,
+) -> Option<u8> {
+    match kind {
+        SimdReduceKind::AddIv => { emit_simd_preheader(code, iv_hw); None }
+        SimdReduceKind::AddExpr { op, c } => { emit_expr_preheader_x64(code, stack, iv_hw, op, c); None }
+        SimdReduceKind::AddArrI64 { ptr } | SimdReduceKind::XorArrI64 { ptr } => {
+            Some(emit_arr_preheader_x64(code, stack, ptr))
+        }
+    }
+}
+
 pub(super) fn try_emit_simd_reduce_x64(
     f: &IrFunc, cand: &UnrollCand, consts: &HashMap<VReg, i64>,
     st: &mut EmitStateX64<'_>, ctx: &FnCtxX64, opt: &X64FnOpt,
@@ -149,27 +175,24 @@ pub(super) fn try_emit_simd_reduce_x64(
     };
     let bound_reg = pick_bound_reg(body_slice, None, ctx.abi == OsAbi::Windows);
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.code.len();
-    if ctx.abi == OsAbi::Windows { emit_win64_save_xmm6_9(st.code); }
-    let ptr_base = match kind {
-        SimdReduceKind::AddIv => { emit_simd_preheader(st.code, iv_hw); None }
-        SimdReduceKind::AddExpr { op, c } => { emit_expr_preheader_x64(st.code, ctx.local_stack_bytes, iv_hw, op, c); None }
-        SimdReduceKind::AddArrI64 { ptr } => Some(emit_arr_preheader_x64(st.code, ctx.local_stack_bytes, ptr)),
-    };
+    if ctx.abi == OsAbi::Windows { emit_win64_save_xmm(st.code, 4); }
+    let ptr_base = emit_reduce_preheader_x64(st.code, ctx.local_stack_bytes, iv_hw, kind);
     let adj = if cand.body_lbl.is_some() { 15 } else { 16 };
     let pre_jo = bound_reg.and_then(|br| emit_preheader_bound(st.code, ctx.local_stack_bytes, opt, &cand.bounds, br, adj));
     let simd_hdr_off = st.code.len();
     let mut guard_disps = emit_unroll_guard(st.code, ctx.local_stack_bytes, opt, &cand.bounds, adj, bound_reg);
     if let Some(d) = pre_jo { guard_disps.push(d); }
+    let is_xor = matches!(kind, SimdReduceKind::XorArrI64 { .. });
     match ptr_base {
-        Some(base) => emit_arr_loop_body_x64(st.code, iv_hw, base),
+        Some(base) => emit_arr_loop_body_x64(st.code, iv_hw, base, is_xor),
         None => emit_simd_loop_body(st.code, iv_hw),
     }
     let d_back = emit_jmp_placeholder(st.code);
     st.fixups.push(super::blob::Fixup::Rel32 { disp_pos: d_back, target_off: simd_hdr_off });
     let merge_off = st.code.len();
     for d in guard_disps { st.fixups.push(super::blob::Fixup::Rel32 { disp_pos: d, target_off: merge_off }); }
-    emit_simd_merge(st.code, acc_hw);
-    if ctx.abi == OsAbi::Windows { emit_win64_restore_xmm6_9(st.code); }
+    if is_xor { super::loop_simd_xor_x64::emit_xor_merge_x64(st.code, acc_hw); } else { emit_simd_merge(st.code, acc_hw); }
+    if ctx.abi == OsAbi::Windows { emit_win64_restore_xmm(st.code, 4); }
     let scalar_off = st.code.len();
     emit_scalar_tail(f, cand, scalar_off, st, ctx, opt);
     Some(cand.end_idx)

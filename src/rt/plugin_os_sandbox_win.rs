@@ -8,6 +8,19 @@ pub(super) const JOB_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
 pub(super) const JOB_UILIMIT_ALL: u32 = 0x0000_00FF;
 pub(super) const PROCESS_DYNAMIC_CODE_POLICY: i32 = 2;
 pub(super) const DYNAMIC_CODE_PROHIBIT: u32 = 0x0000_0001;
+pub(super) const PROCESS_SYSTEM_CALL_DISABLE_POLICY: i32 = 4;
+pub(super) const DISALLOW_WIN32K_SYSTEM_CALLS: u32 = 0x0000_0001;
+pub(super) const PROCESS_EXTENSION_POINT_DISABLE_POLICY: i32 = 6;
+pub(super) const DISABLE_EXTENSION_POINTS: u32 = 0x0000_0001;
+pub(super) const PROCESS_CHILD_PROCESS_POLICY: i32 = 14;
+pub(super) const NO_CHILD_PROCESS_CREATION: u32 = 0x0000_0001;
+
+pub(super) const WIN_MITIGATION_POLICIES: &[(i32, u32)] = &[
+    (PROCESS_DYNAMIC_CODE_POLICY, DYNAMIC_CODE_PROHIBIT),
+    (PROCESS_SYSTEM_CALL_DISABLE_POLICY, DISALLOW_WIN32K_SYSTEM_CALLS),
+    (PROCESS_EXTENSION_POINT_DISABLE_POLICY, DISABLE_EXTENSION_POINTS),
+    (PROCESS_CHILD_PROCESS_POLICY, NO_CHILD_PROCESS_CREATION),
+];
 
 pub(super) const JOB_LIMIT_FLAGS: u32 = JOB_LIMIT_PROCESS_TIME
     | JOB_LIMIT_ACTIVE_PROCESS
@@ -96,6 +109,10 @@ mod tests {
         assert_eq!(build_win_job_ui_restrictions().ui_restrictions_class, JOB_UILIMIT_ALL);
         assert_eq!(PROCESS_DYNAMIC_CODE_POLICY, 2);
         assert_eq!(DYNAMIC_CODE_PROHIBIT, 1);
+        assert_eq!(WIN_MITIGATION_POLICIES.len(), 4);
+        assert!(WIN_MITIGATION_POLICIES.contains(&(PROCESS_SYSTEM_CALL_DISABLE_POLICY, DISALLOW_WIN32K_SYSTEM_CALLS)));
+        assert!(WIN_MITIGATION_POLICIES.contains(&(PROCESS_EXTENSION_POINT_DISABLE_POLICY, DISABLE_EXTENSION_POINTS)));
+        assert!(WIN_MITIGATION_POLICIES.contains(&(PROCESS_CHILD_PROCESS_POLICY, NO_CHILD_PROCESS_CREATION)));
         let info = build_win_job_extended(1_000_000, 64 * 1024 * 1024);
         assert_eq!(info.basic.ws.active_proc_limit, 1);
         assert_eq!(info.basic.time.per_proc_user_time, 20_000_000);

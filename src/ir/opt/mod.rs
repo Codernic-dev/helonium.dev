@@ -81,6 +81,7 @@ fn post_inline_opt(f: &mut IrFunc, summaries: &FuncSummaries) {
         licm::run_licm_with(f, summaries);
         gvn_iv::run_gvn_iv_with(f, summaries);
     }
+    dead::strip_fallthrough_jumps(f);
     unroll::run_unroll_and_peephole(f);
     iv_elim::eliminate_redundant_ivs(f);
     dse::eliminate_dead_stores_with(f, summaries);

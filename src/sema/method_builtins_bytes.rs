@@ -19,6 +19,8 @@ impl<'a> FnChecker<'a> {
             "as_i8_slice" => (TypeId::I8, false, 1u64),
             "as_i32_slice" => (TypeId::I32, false, 4u64),
             "as_mut_i32_slice" => (TypeId::I32, true, 4u64),
+            "as_i64_slice" => (TypeId::I64, false, 8u64),
+            "as_mut_i64_slice" => (TypeId::I64, true, 8u64),
             "as_f32_slice" => (TypeId::F32, false, 4u64),
             "as_mut_f32_slice" => (TypeId::F32, true, 4u64),
             _ => return None,

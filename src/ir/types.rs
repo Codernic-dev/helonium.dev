@@ -11,7 +11,7 @@ pub struct VReg(pub u32);
 pub struct LabelId(pub u32);
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum IrBinOp { Add, Sub, Mul, Div, Rem, BitXor, Shl, Eq, Ne, Lt, Le, Gt, Ge }
+pub enum IrBinOp { Add, Sub, Mul, Div, Rem, BitAnd, BitOr, BitXor, Shl, Shr, Eq, Ne, Lt, Le, Gt, Ge }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum IrUnOp { Neg, Not }

@@ -80,6 +80,18 @@ pub(super) fn emit_neon_merge(words: &mut Vec<u32>, acc_hw: u32) {
     words.push(enc_add_reg(acc_hw, acc_hw, 9));
 }
 
+fn emit_reduce_preheader(
+    words: &mut Vec<u32>, vreg_base: u32, iv_hw: u32, kind: SimdReduceKind,
+) -> Option<u32> {
+    match kind {
+        SimdReduceKind::AddIv => { emit_neon_preheader(words, iv_hw); None }
+        SimdReduceKind::AddExpr { op, c } => { emit_expr_preheader_arm64(words, vreg_base, iv_hw, op, c); None }
+        SimdReduceKind::AddArrI64 { ptr } | SimdReduceKind::XorArrI64 { ptr } => {
+            Some(emit_arr_preheader_arm64(words, vreg_base, ptr))
+        }
+    }
+}
+
 pub(super) fn try_emit_simd_reduce_arm64(
     f: &IrFunc, cand: &UnrollCand, consts: &HashMap<VReg, i64>,
     st: &mut EmitStateArm64<'_>, vreg_base: u32,
@@ -88,52 +100,28 @@ pub(super) fn try_emit_simd_reduce_arm64(
     let Some((iv_hw, acc_hw, kind)) =
         match_simd_reduce_arm64(body_slice, cand.bounds.iv, cand.bounds.limit, consts)
     else {
-        return super::loop_simd_dot_arm64::try_emit_simd_dot_arm64(
-            f, cand, consts, st, vreg_base,
-        )
-        .or_else(|| {
-            super::loop_simd_xor_arm64::try_emit_simd_xor_arm64(f, cand, consts, st, vreg_base)
-        })
-        .or_else(|| {
-            super::loop_simd_fp_arm64::try_emit_simd_f64_arm64(f, cand, consts, st, vreg_base)
-        });
+        return super::loop_simd_dot_arm64::try_emit_simd_dot_arm64(f, cand, consts, st, vreg_base)
+            .or_else(|| super::loop_simd_xor_arm64::try_emit_simd_xor_arm64(f, cand, consts, st, vreg_base))
+            .or_else(|| super::loop_simd_fp_arm64::try_emit_simd_f64_arm64(f, cand, consts, st, vreg_base));
     };
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.words.len() * 4;
-    let ptr_hw = match kind {
-        SimdReduceKind::AddIv => {
-            emit_neon_preheader(st.words, iv_hw);
-            None
-        }
-        SimdReduceKind::AddExpr { op, c } => {
-            emit_expr_preheader_arm64(st.words, vreg_base, iv_hw, op, c);
-            None
-        }
-        SimdReduceKind::AddArrI64 { ptr } => {
-            Some(emit_arr_preheader_arm64(st.words, vreg_base, ptr))
-        }
-    };
+    let is_xor = matches!(kind, SimdReduceKind::XorArrI64 { .. });
+    let ptr_hw = emit_reduce_preheader(st.words, vreg_base, iv_hw, kind);
     let adj = if cand.body_lbl.is_some() { 7 } else { 8 };
     let bound_reg = Some(17u32);
-    let pre_vs = bound_reg.and_then(|br| {
-        emit_preheader_bound_arm64(st.words, vreg_base, consts, &cand.bounds, br, adj)
-    });
+    let pre_vs = bound_reg.and_then(|br| emit_preheader_bound_arm64(st.words, vreg_base, consts, &cand.bounds, br, adj));
     let simd_hdr_off = st.words.len() * 4;
-    let mut guard_idxs =
-        emit_unroll_guard_arm64(st.words, vreg_base, consts, &cand.bounds, adj, bound_reg);
-    if let Some(d) = pre_vs {
-        guard_idxs.push(d);
-    }
+    let mut guard_idxs = emit_unroll_guard_arm64(st.words, vreg_base, consts, &cand.bounds, adj, bound_reg);
+    if let Some(d) = pre_vs { guard_idxs.push(d); }
     match ptr_hw {
-        Some(base) => emit_arr_loop_body_arm64(st.words, iv_hw, base),
+        Some(base) => emit_arr_loop_body_arm64(st.words, iv_hw, base, is_xor),
         None => emit_neon_loop_body(st.words, iv_hw),
     }
     let b_back = emit_b_placeholder(st.words);
     st.fixups.push(FixupKind::Branch26 { inst_idx: b_back, target_byte_off: simd_hdr_off });
     let merge_off = st.words.len() * 4;
-    for inst_idx in guard_idxs {
-        st.fixups.push(FixupKind::Branch26 { inst_idx, target_byte_off: merge_off });
-    }
-    emit_neon_merge(st.words, acc_hw);
+    for inst_idx in guard_idxs { st.fixups.push(FixupKind::Branch26 { inst_idx, target_byte_off: merge_off }); }
+    if is_xor { super::loop_simd_xor_arm64::emit_neon_xor_merge(st.words, acc_hw); } else { emit_neon_merge(st.words, acc_hw); }
     let scalar_off = st.words.len() * 4;
     emit_scalar_tail_arm64(f, cand, scalar_off, st, vreg_base);
     Some(cand.end_idx)

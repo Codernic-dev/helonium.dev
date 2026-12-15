@@ -144,5 +144,9 @@ fn simd_xor_reduce_x64_and_arm64_qemu_parity() {
     }
     let m_win = make_xor_ir(0, 32, false, IrBinOp::BitXor, 0x55, 0);
     let win_bytes = compile_x64(&m_win, OsAbi::Windows);
-    assert!(!win_bytes.windows(3).any(|w| w == [0xc5, 0xf8, 0x77]), "Windows ABI must skip AVX2");
+    if cfg!(target_arch = "x86_64") && std::arch::is_x86_feature_detected!("avx2") {
+        assert!(win_bytes.windows(4).any(|w| w == [0x48, 0x83, 0xec, 0x60]), "Win64 missing sub rsp, 96");
+        assert!(win_bytes.windows(4).any(|w| w == [0x48, 0x83, 0xc4, 0x60]), "Win64 missing add rsp, 96");
+        assert!(win_bytes.windows(3).any(|w| w == [0xc5, 0xf8, 0x77]), "Win64 missing vzeroupper");
+    }
 }

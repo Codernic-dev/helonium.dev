@@ -56,7 +56,9 @@ pub fn write_type_ref(id: TypeRefId, ast: &Ast, interner: &Interner, out: &mut S
 fn binop_str(op: &BinOp) -> &'static str {
     match op {
         BinOp::Add => " + ", BinOp::Sub => " - ", BinOp::Mul => " * ", BinOp::Div => " / ",
-        BinOp::Rem => " % ", BinOp::Eq => " == ", BinOp::Ne => " != ", BinOp::Lt => " < ",
+        BinOp::Rem => " % ", BinOp::BitAnd => " & ", BinOp::BitOr => " | ",
+        BinOp::BitXor => " ^ ", BinOp::Shl => " << ", BinOp::Shr => " >> ",
+        BinOp::Eq => " == ", BinOp::Ne => " != ", BinOp::Lt => " < ",
         BinOp::Le => " <= ", BinOp::Gt => " > ", BinOp::Ge => " >= ", BinOp::And => " && ",
         BinOp::Or => " || ",
     }

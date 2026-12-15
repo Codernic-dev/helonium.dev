@@ -49,7 +49,7 @@ fn key_single_def(k: &GvnKey, defs: &[u32]) -> bool {
 
 pub fn canon_bin_key(op: IrBinOp, lhs: VReg, rhs: VReg) -> GvnKey {
     match op {
-        IrBinOp::Add | IrBinOp::Mul | IrBinOp::Eq | IrBinOp::Ne => {
+        IrBinOp::Add | IrBinOp::Mul | IrBinOp::BitAnd | IrBinOp::BitOr | IrBinOp::BitXor | IrBinOp::Eq | IrBinOp::Ne => {
             if lhs.0 <= rhs.0 { GvnKey::Bin(op as u8, lhs, rhs) } else { GvnKey::Bin(op as u8, rhs, lhs) }
         }
         IrBinOp::Gt => GvnKey::Bin(IrBinOp::Lt as u8, rhs, lhs),

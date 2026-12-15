@@ -37,9 +37,10 @@ pub fn format_simple_expr(project: &LoadedProject, eid: ExprId) -> String {
         Expr::Binary { op, lhs, rhs } => {
             let s = match op {
                 BinOp::Add => "+", BinOp::Sub => "-", BinOp::Mul => "*", BinOp::Div => "/",
-                BinOp::Rem => "%", BinOp::Eq => "==", BinOp::Ne => "!=", BinOp::Lt => "<",
-                BinOp::Le => "<=", BinOp::Gt => ">", BinOp::Ge => ">=", BinOp::And => "&&",
-                BinOp::Or => "||",
+                BinOp::Rem => "%", BinOp::BitAnd => "&", BinOp::BitOr => "|", BinOp::BitXor => "^",
+                BinOp::Shl => "<<", BinOp::Shr => ">>", BinOp::Eq => "==", BinOp::Ne => "!=",
+                BinOp::Lt => "<", BinOp::Le => "<=", BinOp::Gt => ">", BinOp::Ge => ">=",
+                BinOp::And => "&&", BinOp::Or => "||",
             };
             format!("{} {s} {}", format_simple_expr(project, *lhs), format_simple_expr(project, *rhs))
         }
