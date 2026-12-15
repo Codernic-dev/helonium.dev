@@ -110,6 +110,11 @@ pub fn compile_terminal_inst(
             }
             emit_restore_callee_x64(code);
         }
+        crate::ir::Inst::RetPair { v0, v1 } => {
+            emit_load_vreg_x64(code, local_stack_bytes, 0, *v0);
+            emit_load_vreg_x64(code, local_stack_bytes, 2, *v1);
+            emit_restore_callee_x64(code);
+        }
         _ => {}
     }
 }

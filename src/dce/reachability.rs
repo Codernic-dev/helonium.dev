@@ -35,7 +35,7 @@ pub(super) fn find_reachable_indices(ir: &IrModule, extra_roots: &[FuncId]) -> V
     while let Some(idx) = q.pop_front() {
         for inst in &ir.funcs[idx].insts {
             match inst {
-                Inst::Call { func, .. } | Inst::Spawn { func, .. } | Inst::LoadFuncAddr { func, .. } => {
+                Inst::Call { func, .. } | Inst::CallPair { func, .. } | Inst::Spawn { func, .. } | Inst::LoadFuncAddr { func, .. } => {
                     enqueue_func(&id_map, *func, &mut q, &mut reachable);
                 }
                 _ => {}
@@ -48,7 +48,7 @@ pub(super) fn find_reachable_indices(ir: &IrModule, extra_roots: &[FuncId]) -> V
 fn remap_inst_calls(insts: &mut [Inst], id_map: &HashMap<FuncId, FuncId>) {
     for inst in insts {
         match inst {
-            Inst::Call { func, .. } | Inst::Spawn { func, .. } | Inst::LoadFuncAddr { func, .. } => {
+            Inst::Call { func, .. } | Inst::CallPair { func, .. } | Inst::Spawn { func, .. } | Inst::LoadFuncAddr { func, .. } => {
                 if let Some(&nid) = id_map.get(func) {
                     *func = nid;
                 }

@@ -97,7 +97,7 @@ fn mark_escaped_inst(
             }
         }
         Inst::LoadElem { .. } | Inst::StoreElem { .. } => mark_escaped_elem(inst, stack_regs, dyn_regs, escaped),
-        Inst::Call { func, ref args, .. } => {
+        Inst::Call { func, ref args, .. } | Inst::CallPair { func, ref args, .. } => {
             for (i, a) in args.iter().enumerate() {
                 if let Some(r) = stack_root_of(*a, stack_regs, dyn_regs) {
                     if !call_arg_is_nocapture(func, i, summaries) { escaped.insert(r); }

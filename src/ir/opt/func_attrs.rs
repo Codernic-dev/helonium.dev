@@ -86,7 +86,7 @@ fn record_inst_effect(inst: &Inst, alias: &StackAliasInfo, eff: &mut LocalEffect
                 eff.reads_non_local = true;
             }
         }
-        Inst::Call { func: callee, .. } => eff.callees.push(callee),
+        Inst::Call { func: callee, .. } | Inst::CallPair { func: callee, .. } => eff.callees.push(callee),
         Inst::SimdOp { .. } => {
             eff.reads_non_local = true;
             if mutates_memory(inst) {
@@ -111,7 +111,7 @@ fn scan_local_effects(func: &IrFunc) -> LocalEffects {
     let global_defs = count_global_defs(&func.insts);
     let alias = build_stack_alias_info(&func.insts, &global_defs);
     let (local_nocap, local_ro, param_calls) = scan_param_uses(func);
-    let has_ret_val = func.insts.iter().any(|i| matches!(i, Inst::Ret { val: Some(_) }));
+    let has_ret_val = func.insts.iter().any(|i| matches!(i, Inst::Ret { val: Some(_) } | Inst::RetPair { .. }));
     let mut eff = LocalEffects {
         writes_non_local: false,
         reads_non_local: false,

@@ -13,6 +13,8 @@ pub mod inst_mem;
 pub mod inst_simd;
 pub mod inst_simd_ternary;
 pub mod inst_simd_ternary_4r;
+pub mod loop_accum_arm64;
+pub mod loop_unroll_arm64;
 pub mod module;
 pub mod registers;
 

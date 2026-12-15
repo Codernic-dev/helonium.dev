@@ -41,6 +41,18 @@ pub fn emit_call_inst(
     }
 }
 
+pub fn emit_call_pair_inst(
+    words: &mut Vec<u32>,
+    vreg_base: u32,
+    fixups: &mut Vec<FixupKind>,
+    dsts: (VReg, VReg),
+    func: FuncId,
+    args: &[VReg],
+) {
+    emit_call_inst(words, vreg_base, fixups, Some(dsts.0), func, args);
+    emit_store_vreg(words, vreg_base, dsts.1, 1);
+}
+
 pub fn emit_rt_call_inst(
     words: &mut Vec<u32>, vreg_base: u32, fixups: &mut Vec<FixupKind>, rt_disp_off: usize,
     op: u32, args: &[VReg], ret_slots: u32, dst: Option<VReg>,

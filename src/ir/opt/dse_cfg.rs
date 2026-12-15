@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::cfg::{inst_def, BasicBlock};
+use super::cfg::{inst_defs, BasicBlock};
 use super::func_attrs::{call_is_pure, FuncSummaries};
 use super::licm_mem::FuncMemInfo;
 use super::stack_alias::{call_passes_stack_root, canon_stack_addr, ptrs_may_alias};
@@ -132,20 +132,24 @@ fn step_backward(
                 }
             }
         }
-        Inst::Ret { .. } | Inst::Exit { .. } => state.words.copy_from_slice(&table.stack_mask.words),
-        Inst::Call { func, .. } if call_is_pure(func, summaries) => {
-            if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, &table.locs, d); }
+        Inst::Ret { .. } | Inst::RetPair { .. } | Inst::Exit { .. } => state.words.copy_from_slice(&table.stack_mask.words),
+        Inst::Call { func, .. } | Inst::CallPair { func, .. } if call_is_pure(func, summaries) => {
+            for d in inst_defs(inst).into_iter().flatten() { kill_ptr_vreg(state, &table.locs, d); }
         }
         Inst::Call { ref args, dst, .. } => kill_call_locs(state, table, args, dst, mem),
+        Inst::CallPair { ref args, dst0, dst1, .. } => {
+            kill_call_locs(state, table, args, Some(dst0), mem);
+            kill_ptr_vreg(state, &table.locs, dst1);
+        }
         Inst::LoadElem { dst, ptr, .. } => kill_elem_read_locs(state, table, ptr, dst, mem),
         Inst::StoreElem { .. } => {}
         Inst::CallIndirect { .. } | Inst::RtCall { .. }
         | Inst::Spawn { .. } | Inst::SimdOp { .. } | Inst::PrintInt { .. }
         | Inst::PrintBool { .. } | Inst::PrintStr { .. } => {
             state.intersect_from(&table.stack_mask);
-            if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, &table.locs, d); }
+            for d in inst_defs(inst).into_iter().flatten() { kill_ptr_vreg(state, &table.locs, d); }
         }
-        _ => if let Some(d) = inst_def(inst) { kill_ptr_vreg(state, &table.locs, d); },
+        _ => for d in inst_defs(inst).into_iter().flatten() { kill_ptr_vreg(state, &table.locs, d); },
     }
     false
 }

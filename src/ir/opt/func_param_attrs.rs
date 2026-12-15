@@ -49,6 +49,9 @@ pub(super) fn scan_param_uses(func: &IrFunc) -> (u64, u64, Vec<(FuncId, usize, u
                 local_ro &= !orig_mask(&origin, ptr);
             }
             Inst::Ret { val: Some(v) } => local_nocap &= !orig_mask(&origin, v),
+            Inst::RetPair { v0, v1 } => {
+                local_nocap &= !orig_mask(&origin, v0) & !orig_mask(&origin, v1);
+            }
             Inst::SimdOp { ref args, .. } if mutates_memory(inst) => {
                 for &a in args { local_ro &= !orig_mask(&origin, a); }
             }
@@ -57,7 +60,7 @@ pub(super) fn scan_param_uses(func: &IrFunc) -> (u64, u64, Vec<(FuncId, usize, u
                 push_uses(inst, &mut uses);
                 for &u in &uses { local_nocap &= !orig_mask(&origin, u); }
             }
-            Inst::Call { func: callee, ref args, .. } => {
+            Inst::Call { func: callee, ref args, .. } | Inst::CallPair { func: callee, ref args, .. } => {
                 for (j, &arg) in args.iter().enumerate() {
                     let m = orig_mask(&origin, arg);
                     if m != 0 { param_calls.push((callee, j, m)); }

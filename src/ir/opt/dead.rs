@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::cfg::{build_blocks, inst_def, push_uses};
+use super::cfg::{build_blocks, inst_defs, push_uses};
 use super::func_attrs::{call_is_pure, FuncSummaries};
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId};
 use std::collections::HashSet;
@@ -60,7 +60,7 @@ fn max_vreg_bound(func: &IrFunc) -> usize {
     let mut max_v = func.vreg_count as usize + 1;
     let mut uses = Vec::new();
     for inst in &func.insts {
-        if let Some(d) = inst_def(inst) {
+        for d in inst_defs(inst).into_iter().flatten() {
             max_v = max_v.max(d.0 as usize + 1);
         }
         uses.clear();
@@ -73,7 +73,8 @@ fn max_vreg_bound(func: &IrFunc) -> usize {
 }
 
 fn is_pure_with(inst: &Inst, summaries: &FuncSummaries) -> bool {
-    is_pure_inst(inst) || matches!(inst, Inst::Call { func, .. } if call_is_pure(*func, summaries))
+    is_pure_inst(inst)
+        || matches!(inst, Inst::Call { func, .. } | Inst::CallPair { func, .. } if call_is_pure(*func, summaries))
 }
 
 fn mark_live_vregs(func: &IrFunc, max_v: usize, summaries: &FuncSummaries) -> Vec<bool> {
@@ -82,8 +83,9 @@ fn mark_live_vregs(func: &IrFunc, max_v: usize, summaries: &FuncSummaries) -> Ve
     let mut work = Vec::new();
     let mut uses = Vec::new();
     for (idx, inst) in func.insts.iter().enumerate() {
-        if is_pure_with(inst, summaries) && inst_def(inst).is_some() {
-            if let Some(d) = inst_def(inst) { def_insts[d.0 as usize].push(idx); }
+        let defs = inst_defs(inst);
+        if is_pure_with(inst, summaries) && defs[0].is_some() {
+            for d in defs.into_iter().flatten() { def_insts[d.0 as usize].push(idx); }
             continue;
         }
         uses.clear();
@@ -117,5 +119,9 @@ pub fn eliminate_dead_insts_with(func: &mut IrFunc, summaries: &FuncSummaries) {
     strip_unused_labels(func);
     let max_v = max_vreg_bound(func);
     let live = mark_live_vregs(func, max_v, summaries);
-    func.insts.retain(|inst| !is_pure_with(inst, summaries) || inst_def(inst).is_none_or(|d| live[d.0 as usize]));
+    func.insts.retain(|inst| {
+        !is_pure_with(inst, summaries)
+            || inst_defs(inst)[0].is_none()
+            || inst_defs(inst).into_iter().flatten().any(|d| live[d.0 as usize])
+    });
 }

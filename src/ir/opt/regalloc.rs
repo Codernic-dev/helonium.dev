@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::cfg::{build_blocks, compute_liveness, inst_def, push_uses};
+use super::cfg::{build_blocks, compute_liveness, inst_defs, push_uses};
 use crate::ir::{Inst, IrFunc};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -33,7 +33,7 @@ fn extend(bounds: &mut [(usize, usize)], v: u32, pos: usize) {
 
 fn collect_call_barriers(insts: &[Inst]) -> Vec<(usize, bool)> {
     insts.iter().enumerate().filter_map(|(i, ins)| match ins {
-        Inst::Call { .. } | Inst::CallIndirect { .. } => Some((i, false)),
+        Inst::Call { .. } | Inst::CallPair { .. } | Inst::CallIndirect { .. } => Some((i, false)),
         Inst::RtCall { .. } | Inst::Spawn { .. } | Inst::SimdOp { .. }
         | Inst::PrintInt { .. } | Inst::PrintBool { .. } | Inst::PrintStr { .. } => Some((i, true)),
         _ => None,
@@ -60,7 +60,7 @@ fn build_intervals(func: &IrFunc, skip_vregs: &[bool]) -> Vec<LiveInterval> {
         for &v in &lout[bi] { extend(&mut bounds, v, blk.end.saturating_sub(1)); }
         for (offset, inst) in func.insts[blk.start..blk.end].iter().enumerate() {
             let ip = blk.start + offset;
-            if let Some(d) = inst_def(inst) { extend(&mut bounds, d.0, ip); }
+            for d in inst_defs(inst).into_iter().flatten() { extend(&mut bounds, d.0, ip); }
             uses.clear();
             push_uses(inst, &mut uses);
             for u in &uses { extend(&mut bounds, u.0, ip); }

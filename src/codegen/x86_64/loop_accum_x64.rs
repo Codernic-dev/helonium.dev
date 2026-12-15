@@ -1,12 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::HashMap;
+
 use super::fast_emit::{emit_alu_reg_imm32, emit_alu_reg_reg, emit_lea_disp32, emit_mov_imm_x64, X64FnOpt};
 use super::fn_prologue::FnCtxX64;
 use super::loop_unroll_x64::{emit_straight_inst_x64, EmitStateX64};
 use super::regalloc_x64::{free_caller_regs_x64, lookup_vloc, swap_vloc_x64};
 use crate::ir::opt::cfg::{inst_def, push_uses};
 use crate::ir::opt::regalloc::VLoc;
-use crate::ir::{Inst, IrBinOp, VReg};
+use crate::ir::{Inst, IrBinOp, IrFunc, VReg};
+
+pub fn collect_single_def_consts(f: &IrFunc) -> HashMap<VReg, i64> {
+    let mut defs = vec![0u32; f.vreg_count as usize];
+    for ins in &f.insts {
+        if let Some(d) = inst_def(ins) { if let Some(c) = defs.get_mut(d.0 as usize) { *c += 1; } }
+    }
+    let mut out = HashMap::new();
+    for ins in &f.insts {
+        if let Inst::ConstInt { dst, val } = *ins {
+            if defs.get(dst.0 as usize) == Some(&1) { out.insert(dst, val); }
+        }
+    }
+    out
+}
+
+pub fn is_straight_inst(ins: &Inst) -> bool {
+    matches!(ins, Inst::ConstInt { .. } | Inst::StackAddr { .. } | Inst::Load64 { .. } | Inst::Store64 { .. }
+        | Inst::Mov { .. } | Inst::BinOp { .. } | Inst::UnOp { .. } | Inst::FloatBinOp { .. }
+        | Inst::FloatUnOp { .. } | Inst::Float32BinOp { .. } | Inst::FloatCast { .. }
+        | Inst::IntCast { .. } | Inst::LoadElem { .. } | Inst::StoreElem { .. } | Inst::SimdOp { .. })
+}
 
 pub struct AccumPlan {
     pub acc: VReg,
@@ -75,6 +98,12 @@ pub fn build_accum_plan(body: &[Inst], iv: VReg, limit: VReg, abi_windows: bool)
     };
     if lane_count == 1 && iv_hw.is_none() { return None; }
     Some(AccumPlan { acc, op, lanes, lane_count, iv_hw, iv_tmp: 2 })
+}
+
+pub fn pick_bound_reg(body: &[Inst], plan: Option<&AccumPlan>, abi_windows: bool) -> Option<u8> {
+    if body.iter().any(|ins| matches!(ins, Inst::SimdOp { .. })) { return None; }
+    let used_lanes: &[u8] = plan.map_or(&[], |p| &p.lanes[1..p.lane_count]);
+    free_caller_regs_x64(abi_windows).into_iter().find(|r| !used_lanes.contains(r))
 }
 
 pub fn emit_accum_init(code: &mut Vec<u8>, plan: &AccumPlan) {

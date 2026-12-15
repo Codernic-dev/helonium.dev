@@ -26,9 +26,18 @@ impl Drop for Arm64RegAllocGuard {
     }
 }
 
-fn lookup_vloc(v: VReg) -> Option<VLoc> {
+pub fn lookup_vloc(v: VReg) -> Option<VLoc> {
     ARM64_REGALLOC.with(|c| {
         c.borrow().as_ref().and_then(|p| p.locs.get(v.0 as usize).copied())
+    })
+}
+
+pub fn swap_vloc_arm64(v: VReg, new_loc: VLoc) -> Option<VLoc> {
+    ARM64_REGALLOC.with(|c| {
+        let mut borrow = c.borrow_mut();
+        let p = borrow.as_mut()?;
+        let slot = p.locs.get_mut(v.0 as usize)?;
+        Some(std::mem::replace(slot, new_loc))
     })
 }
 
@@ -146,6 +155,12 @@ pub fn compile_terminal_inst(
         }
         crate::ir::Inst::Ret { val } => {
             if let Some(v) = val { emit_load_vreg(words, vreg_base, 0, *v); }
+            emit_restore_callee_regs(words);
+            words.extend_from_slice(&[0x9100_03bf, 0xa8c1_7bfd, 0xd65f_03c0]);
+        }
+        crate::ir::Inst::RetPair { v0, v1 } => {
+            emit_load_vreg(words, vreg_base, 0, *v0);
+            emit_load_vreg(words, vreg_base, 1, *v1);
             emit_restore_callee_regs(words);
             words.extend_from_slice(&[0x9100_03bf, 0xa8c1_7bfd, 0xd65f_03c0]);
         }

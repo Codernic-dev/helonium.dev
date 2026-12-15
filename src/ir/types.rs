@@ -91,6 +91,12 @@ pub enum Inst {
         func: FuncId,
         args: Vec<VReg>,
     },
+    CallPair {
+        dst0: VReg,
+        dst1: VReg,
+        func: FuncId,
+        args: Vec<VReg>,
+    },
     CallIndirect { dst: Option<VReg>, fn_ptr: VReg, args: Vec<VReg> },
     LoadFuncAddr { dst: VReg, func: FuncId },
     TrampAddr { dst: VReg },
@@ -126,6 +132,10 @@ pub enum Inst {
     },
     Ret {
         val: Option<VReg>,
+    },
+    RetPair {
+        v0: VReg,
+        v1: VReg,
     },
     SimdOp {
         op: IrSimdOp,

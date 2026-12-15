@@ -93,15 +93,20 @@ fn single_live_field_and_const_tag_promote_to_scalar_ret() {
 fn multi_field_dead_store_elim_and_soundness_guards() {
     let mut callee = non_inlined_pair_callee(1, None);
     let len = callee.insts.len();
-    callee.insts.insert(len - 1, Inst::Store64 { src: VReg(2), addr: VReg(0), offset: 16 });
+    callee.insts.insert(len - 1, Inst::Store64 { src: VReg(3), addr: VReg(0), offset: 16 });
+    callee.insts.insert(len, Inst::Store64 { src: VReg(2), addr: VReg(0), offset: 24 });
+    let mut caller = make_sret_loop_caller(0, FuncId(1), true);
+    caller.local_stack_bytes = 32;
+    caller.insts.insert(13, Inst::Load64 { dst: VReg(7), addr: VReg(1), offset: 16 });
+    caller.insts.insert(14, Inst::BinOp { op: IrBinOp::Add, dst: VReg(6), lhs: VReg(6), rhs: VReg(7) });
     let mut m_dead = IrModule {
-        funcs: vec![make_sret_loop_caller(0, FuncId(1), true), callee],
+        funcs: vec![caller, callee],
         main_func: Some(FuncId(0)), strings: vec![], uses_rt: false,
     };
     optimize_module(&mut m_dead);
-    assert_eq!(m_dead.funcs[1].param_count, 2, "2 live fields must keep sret");
-    let has_off16 = m_dead.funcs[1].insts.iter().any(|i| matches!(i, Inst::Store64 { offset: 16, .. }));
-    assert!(!has_off16, "dead field offset 16 must be eliminated");
+    assert_eq!(m_dead.funcs[1].param_count, 2, "3+ live fields must keep sret");
+    let has_off24 = m_dead.funcs[1].insts.iter().any(|i| matches!(i, Inst::Store64 { offset: 24, .. }));
+    assert!(!has_off24, "dead field offset 24 must be eliminated");
 
     // Soundness: address-taken callee must not be promoted
     let mut caller_addr = make_sret_loop_caller(0, FuncId(1), false);

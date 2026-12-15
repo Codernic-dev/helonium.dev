@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use super::blob::PendingLbl;
 use super::encoding::emit_jmp_placeholder;
 use super::regalloc_x64::{emit_load_vreg_x64, lookup_vloc};
-use crate::ir::opt::cfg::{inst_def, push_uses};
+use crate::ir::opt::cfg::{inst_defs, push_uses};
 use crate::ir::opt::regalloc::VLoc;
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
 
@@ -37,11 +37,11 @@ fn collect_counts(f: &IrFunc) -> (Vec<u32>, Vec<u32>, HashMap<VReg, i64>, bool) 
     let mut uses = Vec::new();
     let mut has_calls = false;
     for ins in &f.insts {
-        if matches!(ins, Inst::Call { .. } | Inst::CallIndirect { .. } | Inst::RtCall { .. }
+        if matches!(ins, Inst::Call { .. } | Inst::CallPair { .. } | Inst::CallIndirect { .. } | Inst::RtCall { .. }
             | Inst::Spawn { .. } | Inst::PrintInt { .. } | Inst::PrintBool { .. } | Inst::PrintStr { .. }) {
             has_calls = true;
         }
-        if let Some(d) = inst_def(ins) {
+        for d in inst_defs(ins).into_iter().flatten() {
             if let Some(c) = def_counts.get_mut(d.0 as usize) { *c += 1; }
         }
         uses.clear();

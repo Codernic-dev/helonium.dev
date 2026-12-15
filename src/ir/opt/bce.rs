@@ -71,7 +71,7 @@ fn body_preserves_index(insts: &[Inst], start: usize, trap_pos: usize, loop_end:
     for inst in &insts[start..trap_pos] {
         if let Inst::Label(l) = *inst { early_lbls.insert(l); }
         if inst_def(inst) == Some(idx_var) { return false; }
-        if matches!(inst, Inst::Call { .. } | Inst::CallIndirect { .. } | Inst::RtCall { .. } | Inst::Spawn { .. }) {
+        if matches!(inst, Inst::Call { .. } | Inst::CallPair { .. } | Inst::CallIndirect { .. } | Inst::RtCall { .. } | Inst::Spawn { .. }) {
             return false;
         }
     }

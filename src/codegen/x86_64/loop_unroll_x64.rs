@@ -9,7 +9,11 @@ use super::fast_emit::{
     resolve_reg_or_load, X64FnOpt,
 };
 use super::fn_prologue::FnCtxX64;
-use super::loop_accum_x64::{build_accum_plan, emit_accum_init, emit_accum_merge, emit_unrolled_body_x64};
+pub use super::loop_accum_x64::collect_single_def_consts;
+use super::loop_accum_x64::{
+    build_accum_plan, emit_accum_init, emit_accum_merge, emit_unrolled_body_x64, is_straight_inst,
+    pick_bound_reg,
+};
 use super::module::OsAbi;
 use super::regalloc_x64::emit_load_vreg_x64;
 use crate::ir::opt::cfg::inst_def;
@@ -46,27 +50,6 @@ pub fn emit_straight_inst_x64(
         || super::inst_fp::compile_fp_inst(inst, code, ctx.local_stack_bytes)
         || super::inst_compact::compile_compact_inst(inst, code, ctx.local_stack_bytes)
         || super::inst_simd::compile_simd_inst(inst, code, ctx.local_stack_bytes)
-}
-
-pub fn collect_single_def_consts(f: &IrFunc) -> HashMap<VReg, i64> {
-    let mut defs = vec![0u32; f.vreg_count as usize];
-    for ins in &f.insts {
-        if let Some(d) = inst_def(ins) { if let Some(c) = defs.get_mut(d.0 as usize) { *c += 1; } }
-    }
-    let mut out = HashMap::new();
-    for ins in &f.insts {
-        if let Inst::ConstInt { dst, val } = *ins {
-            if defs.get(dst.0 as usize) == Some(&1) { out.insert(dst, val); }
-        }
-    }
-    out
-}
-
-fn is_straight_inst(ins: &Inst) -> bool {
-    matches!(ins, Inst::ConstInt { .. } | Inst::StackAddr { .. } | Inst::Load64 { .. } | Inst::Store64 { .. }
-        | Inst::Mov { .. } | Inst::BinOp { .. } | Inst::UnOp { .. } | Inst::FloatBinOp { .. }
-        | Inst::FloatUnOp { .. } | Inst::Float32BinOp { .. } | Inst::FloatCast { .. }
-        | Inst::IntCast { .. } | Inst::LoadElem { .. } | Inst::StoreElem { .. } | Inst::SimdOp { .. })
 }
 
 fn match_iv_step(ins: &Inst, consts: &HashMap<VReg, i64>) -> Option<VReg> {
@@ -130,28 +113,40 @@ fn match_bottom_tested(f: &IrFunc, idx: usize, opt: &X64FnOpt, consts: &HashMap<
     })
 }
 
+fn emit_preheader_bound(
+    code: &mut Vec<u8>, stack: u32, opt: &X64FnOpt, b: &LoopBounds, br: u8, adj: i64,
+) -> Option<usize> {
+    if let Some(&c) = opt.elided_consts.get(&b.limit) {
+        if c.checked_sub(adj).and_then(|v| i32::try_from(v).ok()).is_some() { return None; }
+        emit_mov_imm_x64(code, br, c);
+    } else {
+        emit_load_vreg_x64(code, stack, br, b.limit);
+    }
+    emit_alu_reg_imm32(code, 5, br, adj as i32);
+    code.extend_from_slice(&[0x0f, 0x80, 0, 0, 0, 0]);
+    Some(code.len() - 4)
+}
+
 fn emit_unroll_guard(
-    code: &mut Vec<u8>, stack: u32, opt: &X64FnOpt, b: &LoopBounds, adj: i64,
+    code: &mut Vec<u8>, stack: u32, opt: &X64FnOpt, b: &LoopBounds, adj: i64, bound_reg: Option<u8>,
 ) -> Vec<usize> {
     let jcc_exit = if b.cmp_op == IrBinOp::Lt { 0x8d } else { 0x8f };
-    if let Some(&c) = opt.elided_consts.get(&b.limit) {
-        if let Some(b32) = c.checked_sub(adj).and_then(|v| i32::try_from(v).ok()) {
-            let iv_hw = resolve_reg_or_load(code, stack, b.iv, 1);
-            emit_alu_reg_imm32(code, 7, iv_hw, b32);
-            code.extend_from_slice(&[0x0f, jcc_exit, 0, 0, 0, 0]);
-            return vec![code.len() - 4];
-        }
-        emit_mov_imm_x64(code, 0, c);
-    } else {
-        emit_load_vreg_x64(code, stack, 0, b.limit);
+    if let Some(b32) = opt.elided_consts.get(&b.limit).and_then(|c| c.checked_sub(adj)).and_then(|v| i32::try_from(v).ok()) {
+        let iv_hw = resolve_reg_or_load(code, stack, b.iv, 1);
+        emit_alu_reg_imm32(code, 7, iv_hw, b32);
+        code.extend_from_slice(&[0x0f, jcc_exit, 0, 0, 0, 0]);
+        return vec![code.len() - 4];
     }
-    emit_alu_reg_imm32(code, 5, 0, adj as i32);
-    code.extend_from_slice(&[0x0f, 0x80, 0, 0, 0, 0]);
-    let jo_disp = code.len() - 4;
+    let mut disps = Vec::new();
+    let cmp_reg = bound_reg.unwrap_or_else(|| {
+        if let Some(d) = emit_preheader_bound(code, stack, opt, b, 0, adj) { disps.push(d); }
+        0
+    });
     let iv_hw = resolve_reg_or_load(code, stack, b.iv, 1);
-    emit_alu_reg_reg(code, 0x39, iv_hw, 0);
+    emit_alu_reg_reg(code, 0x39, iv_hw, cmp_reg);
     code.extend_from_slice(&[0x0f, jcc_exit, 0, 0, 0, 0]);
-    vec![jo_disp, code.len() - 4]
+    disps.push(code.len() - 4);
+    disps
 }
 
 fn emit_scalar_tail(
@@ -180,14 +175,16 @@ pub fn try_emit_unrolled_loop_x64(
     st: &mut EmitStateX64<'_>, ctx: &FnCtxX64, opt: &X64FnOpt,
 ) -> Option<usize> {
     let cand = match_top_tested(f, idx, opt, consts).or_else(|| match_bottom_tested(f, idx, opt, consts))?;
-    let accum = build_accum_plan(
-        &f.insts[cand.body_start..cand.iv_step_idx], cand.bounds.iv, cand.bounds.limit, ctx.abi == OsAbi::Windows,
-    );
+    let body_slice = &f.insts[cand.body_start..cand.iv_step_idx];
+    let accum = build_accum_plan(body_slice, cand.bounds.iv, cand.bounds.limit, ctx.abi == OsAbi::Windows);
+    let bound_reg = pick_bound_reg(body_slice, accum.as_ref(), ctx.abi == OsAbi::Windows);
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.code.len();
     if let Some(ref ap) = accum { emit_accum_init(st.code, ap); }
-    let unroll_hdr_off = st.code.len();
     let adj = if cand.body_lbl.is_some() { 3 } else { 4 };
-    let guard_disps = emit_unroll_guard(st.code, ctx.local_stack_bytes, opt, &cand.bounds, adj);
+    let pre_jo = bound_reg.and_then(|br| emit_preheader_bound(st.code, ctx.local_stack_bytes, opt, &cand.bounds, br, adj));
+    let unroll_hdr_off = st.code.len();
+    let mut guard_disps = emit_unroll_guard(st.code, ctx.local_stack_bytes, opt, &cand.bounds, adj, bound_reg);
+    if let Some(d) = pre_jo { guard_disps.push(d); }
     emit_unrolled_body_x64(&f.insts[cand.body_start..=cand.iv_step_idx], cand.bounds.iv, accum.as_ref(), st, ctx, opt);
     let d_back = emit_jmp_placeholder(st.code);
     st.fixups.push(Fixup::Rel32 { disp_pos: d_back, target_off: unroll_hdr_off });

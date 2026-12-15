@@ -84,9 +84,8 @@ fn compile_fn_inst(
         return;
     }
     match inst {
-        Inst::Call { dst, func, args } => {
-            emit_call_inst(code, ctx.local_stack_bytes, fixups, *dst, *func, args);
-        }
+        Inst::Call { dst, func, args } => emit_call_inst(code, ctx.local_stack_bytes, fixups, *dst, *func, args),
+        Inst::CallPair { dst0, dst1, func, args } => super::encoding::emit_call_pair_inst(code, ctx.local_stack_bytes, fixups, (*dst0, *dst1), *func, args),
         Inst::RtCall { op, args, ret_slots, dst } => {
             super::inst_control::emit_rt_call_inst(
                 code, ctx.local_stack_bytes, fixups, ctx.abi == OsAbi::Windows, *op, args, *ret_slots, *dst,

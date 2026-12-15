@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::cfg::{build_blocks, inst_def, mutates_memory, push_uses, rewrite_uses, BasicBlock};
+use super::cfg::{build_blocks, inst_defs, mutates_memory, push_uses, rewrite_uses, BasicBlock};
 use super::dom::build_dom_tree;
 use super::func_attrs::FuncSummaries;
 use super::gvn_reassoc::{fold_bin, fold_cast, fold_identity, reassoc_binop};
@@ -12,14 +12,14 @@ fn count_defs(func: &IrFunc) -> Vec<u32> {
     let mut max_v = func.vreg_count as usize;
     let mut uses = Vec::new();
     for ins in &func.insts {
-        if let Some(d) = inst_def(ins) { max_v = max_v.max(d.0 as usize + 1); }
+        for d in inst_defs(ins).into_iter().flatten() { max_v = max_v.max(d.0 as usize + 1); }
         uses.clear();
         push_uses(ins, &mut uses);
         for u in &uses { max_v = max_v.max(u.0 as usize + 1); }
     }
     let mut defs = vec![0u32; max_v];
     for ins in &func.insts {
-        if let Some(d) = inst_def(ins) { defs[d.0 as usize] += 1; }
+        for d in inst_defs(ins).into_iter().flatten() { defs[d.0 as usize] += 1; }
     }
     defs
 }
@@ -90,19 +90,18 @@ fn update_expr_state(inst: &Inst, st: &mut GvnState) {
 }
 
 fn update_state(inst: &Inst, st: &mut GvnState, alias: &StackAliasInfo, summaries: &FuncSummaries) {
-    let d_opt = inst_def(inst);
     if mutates_memory(inst) {
         if let Inst::Store64 { src, addr, offset } = *inst {
             let (base, off) = st.resolve_addr(addr, offset);
             st.kill_aliasing_mem(base, off, alias);
             st.mem.insert((base, off), src);
-        } else if let Inst::Call { func, ref args, .. } = *inst {
+        } else if let Inst::Call { func, ref args, .. } | Inst::CallPair { func, ref args, .. } = *inst {
             st.kill_call_mem(func, args, alias, summaries);
         } else {
             st.kill_opaque_mem(alias);
         }
     }
-    if let Some(d) = d_opt { st.kill_vreg(d); }
+    for d in inst_defs(inst).into_iter().flatten() { st.kill_vreg(d); }
     update_expr_state(inst, st);
     if !matches!(inst, Inst::ConstInt { .. } | Inst::Mov { .. } | Inst::Load64 { .. }) {
         if let Some((d, k)) = gvn_key(inst) { st.cse.entry(k).or_insert(d); }

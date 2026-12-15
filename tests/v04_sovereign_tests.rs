@@ -116,6 +116,7 @@ fn v04_hermetic_three_tier_test_pyramid_oracles() {
 
 #[test]
 fn v04_argon_security_capabilities_and_ockham_engine() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src1 = "fn main() { let _ = ockham::compress(\"hello\"); }\n";
     let e1 = to_diags(check_source_with_opts(src1, &[], 0x1F));
     assert!(e1.iter().any(|d| d.code == "E0610"));

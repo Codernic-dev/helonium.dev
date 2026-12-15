@@ -90,6 +90,18 @@ pub fn emit_call_inst(
     }
 }
 
+pub fn emit_call_pair_inst(
+    code: &mut Vec<u8>,
+    local_stack_bytes: u32,
+    fixups: &mut Vec<super::blob::Fixup>,
+    dsts: (crate::ir::VReg, crate::ir::VReg),
+    func: crate::ir::FuncId,
+    args: &[crate::ir::VReg],
+) {
+    emit_call_inst(code, local_stack_bytes, fixups, Some(dsts.0), func, args);
+    super::regalloc_x64::emit_store_vreg_x64(code, local_stack_bytes, dsts.1, 2);
+}
+
 pub fn emit_call_indirect_inst(
     code: &mut Vec<u8>,
     local_stack_bytes: u32,

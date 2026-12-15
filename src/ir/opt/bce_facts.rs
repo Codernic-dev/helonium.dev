@@ -22,7 +22,7 @@ pub(super) fn has_len_clobber(
             LenOrigin::Slot(slot) => facts.slot_addrs.get(&slot).is_some_and(|s| s.contains(&addr)),
             LenOrigin::Param(_) => !facts.slot_addrs.values().any(|s| s.contains(&addr)),
         },
-        Inst::Call { func, .. } => call_writes_mem(func, summaries),
+        Inst::Call { func, .. } | Inst::CallPair { func, .. } => call_writes_mem(func, summaries),
         Inst::CallIndirect { .. } | Inst::RtCall { .. } | Inst::Spawn { .. } => true,
         _ => false,
     })

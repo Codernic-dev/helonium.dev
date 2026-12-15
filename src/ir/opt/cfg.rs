@@ -5,25 +5,22 @@ use std::collections::{HashMap, HashSet};
 
 pub fn inst_def(inst: &Inst) -> Option<VReg> {
     match inst {
-        Inst::ConstInt { dst, .. }
-        | Inst::ConstStrPtr { dst, .. }
-        | Inst::StackAddr { dst, .. }
-        | Inst::Load64 { dst, .. }
-        | Inst::Mov { dst, .. }
-        | Inst::BinOp { dst, .. }
-        | Inst::UnOp { dst, .. }
-        | Inst::FloatBinOp { dst, .. }
-        | Inst::FloatUnOp { dst, .. }
-        | Inst::LoadElem { dst, .. }
-        | Inst::IntCast { dst, .. }
-        | Inst::Float32BinOp { dst, .. }
-        | Inst::FloatCast { dst, .. }
-        | Inst::LoadFuncAddr { dst, .. }
-        | Inst::TrampAddr { dst } => Some(*dst),
-        Inst::Spawn { dst, .. } => Some(*dst),
+        Inst::ConstInt { dst, .. } | Inst::ConstStrPtr { dst, .. } | Inst::StackAddr { dst, .. }
+        | Inst::Load64 { dst, .. } | Inst::Mov { dst, .. } | Inst::BinOp { dst, .. }
+        | Inst::UnOp { dst, .. } | Inst::FloatBinOp { dst, .. } | Inst::FloatUnOp { dst, .. }
+        | Inst::LoadElem { dst, .. } | Inst::IntCast { dst, .. } | Inst::Float32BinOp { dst, .. }
+        | Inst::FloatCast { dst, .. } | Inst::LoadFuncAddr { dst, .. } | Inst::TrampAddr { dst }
+        | Inst::Spawn { dst, .. } => Some(*dst),
         Inst::Call { dst, .. } | Inst::CallIndirect { dst, .. } | Inst::SimdOp { dst, .. } => *dst,
         Inst::RtCall { ret_slots, dst, .. } if *ret_slots == 1 => *dst,
         _ => None,
+    }
+}
+
+pub fn inst_defs(inst: &Inst) -> [Option<VReg>; 2] {
+    match inst {
+        Inst::CallPair { dst0, dst1, .. } => [Some(*dst0), Some(*dst1)],
+        _ => [inst_def(inst), None],
     }
 }
 
@@ -42,7 +39,10 @@ pub fn push_uses(inst: &Inst, out: &mut Vec<VReg>) {
         | Inst::PrintBool { val: code, .. } => out.push(*code),
         Inst::PrintStr { ptr, len, .. } => { out.push(*ptr); out.push(*len); }
         Inst::Ret { val } => { if let Some(v) = val { out.push(*v); } }
-        Inst::Call { args, .. } | Inst::SimdOp { args, .. } => out.extend_from_slice(args),
+        Inst::RetPair { v0, v1 } => { out.push(*v0); out.push(*v1); }
+        Inst::Call { args, .. } | Inst::CallPair { args, .. } | Inst::SimdOp { args, .. } => {
+            out.extend_from_slice(args);
+        }
         Inst::CallIndirect { fn_ptr, args, .. } => { out.push(*fn_ptr); out.extend_from_slice(args); }
         Inst::Spawn { flat_args, .. } => out.extend_from_slice(flat_args),
         Inst::RtCall { args, ret_slots, dst, .. } => {
@@ -69,16 +69,18 @@ pub fn rewrite_uses(inst: &mut Inst, mut map_fn: impl FnMut(VReg) -> VReg) {
         Inst::Exit { code } | Inst::PrintInt { val: code, .. }
         | Inst::PrintBool { val: code, .. } => m(code),
         Inst::PrintStr { ptr, len, .. } => { m(ptr); m(len); }
-        Inst::Ret { val } => { if let Some(v) = val { m(v); } }
-        Inst::Call { args, .. } | Inst::SimdOp { args, .. } => args.iter_mut().for_each(m),
+        Inst::Ret { val: Some(v) } => m(v),
+        Inst::RetPair { v0, v1 } => { m(v0); m(v1); }
+        Inst::Call { args, .. } | Inst::CallPair { args, .. } | Inst::SimdOp { args, .. } => {
+            args.iter_mut().for_each(m);
+        }
         Inst::CallIndirect { fn_ptr, args, .. } => { m(fn_ptr); args.iter_mut().for_each(m); }
         Inst::Spawn { flat_args, .. } => flat_args.iter_mut().for_each(m),
         Inst::RtCall { args, ret_slots, dst, .. } => {
             args.iter_mut().for_each(&mut m);
             if *ret_slots != 1 { if let Some(d) = dst { m(d); } }
         }
-        Inst::ConstInt { .. } | Inst::ConstStrPtr { .. } | Inst::StackAddr { .. }
-        | Inst::LoadFuncAddr { .. } | Inst::TrampAddr { .. } | Inst::Label(_) | Inst::Jump(_) => {}
+        _ => {}
     }
 }
 
@@ -93,9 +95,8 @@ pub fn rewrite_def(inst: &mut Inst, mut map_fn: impl FnMut(VReg) -> VReg) {
             *dst = map_fn(*dst);
         }
         Inst::Call { dst: Some(d), .. } | Inst::CallIndirect { dst: Some(d), .. }
-        | Inst::RtCall { dst: Some(d), .. } => {
-            *d = map_fn(*d);
-        }
+        | Inst::RtCall { dst: Some(d), .. } => { *d = map_fn(*d); }
+        Inst::CallPair { dst0, dst1, .. } => { *dst0 = map_fn(*dst0); *dst1 = map_fn(*dst1); }
         _ => {}
     }
 }
@@ -103,12 +104,8 @@ pub fn rewrite_def(inst: &mut Inst, mut map_fn: impl FnMut(VReg) -> VReg) {
 pub fn mutates_memory(inst: &Inst) -> bool {
     matches!(
         inst,
-        Inst::Store64 { .. }
-            | Inst::StoreElem { .. }
-            | Inst::Call { .. }
-            | Inst::CallIndirect { .. }
-            | Inst::RtCall { .. }
-            | Inst::Spawn { .. }
+        Inst::Store64 { .. } | Inst::StoreElem { .. } | Inst::Call { .. } | Inst::CallPair { .. }
+            | Inst::CallIndirect { .. } | Inst::RtCall { .. } | Inst::Spawn { .. }
             | Inst::SimdOp { op: IrSimdOp::F32Fma | IrSimdOp::TernaryMatVec | IrSimdOp::F64Axpy, .. }
     )
 }
@@ -135,7 +132,7 @@ pub fn build_blocks(insts: &[Inst]) -> Vec<BasicBlock> {
     is_start[0] = true;
     for (i, inst) in insts.iter().enumerate() {
         if matches!(inst, Inst::Label(_)) { is_start[i] = true; }
-        if matches!(inst, Inst::Jump(_) | Inst::Branch { .. } | Inst::Ret { .. } | Inst::Exit { .. })
+        if matches!(inst, Inst::Jump(_) | Inst::Branch { .. } | Inst::Ret { .. } | Inst::RetPair { .. } | Inst::Exit { .. })
             && i + 1 < insts.len() { is_start[i + 1] = true; }
     }
     let starts: Vec<usize> = is_start.iter().enumerate().filter(|(_, &b)| b).map(|(i, _)| i).collect();
@@ -160,7 +157,7 @@ fn link_blocks(blocks: &mut [BasicBlock], insts: &[Inst], lpos: &HashMap<LabelId
                 if let Some(&p) = lpos.get(then_lbl) { blocks[bi].succs.push(i2b[p]); }
                 if let Some(&p) = lpos.get(else_lbl) { let s = i2b[p]; if !blocks[bi].succs.contains(&s) { blocks[bi].succs.push(s); } }
             }
-            Inst::Ret { .. } | Inst::Exit { .. } => {}
+            Inst::Ret { .. } | Inst::RetPair { .. } | Inst::Exit { .. } => {}
             _ if bi + 1 < n => blocks[bi].succs.push(bi + 1),
             _ => {}
         }
@@ -180,7 +177,7 @@ pub fn compute_liveness(func: &IrFunc, blocks: &[BasicBlock]) -> (Vec<HashSet<u3
             uses.clear();
             push_uses(inst, &mut uses);
             for uv in &uses { if !d[bi].contains(&uv.0) { u[bi].insert(uv.0); } }
-            if let Some(dv) = inst_def(inst) { d[bi].insert(dv.0); }
+            for dv in inst_defs(inst).into_iter().flatten() { d[bi].insert(dv.0); }
         }
     }
     let (mut lin, mut lout) = (vec![HashSet::new(); nb], vec![HashSet::new(); nb]);

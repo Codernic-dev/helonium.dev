@@ -40,14 +40,20 @@ fn shift_vregs_drop_param0(f: &mut IrFunc) {
     f.vreg_count = f.vreg_count.saturating_sub(1);
 }
 
-fn promote_callee_to_scalar(f: &mut IrFunc, info: &CalleeSretInfo, single_off: Option<u32>) {
-    let ret_vreg = single_off.map(|_| {
+fn sorted_live_offs(live_offs: &HashSet<u32>) -> Vec<u32> {
+    let mut v: Vec<u32> = live_offs.iter().copied().collect();
+    v.sort_unstable();
+    v
+}
+
+fn promote_callee_to_regs(f: &mut IrFunc, info: &CalleeSretInfo, offs: &[u32]) {
+    let rvs: Vec<VReg> = offs.iter().map(|_| {
         let r = VReg(f.vreg_count);
         f.vreg_count += 1;
         r
-    });
-    let mut out = Vec::with_capacity(f.insts.len() + 1);
-    if let (Some(off), Some(rv)) = (single_off, ret_vreg) {
+    }).collect();
+    let mut out = Vec::with_capacity(f.insts.len() + offs.len());
+    for (&off, &rv) in offs.iter().zip(&rvs) {
         if !is_written_in_entry(&f.insts, off, &info.sret_regs) {
             out.push(Inst::ConstInt { dst: rv, val: 0 });
         }
@@ -56,12 +62,16 @@ fn promote_callee_to_scalar(f: &mut IrFunc, info: &CalleeSretInfo, single_off: O
         match *inst {
             Inst::Store64 { src, addr, offset } if info.sret_regs.contains_key(&addr) => {
                 let eff = info.sret_regs[&addr] + offset as i64;
-                if let (Some(off), Some(rv)) = (single_off, ret_vreg) {
-                    if eff == off as i64 { out.push(Inst::Mov { dst: rv, src }); }
+                if let Some(pos) = offs.iter().position(|&o| eff == o as i64) {
+                    out.push(Inst::Mov { dst: rvs[pos], src });
                 }
             }
             Inst::Mov { dst, .. } | Inst::BinOp { dst, .. } if info.sret_regs.contains_key(&dst) => {}
-            Inst::Ret { val: None } => out.push(Inst::Ret { val: ret_vreg }),
+            Inst::Ret { val: None } => match rvs.as_slice() {
+                [v0, v1] => out.push(Inst::RetPair { v0: *v0, v1: *v1 }),
+                [v0] => out.push(Inst::Ret { val: Some(*v0) }),
+                _ => out.push(Inst::Ret { val: None }),
+            },
             _ => out.push(inst.clone()),
         }
     }
@@ -122,22 +132,31 @@ fn rewrite_const_loads(
 
 fn rewrite_caller_sites(caller: &mut IrFunc, plans: &HashMap<FuncId, CallerPlan>) {
     let has_promoted = caller.insts.iter().any(|i| {
-        matches!(i, Inst::Call { dst: None, func, .. } if plans.get(func).is_some_and(|p| p.live_offs.len() <= 1))
+        matches!(i, Inst::Call { dst: None, func, .. } if plans.get(func).is_some_and(|p| p.live_offs.len() <= 2))
     });
     if !has_promoted { return; }
     let mut out = Vec::with_capacity(caller.insts.len());
     let orig = std::mem::take(&mut caller.insts);
     for inst in orig {
         if let Inst::Call { dst: None, func, mut args } = inst {
-            if let Some(plan) = plans.get(&func).filter(|p| p.live_offs.len() <= 1) {
+            if let Some(plan) = plans.get(&func).filter(|p| p.live_offs.len() <= 2) {
                 let sret_arg = args.remove(0);
-                if let Some(&live_off) = plan.live_offs.iter().next() {
-                    let tmp = VReg(caller.vreg_count);
-                    caller.vreg_count += 1;
-                    out.push(Inst::Call { dst: Some(tmp), func, args });
-                    out.push(Inst::Store64 { src: tmp, addr: sret_arg, offset: live_off as i32 });
-                } else {
-                    out.push(Inst::Call { dst: None, func, args });
+                let offs = sorted_live_offs(&plan.live_offs);
+                match offs.as_slice() {
+                    [off0, off1] => {
+                        let (t0, t1) = (VReg(caller.vreg_count), VReg(caller.vreg_count + 1));
+                        caller.vreg_count += 2;
+                        out.push(Inst::CallPair { dst0: t0, dst1: t1, func, args });
+                        out.push(Inst::Store64 { src: t0, addr: sret_arg, offset: *off0 as i32 });
+                        out.push(Inst::Store64 { src: t1, addr: sret_arg, offset: *off1 as i32 });
+                    }
+                    [off0] => {
+                        let tmp = VReg(caller.vreg_count);
+                        caller.vreg_count += 1;
+                        out.push(Inst::Call { dst: Some(tmp), func, args });
+                        out.push(Inst::Store64 { src: tmp, addr: sret_arg, offset: *off0 as i32 });
+                    }
+                    _ => out.push(Inst::Call { dst: None, func, args }),
                 }
                 continue;
             }
@@ -164,8 +183,9 @@ pub fn run_sret_sroa(ir: &mut IrModule) {
     for f in &mut ir.funcs {
         let Some(plan) = plans.get(&f.id) else { continue; };
         let Some(info) = cands.get(&f.id) else { continue; };
-        if plan.live_offs.len() <= 1 {
-            promote_callee_to_scalar(f, info, plan.live_offs.iter().copied().next());
+        if plan.live_offs.len() <= 2 {
+            let offs = sorted_live_offs(&plan.live_offs);
+            promote_callee_to_regs(f, info, &offs);
         } else {
             eliminate_dead_sret_stores(f, info, &plan.live_offs);
         }

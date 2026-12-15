@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::cfg::{build_blocks, inst_def, BasicBlock};
+use super::cfg::{build_blocks, inst_defs, BasicBlock};
 use super::func_attrs::FuncSummaries;
 use super::licm_mem::{build_func_mem_info_with, FuncMemInfo};
 use super::stack_alias::{
@@ -29,6 +29,7 @@ fn is_opaque_mem_inst(inst: &Inst) -> bool {
     matches!(
         inst,
         Inst::Call { .. }
+            | Inst::CallPair { .. }
             | Inst::CallIndirect { .. }
             | Inst::RtCall { .. }
             | Inst::Spawn { .. }
@@ -55,17 +56,22 @@ fn dse_block_backward(
             Inst::Load64 { dst, addr, offset } => {
                 overwritten.retain(|&(sa, so)| sa != dst && !may_alias(sa, so, addr, offset, mem));
             }
-            Inst::Ret { .. } | Inst::Exit { .. } => overwritten.clear(),
+            Inst::Ret { .. } | Inst::RetPair { .. } | Inst::Exit { .. } => overwritten.clear(),
             Inst::Call { func, ref args, dst } => {
                 overwritten.retain(|&(sa, _)| {
                     Some(sa) != dst && !call_may_access_addr(func, args, sa, &mem.alias, summaries)
                 });
             }
-            _ if is_opaque_mem_inst(&insts[i]) => {
-                let d = inst_def(&insts[i]);
-                overwritten.retain(|&(sa, _)| Some(sa) != d && is_non_escaped(sa, mem));
+            Inst::CallPair { func, ref args, dst0, dst1 } => {
+                overwritten.retain(|&(sa, _)| {
+                    sa != dst0 && sa != dst1 && !call_may_access_addr(func, args, sa, &mem.alias, summaries)
+                });
             }
-            _ => if let Some(d) = inst_def(&insts[i]) { overwritten.retain(|&(sa, _)| sa != d); },
+            _ if is_opaque_mem_inst(&insts[i]) => {
+                let ds = inst_defs(&insts[i]);
+                overwritten.retain(|&(sa, _)| !ds.contains(&Some(sa)) && is_non_escaped(sa, mem));
+            }
+            _ => for d in inst_defs(&insts[i]).into_iter().flatten() { overwritten.retain(|&(sa, _)| sa != d); },
         }
     }
 }
@@ -96,11 +102,17 @@ fn dse_block_forward(
                         && !call_clobbers_addr(func, args, ka, &mem.alias, summaries)
                 });
             }
-            _ if is_opaque_mem_inst(inst) => {
-                let d = inst_def(inst);
-                known.retain(|&(ka, _), &mut v| Some(ka) != d && Some(v) != d && is_non_escaped(ka, mem));
+            Inst::CallPair { func, ref args, dst0, dst1 } => {
+                known.retain(|&(ka, _), &mut v| {
+                    ka != dst0 && ka != dst1 && v != dst0 && v != dst1
+                        && !call_clobbers_addr(func, args, ka, &mem.alias, summaries)
+                });
             }
-            _ => if let Some(d) = inst_def(inst) { known.retain(|&(ka, _), &mut v| ka != d && v != d); },
+            _ if is_opaque_mem_inst(inst) => {
+                let ds = inst_defs(inst);
+                known.retain(|&(ka, _), &mut v| !ds.contains(&Some(ka)) && !ds.contains(&Some(v)) && is_non_escaped(ka, mem));
+            }
+            _ => for d in inst_defs(inst).into_iter().flatten() { known.retain(|&(ka, _), &mut v| ka != d && v != d); },
         }
     }
 }
@@ -113,7 +125,7 @@ pub fn eliminate_dead_stores_with(func: &mut IrFunc, summaries: &FuncSummaries) 
     if func.insts.is_empty() { return; }
     let mut global_defs: HashMap<VReg, usize> = HashMap::new();
     for ins in &func.insts {
-        if let Some(d) = inst_def(ins) { *global_defs.entry(d).or_insert(0) += 1; }
+        for d in inst_defs(ins).into_iter().flatten() { *global_defs.entry(d).or_insert(0) += 1; }
     }
     let mem = build_func_mem_info_with(&func.insts, &global_defs, summaries);
     let blocks = build_blocks(&func.insts);

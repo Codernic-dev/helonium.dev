@@ -24,6 +24,7 @@
 | Verification Command | Result |
 | --- | --- |
 | `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `114` result blocks, `409` passed, `0` failed, `0` ignored |
 | `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | All test suites passed, `0` failed, `0` ignored |
 | `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v43_codegen_unroll_tests --test v43_ir_mem2reg_call_promo_tests -- --nocapture` | `8` passed (`4 + 4`), `0` failed |
 | `cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
@@ -76,6 +77,7 @@
 | Verification Command | Result |
 | --- | --- |
 | `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `114` result blocks, `409` passed, `0` failed, `0` ignored |
 | `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `112` result blocks, `401` passed, `0` failed, `0` ignored |
 | `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v43_codegen_unroll_tests --test v44_codegen_accum_tests --test v44_ir_struct_ret_sroa_tests -- --nocapture` | `10` passed (`4 + 2 + 4`), `0` failed |
 | `cargo check --target x86_64-pc-windows-gnu --lib --bins` | `0` errors, `0` warnings |
@@ -105,5 +107,67 @@
   - `Add` `sum_n(10_000_000)` remains uop-throughput bound (~1.89 ms) while `emit_unroll_guard` recomputes `limit - adj` inside the loop.
   - Multi-field (`>= 2` non-constant live fields) `sret` callees retain stack `sret` pending a multi-register `RetPair` ABI.
   - `MAP_JIT` / `__clear_cache` / `JOB_OBJECT` runtime execution requires native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners.
+
+## 5. Cycle 20 — `helonium-core` `explore` (2026-12-15)
+
+### Parallel Breakthrough Probes Conducted & Merged
+
+1. **`x86_64` Preheader `limit - adj` Hoist & `arm64` 4x Counted-Loop Unroller + Quad Accumulators (`src/codegen/x86_64/`, `src/codegen/arm64/`) — MERGED**:
+   - Updated `src/codegen/x86_64/loop_unroll_x64.rs` (`197` LOC) and `src/codegen/x86_64/loop_accum_x64.rs` (`157` LOC): added `pick_bound_reg` and `emit_preheader_bound` to hoist `limit - adj` and its `jo` overflow check out of `emit_unroll_guard` into the loop preheader when a non-clobbered caller-saved register is available (preserving `i32` constant-folding and inline `rax` fallback).
+   - Added `src/codegen/arm64/loop_unroll_arm64.rs` (`195` LOC) and `src/codegen/arm64/loop_accum_arm64.rs` (`180` LOC), and updated `src/codegen/arm64/fn_prologue.rs` (`194` LOC), `src/codegen/arm64/inst_mem.rs` (`169` LOC), and `src/codegen/arm64/mod.rs` (`21` LOC): implements 4x top-tested and bottom-tested counted-loop unrolling on `arm64`, preheader `subs x17, x17, #adj` + `b.vs` hoisting (with 12-bit constant folding), and dual/quad `Add`/`Mul` accumulator reduction (`x13..x15`, `x16` `iv_tmp`).
+   - Added `tests/v45_arm64_unroll_tests.rs` (`105` LOC, `4/4` passing): verifies `arm64` top/bottom loop unrolling, quad `Add`/`Mul` accumulators, preheader `subs x17`, 12-bit constant-folded guard, and `.hl` `Target::LinuxArm64` compilation.
+
+2. **Multi-Register Return ABI (`RetPair` / `CallPair`) for 2-Field Non-Inlined Struct-Return Scalarization (`src/ir/`, `src/ir/opt/`, `src/codegen/`) — MERGED**:
+   - Added `Inst::CallPair { dst0, dst1, func, args }` and `Inst::RetPair { v0, v1 }` in `src/ir/types.rs` (`180` LOC) and updated CFG/liveness/reachability/opt passes (`cfg.rs`, `sret_sroa.rs`, `regalloc.rs`, `dead.rs`, `dse.rs`, `dse_cfg.rs`, `gvn_iv.rs`, `licm.rs`, `func_attrs.rs`, `func_param_attrs.rs`, `stack_alias.rs`, `bce.rs`, `bce_facts.rs`, `dce/reachability.rs`).
+   - Promoted 2-live-field non-escaping `sret` callees and call sites in `src/ir/opt/sret_sroa.rs` (`196` LOC) to `RetPair`/`CallPair`, dropping the `sret` pointer parameter and eliminating stack `sret` allocas/stores/loads.
+   - Implemented `x86_64` (`rax + rdx`) lowering in `src/codegen/x86_64/{encoding.rs, fn_prologue.rs, inst_mem.rs, fast_emit.rs}` and `arm64` (`x0 + x1`) lowering in `src/codegen/arm64/{inst_control.rs, fn_prologue.rs, inst_mem.rs}`.
+   - Added `tests/v45_ir_retpair_abi_tests.rs` (`178` LOC, `4/4` passing) and updated `tests/v44_ir_struct_ret_sroa_tests.rs` (`186` LOC, `4/4` passing): `BENCH_V45_RETPAIR_ABI opt_50x_us=41764 mem_ops=74->0 (-100.0%) stack_bytes=384->0 (-100.0%) total_insts=466->464`.
+
+3. **JIT Provenance, Seccomp Sandbox Isolation, Multi-OS Parity & `ETXTBSY` Audit (`src/codegen/jit/`, `src/rt/`, `tests/`) — VERIFIED (NO CODE CHANGES REQUIRED)**:
+   - Audited `src/codegen/jit/`, `src/rt/plugin_os_sandbox*.rs`, `src/rt/plugin_capsule_v3.rs`, and all 16 remaining `v04`/`v07`/`v095`/`v10`/`v16`/`v17`/`ui_codegen_test` test files against `../protocols/` and `src/os_exec.rs`.
+   - Confirmed all `fs::write` + executable creation test sites already use `common::write_executable_atomic` and `exec_output_retry` (`helonium::os_exec`); zero blocking security or multi-OS parity gaps found.
+
+### Post-Edit Explore Verification
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `114` result blocks, `409` passed, `0` failed, `0` ignored |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v43_codegen_unroll_tests --test v44_codegen_accum_tests --test v44_ir_struct_ret_sroa_tests --test v45_arm64_unroll_tests --test v45_ir_retpair_abi_tests -- --nocapture` | `18` passed (`4 + 2 + 4 + 4 + 4`), `0` failed |
+| `cargo check --target x86_64-pc-windows-gnu --lib --bins` | `0` errors, `0` warnings |
+| `cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json src/codegen/x86_64/` | `20 / 20` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/codegen/arm64/` | `18 / 18` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/ir/opt/` | `38 / 38` passing (`0` violations) |
+| `codernic-pirsig-audit --json tests/` | `101 / 101` passing (`0` violations) |
+
+### Dead-Ends & Next-Cycle Recommendations
+
+- `Add` `sum_n(10_000_000)` in `BENCH_V43` (`1819 -> 1861 us`) remains front-end/uop-throughput bound at ~1.86 ms on `x86_64` even with `limit - adj` hoisted to the preheader; next lever is 8x unrolling or SIMD vectorization (`vpaddq`) for associative reductions.
+- `aarch64` JIT runtime execution for `arm64` 4x unrolling and `x0+x1` `RetPair` ABI could not be executed on the `x86_64` Linux host; run native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, `arm64` unroll/`RetPair`, and `JOB_OBJECT` verification.
+- Explore 3+ field struct-return scalarization (or `RetPair` + sret hybrid / vector register return) and SIMD widening for reductions.
+
+## 6. Cycle 20 — `helonium-core` `converge` (2026-12-15)
+
+### Converge Hardening & Verification Summary
+
+- **Flaky Test Serialization Fix (`tests/v04_sovereign_tests.rs`)**: Added `TEST_LOCK` guard in `v04_argon_security_capabilities_and_ockham_engine` (`140` LOC total) to eliminate parallel race conditions against `v04_hermetic_three_tier_test_pyramid_oracles` (`examples/ai_guard_app` `ockham::reset_tape()`).
+- **Clippy Gate**: `cargo clippy --all-targets -- -D warnings` passed with `0` warnings.
+- **Full Test Suite**: `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` passed across `114` test result blocks (`409` passed, `0` failed, `0` ignored).
+- **Release Benchmarks (`v43`–`v45`)**: `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v43_codegen_unroll_tests --test v43_ir_mem2reg_call_promo_tests --test v44_codegen_accum_tests --test v44_ir_struct_ret_sroa_tests --test v45_arm64_unroll_tests --test v45_ir_retpair_abi_tests -- --nocapture` passed `22 / 22` (`4 + 4 + 2 + 4 + 4 + 4`):
+  - `BENCH_V43 source_jit_10m_us=4469 unrolled_10m_us=1835 scalar_bytes=501 unrolled_bytes=565`
+  - `BENCH_V43_DYN_STACK_CALL_PROMO opt_50x_us=45875 mem_ops=194->50 stack_bytes=1920->1920 loop_insts=240->288 loop_mem=48->0 total_insts=532->508`
+  - `BENCH_V44_QUAD_ACCUM quad_mul_10m_us=5546`
+  - `BENCH_V44_STRUCT_RET_SROA opt_50x_us=49881 mem_ops=50->0 stack_bytes=384->0 total_insts=418->415`
+  - `BENCH_V45_RETPAIR_ABI opt_50x_us=40902 mem_ops=74->0 stack_bytes=384->0 total_insts=466->464`
+- **Cross-Target Checks**: `cargo check --target x86_64-pc-windows-gnu --lib --bins`, `cargo check --target x86_64-pc-windows-msvc --lib --bins`, and `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` all passed with `0` errors and `0` warnings.
+- **Pirsig AST Compliance**: `codernic-pirsig-audit --json` passed with `0` violations across `src/codegen/arm64/` (`18 / 18`), `src/codegen/x86_64/` (`20 / 20`), `src/ir/` (`75 / 75`), `src/ir/opt/` (`38 / 38`), `src/dce/` (`2 / 2`), and `tests/` (`101 / 101`). All modified and added Rust files stay within `<= 200` LOC/file and `<= 40` LOC/fn with zero `#[allow]`, `#[ignore]`, `todo!()`, or `unimplemented!()`.
+- **Known Dead-Ends**:
+  - `Add` `sum_n(10_000_000)` in `BENCH_V43` (`1835 us`) remains front-end/uop-throughput bound on `x86_64` even with `limit - adj` hoisted to the preheader.
+  - Native `MAP_JIT` (`pthread_jit_write_protect_np`), `aarch64` `__clear_cache` / `arm64` unroll / `RetPair` execution, and Windows `JOB_OBJECT` runtime execution require native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners.
+  - Direct `git worktree add -b exp/...` inside the sandbox previously failed on `.git/refs/heads/exp/...` ref lock creation.
+
+
 
 

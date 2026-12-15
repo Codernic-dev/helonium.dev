@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::cfg::{inst_def, push_uses};
+use super::cfg::{inst_def, inst_defs, push_uses};
 use super::func_attrs::{call_is_pure, FuncSummaries};
 use super::licm_mem::{build_func_mem_info_with, is_hoistable_load, summarize_loop_mem, FuncMemInfo};
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
@@ -60,7 +60,7 @@ fn collect_invariant_indices(
         let mut changed = false;
         let loop_defs: HashSet<VReg> = slice.iter().enumerate()
             .filter(|(idx, _)| !hoisted.contains(idx))
-            .filter_map(|(_, ins)| inst_def(ins))
+            .flat_map(|(_, ins)| inst_defs(ins).into_iter().flatten())
             .collect();
         for (idx, ins) in slice.iter().enumerate() {
             if idx == 0 || hoisted.contains(&idx) { continue; }

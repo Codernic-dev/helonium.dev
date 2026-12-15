@@ -117,9 +117,8 @@ pub fn compile_ctrl_inst(
         return;
     }
     match inst {
-        crate::ir::Inst::Call { dst, func, args } => {
-            super::inst_control::emit_call_inst(words, ctx.vreg_base, fixups, *dst, *func, args);
-        }
+        crate::ir::Inst::Call { dst, func, args } => super::inst_control::emit_call_inst(words, ctx.vreg_base, fixups, *dst, *func, args),
+        crate::ir::Inst::CallPair { dst0, dst1, func, args } => super::inst_control::emit_call_pair_inst(words, ctx.vreg_base, fixups, (*dst0, *dst1), *func, args),
         crate::ir::Inst::RtCall { op, args, ret_slots, dst } => {
             super::inst_control::emit_rt_call_inst(
                 words, ctx.vreg_base, fixups, ctx.rt_disp_off, *op, args, *ret_slots, *dst,
@@ -142,6 +141,40 @@ pub fn compile_ctrl_inst(
     }
 }
 
+fn emit_fn_body_arm64(
+    f: &crate::ir::IrFunc,
+    words: &mut Vec<u32>,
+    fixups: &mut Vec<super::blob::FixupKind>,
+    ctx: &FnCtx,
+) {
+    let (consts, use_counts) = super::loop_accum_arm64::collect_consts_and_uses(f);
+    let mut label_offsets = vec![0usize; f.label_count as usize];
+    let mut pending_lbls: Vec<super::blob::PendingLabelBranch> = Vec::new();
+    let mut i = 0;
+    while i < f.insts.len() {
+        let mut st = super::loop_accum_arm64::EmitStateArm64 {
+            words, fixups, label_offsets: &mut label_offsets, pending_lbls: &mut pending_lbls,
+        };
+        if let Some(next_i) = super::loop_unroll_arm64::try_emit_unrolled_loop_arm64(
+            f, i, &consts, &use_counts, &mut st, ctx.vreg_base,
+        ) {
+            i = next_i;
+            continue;
+        }
+        let inst = &f.insts[i];
+        if !super::loop_accum_arm64::emit_straight_inst_arm64(inst, words, fixups, ctx.vreg_base) {
+            if let crate::ir::Inst::Label(l) = inst { label_offsets[l.0 as usize] = words.len() * 4; }
+            else { compile_ctrl_inst(inst, words, fixups, &mut pending_lbls, ctx); }
+        }
+        i += 1;
+    }
+    for pl in pending_lbls {
+        fixups.push(super::blob::FixupKind::Branch26 {
+            inst_idx: pl.inst_idx, target_byte_off: label_offsets[pl.label_id as usize],
+        });
+    }
+}
+
 pub fn compile_fn(
     f: &crate::ir::IrFunc,
     words: &mut Vec<u32>,
@@ -156,28 +189,6 @@ pub fn compile_fn(
     emit_save_callee_regs(words, &plan.used_callee);
     let _ra_guard = Arm64RegAllocGuard::enter(&plan);
     spill_args(words, f.param_count, vreg_base);
-    let mut label_offsets = vec![0usize; f.label_count as usize];
-    let mut pending_lbls: Vec<super::blob::PendingLabelBranch> = Vec::new();
     let ctx = FnCtx { vreg_base, ..*ctx_base };
-
-    for inst in &f.insts {
-        if !super::inst_alu::compile_alu_inst(inst, words, ctx.vreg_base, fixups)
-            && !super::inst_fp::compile_fp_inst(inst, words, ctx.vreg_base)
-            && !super::inst_compact::compile_compact_inst(inst, words, ctx.vreg_base)
-            && !super::inst_simd::compile_simd_inst(inst, words, ctx.vreg_base)
-        {
-            if let crate::ir::Inst::Label(l) = inst {
-                label_offsets[l.0 as usize] = words.len() * 4;
-            } else {
-                compile_ctrl_inst(inst, words, fixups, &mut pending_lbls, &ctx);
-            }
-        }
-    }
-
-    for pl in pending_lbls {
-        fixups.push(super::blob::FixupKind::Branch26 {
-            inst_idx: pl.inst_idx,
-            target_byte_off: label_offsets[pl.label_id as usize],
-        });
-    }
+    emit_fn_body_arm64(f, words, fixups, &ctx);
 }
