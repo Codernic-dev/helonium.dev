@@ -50,21 +50,21 @@ fn match_dot_i64(body: &[Inst], iv: VReg, limit: VReg) -> Option<(u8, u8, VReg, 
     Some((iv_hw, acc_hw, p1, p2))
 }
 
-fn emit_vpmuludq_ymm(code: &mut Vec<u8>, dst: u8, s1: u8, s2: u8) {
+pub(super) fn emit_vpmuludq_ymm(code: &mut Vec<u8>, dst: u8, s1: u8, s2: u8) {
     let b1 = (u8::from(dst < 8) << 7) | 0x40 | (u8::from(s2 < 8) << 5) | 0x01;
     let b2 = ((!s1 & 0x0f) << 3) | 0x05;
     let modrm = 0xc0 | ((dst & 7) << 3) | (s2 & 7);
     code.extend_from_slice(&[0xc4, b1, b2, 0xf4, modrm]);
 }
 
-fn emit_vpsrlq_ymm_imm(code: &mut Vec<u8>, dst: u8, src: u8, imm: u8) {
+pub(super) fn emit_vpsrlq_ymm_imm(code: &mut Vec<u8>, dst: u8, src: u8, imm: u8) {
     let b1 = 0xc1 | (u8::from(src < 8) << 5);
     let b2 = ((!dst & 0x0f) << 3) | 0x05;
     let modrm = 0xd0 | (src & 7);
     code.extend_from_slice(&[0xc4, b1, b2, 0x73, modrm, imm]);
 }
 
-fn emit_vpsllq_ymm_imm(code: &mut Vec<u8>, dst: u8, src: u8, imm: u8) {
+pub(super) fn emit_vpsllq_ymm_imm(code: &mut Vec<u8>, dst: u8, src: u8, imm: u8) {
     let b1 = 0xc1 | (u8::from(src < 8) << 5);
     let b2 = ((!dst & 0x0f) << 3) | 0x05;
     let modrm = 0xf0 | (src & 7);

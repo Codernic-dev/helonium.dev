@@ -13,7 +13,7 @@ pub use crate::rt::plugin_os_worker::call_plugin_isolated;
 fn apply_rlimits(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
     #[repr(C)]
     struct RLimit { rlim_cur: u64, rlim_max: u64 }
-    extern "C" { fn setrlimit(resource: i32, rlp: *const RLimit) -> i32; }
+    extern "C" { fn setrlimit(resource: i32, rlp: &RLimit) -> i32; }
     #[cfg(target_os = "macos")]
     const RLIMIT_NOFILE: i32 = 8;
     #[cfg(not(target_os = "macos"))]

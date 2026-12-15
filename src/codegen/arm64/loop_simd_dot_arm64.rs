@@ -52,27 +52,27 @@ fn match_dot_i64_arm64(body: &[Inst], iv: VReg, limit: VReg) -> Option<(u32, u32
 }
 
 #[inline]
-fn enc_uzp1_4s(vd: u32, vn: u32, vm: u32) -> u32 {
+pub(super) fn enc_uzp1_4s(vd: u32, vn: u32, vm: u32) -> u32 {
     0x4e80_1800 | (vm << 16) | (vn << 5) | vd
 }
 
 #[inline]
-fn enc_uzp2_4s(vd: u32, vn: u32, vm: u32) -> u32 {
+pub(super) fn enc_uzp2_4s(vd: u32, vn: u32, vm: u32) -> u32 {
     0x4e80_5800 | (vm << 16) | (vn << 5) | vd
 }
 
 #[inline]
-fn enc_umull_2d(vd: u32, vn: u32, vm: u32) -> u32 {
+pub(super) fn enc_umull_2d(vd: u32, vn: u32, vm: u32) -> u32 {
     0x2ea0_c000 | (vm << 16) | (vn << 5) | vd
 }
 
 #[inline]
-fn enc_umlal_2d(vd: u32, vn: u32, vm: u32) -> u32 {
+pub(super) fn enc_umlal_2d(vd: u32, vn: u32, vm: u32) -> u32 {
     0x2ea0_8000 | (vm << 16) | (vn << 5) | vd
 }
 
 #[inline]
-fn enc_shl_2d_32(vd: u32, vn: u32) -> u32 {
+pub(super) fn enc_shl_2d_32(vd: u32, vn: u32) -> u32 {
     0x4f60_5400 | (vn << 5) | vd
 }
 

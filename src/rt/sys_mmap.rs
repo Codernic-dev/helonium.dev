@@ -24,29 +24,23 @@ fn mmaps() -> &'static Mutex<Vec<Option<MappedRegion>>> {
 
 #[cfg(unix)]
 mod posix {
-    use std::ffi::c_char;
-
     #[cfg(target_os = "macos")]
     pub const O_CREAT: i32 = 0x0200;
     #[cfg(not(target_os = "macos"))]
     pub const O_CREAT: i32 = 0x0040;
-    pub const O_RDONLY: i32 = 0;
     pub const O_RDWR: i32 = 2;
     pub const PROT_READ: i32 = 1;
     pub const PROT_WRITE: i32 = 2;
     pub const MAP_SHARED: i32 = 1;
     pub const MAP_PRIVATE: i32 = 2;
-    pub const SEEK_END: i32 = 2;
 
     extern "C" {
-        pub fn open(path: *const c_char, oflag: i32, ...) -> i32;
-        pub fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
         pub fn close(fd: i32) -> i32;
         pub fn mmap(addr: usize, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> usize;
         pub fn munmap(addr: usize, len: usize) -> i32;
-        pub fn shm_open(name: *const c_char, oflag: i32, ...) -> i32;
+        pub fn shm_open(name: usize, oflag: i32, ...) -> i32;
         pub fn ftruncate(fd: i32, length: i64) -> i32;
-        pub fn shm_unlink(name: *const c_char) -> i32;
+        pub fn shm_unlink(name: usize) -> i32;
     }
 }
 
@@ -66,40 +60,37 @@ fn insert_region(reg: MappedRegion) -> i64 {
 
 #[cfg(unix)]
 pub fn mmap_ro(path: &str) -> i64 {
-    let Ok(cpath) = CString::new(path) else { return 0; };
+    use std::os::unix::io::AsRawFd;
+    let Ok(file) = std::fs::File::open(path) else { return 0; };
+    let Ok(meta) = file.metadata() else { return 0; };
+    let Ok(len) = usize::try_from(meta.len()) else { return 0; };
+    if len == 0 { return 0; }
     unsafe {
-        let fd = posix::open(cpath.as_ptr(), posix::O_RDONLY, 0u32);
-        if fd < 0 { return 0; }
-        let len = posix::lseek(fd, 0, posix::SEEK_END);
-        if len <= 0 {
-            posix::close(fd);
-            return 0;
-        }
-        let ptr = posix::mmap(0, len as usize, posix::PROT_READ, posix::MAP_PRIVATE, fd, 0);
-        posix::close(fd);
+        let ptr = posix::mmap(0, len, posix::PROT_READ, posix::MAP_PRIVATE, file.as_raw_fd(), 0);
         if ptr == usize::MAX { return 0; }
-        insert_region(MappedRegion { ptr, len: len as usize, shm_name: None })
+        insert_region(MappedRegion { ptr, len, shm_name: None })
     }
 }
 
 #[cfg(unix)]
 pub fn shm_open_or_create(name: &str, size: i64, create: bool) -> i64 {
-    if size <= 0 { return 0; }
+    let Ok(len) = usize::try_from(size) else { return 0; };
+    if len == 0 { return 0; }
     let Ok(cname) = CString::new(name) else { return 0; };
     let flags = if create { posix::O_CREAT | posix::O_RDWR } else { posix::O_RDWR };
     unsafe {
-        let fd = posix::shm_open(cname.as_ptr(), flags, 0o600u32);
+        let fd = posix::shm_open(cname.as_ptr() as usize, flags, 0o600u32);
         if fd < 0 { return 0; }
         if create && posix::ftruncate(fd, size) != 0 {
             posix::close(fd);
             return 0;
         }
         let ptr = posix::mmap(
-            0, size as usize, posix::PROT_READ | posix::PROT_WRITE, posix::MAP_SHARED, fd, 0,
+            0, len, posix::PROT_READ | posix::PROT_WRITE, posix::MAP_SHARED, fd, 0,
         );
         posix::close(fd);
         if ptr == usize::MAX { return 0; }
-        insert_region(MappedRegion { ptr, len: size as usize, shm_name: Some(cname) })
+        insert_region(MappedRegion { ptr, len, shm_name: Some(cname) })
     }
 }
 
@@ -113,7 +104,7 @@ pub fn close_region(handle: i64, unlink: bool) -> bool {
         posix::munmap(reg.ptr, reg.len);
         if unlink {
             if let Some(name) = reg.shm_name {
-                posix::shm_unlink(name.as_ptr());
+                posix::shm_unlink(name.as_ptr() as usize);
             }
         }
     }

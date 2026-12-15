@@ -100,7 +100,9 @@ fn try_emit_simd_other_arm64(
     super::loop_simd_dot_arm64::try_emit_simd_dot_arm64(f, cand, consts, st, vreg_base)
         .or_else(|| super::loop_simd_xor_arm64::try_emit_simd_xor_arm64(f, cand, consts, st, vreg_base))
         .or_else(|| super::loop_simd_fp_arm64::try_emit_simd_f64_arm64(f, cand, consts, st, vreg_base))
+        .or_else(|| super::loop_simd_f32_arm64::try_emit_simd_f32_arm64(f, cand, consts, st, vreg_base))
         .or_else(|| super::loop_simd_minmax_arm64::try_emit_simd_minmax_arm64(f, cand, consts, st, vreg_base))
+        .or_else(|| super::loop_simd_map_arm64::try_emit_simd_map_arm64(f, cand, consts, st, vreg_base))
 }
 
 pub(super) fn try_emit_simd_reduce_arm64(

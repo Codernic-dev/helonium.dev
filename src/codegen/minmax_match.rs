@@ -9,19 +9,23 @@ pub enum MinMaxOp { Min, Max }
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum MinMaxKind { F64, I64 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum AnyMinMaxKind { F64, F32, I64 }
+
 #[derive(Copy, Clone, Debug)]
 pub struct MinMaxMatch { pub kind: MinMaxKind, pub op: MinMaxOp, pub ptr: VReg, pub acc: VReg }
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum CmpDir { Lt, Le, Gt, Ge }
 
-fn extract_cmp(ins: &Inst, kind: MinMaxKind) -> Option<(CmpDir, VReg, VReg, VReg)> {
+fn extract_cmp(ins: &Inst, kind: AnyMinMaxKind) -> Option<(CmpDir, VReg, VReg, VReg)> {
     match (kind, ins) {
-        (MinMaxKind::I64, &Inst::BinOp { op, dst, lhs, rhs }) => Some((match op {
+        (AnyMinMaxKind::I64, &Inst::BinOp { op, dst, lhs, rhs }) => Some((match op {
             IrBinOp::Lt => CmpDir::Lt, IrBinOp::Le => CmpDir::Le,
             IrBinOp::Gt => CmpDir::Gt, IrBinOp::Ge => CmpDir::Ge, _ => return None,
         }, dst, lhs, rhs)),
-        (MinMaxKind::F64, &Inst::FloatBinOp { op, dst, lhs, rhs }) => Some((match op {
+        (AnyMinMaxKind::F64, &Inst::FloatBinOp { op, dst, lhs, rhs })
+        | (AnyMinMaxKind::F32, &Inst::Float32BinOp { op, dst, lhs, rhs }) => Some((match op {
             IrFloatOp::Lt => CmpDir::Lt, IrFloatOp::Le => CmpDir::Le,
             IrFloatOp::Gt => CmpDir::Gt, IrFloatOp::Ge => CmpDir::Ge, _ => return None,
         }, dst, lhs, rhs)),
@@ -130,43 +134,48 @@ fn verify_minmax_isolation(
     true
 }
 
-fn resolve_minmax_op(kind: MinMaxKind, dir: CmpDir, update_on_then: bool) -> Option<MinMaxOp> {
-    if kind == MinMaxKind::F64 && (!update_on_then || matches!(dir, CmpDir::Le | CmpDir::Ge)) {
-        return None;
-    }
+fn resolve_minmax_op(kind: AnyMinMaxKind, dir: CmpDir, update_on_then: bool) -> Option<MinMaxOp> {
+    if matches!(kind, AnyMinMaxKind::F64 | AnyMinMaxKind::F32) && (!update_on_then || matches!(dir, CmpDir::Le | CmpDir::Ge)) { return None; }
     Some(match (dir, update_on_then) {
         (CmpDir::Lt | CmpDir::Le, true) | (CmpDir::Gt | CmpDir::Ge, false) => MinMaxOp::Min,
         (CmpDir::Gt | CmpDir::Ge, true) | (CmpDir::Lt | CmpDir::Le, false) => MinMaxOp::Max,
     })
 }
 
-pub(crate) fn match_minmax_loop(
+fn match_minmax_core(
     f: &IrFunc, hdr_idx: usize, body_start: usize, iv_step_start: usize, iv: VReg, limit: VReg,
-) -> Option<MinMaxMatch> {
+) -> Option<(AnyMinMaxKind, MinMaxOp, VReg, VReg)> {
     let body = f.insts.get(body_start..iv_step_start)?;
     let Inst::LoadElem { dst: elem, ptr, idx, kind: sk } = *body.first()? else { return None; };
-    let kind = match sk { ScalarKind::F64 => MinMaxKind::F64, ScalarKind::I64 => MinMaxKind::I64, _ => return None };
-    if idx != iv || ptr == iv || ptr == limit || elem == iv || elem == limit || elem == ptr { return None; }
-    let (dead_v, rest) = match body.get(1) {
-        Some(&Inst::Mov { dst, src }) if src == elem => (Some(dst), &body[2..]),
-        _ => (None, &body[1..]),
-    };
+    let kind = match sk { ScalarKind::F64 => AnyMinMaxKind::F64, ScalarKind::F32 => AnyMinMaxKind::F32, ScalarKind::I64 => AnyMinMaxKind::I64, _ => return None };
+    if idx != iv || [iv, limit].contains(&ptr) || [iv, limit, ptr].contains(&elem) { return None; }
+    let (dead_v, rest) = match body.get(1) { Some(&Inst::Mov { dst, src }) if src == elem => (Some(dst), &body[2..]), _ => (None, &body[1..]) };
     let (raw_dir, cond, lhs, rhs) = extract_cmp(rest.first()?, kind)?;
     let (acc, dir) = if lhs == elem { (rhs, raw_dir) } else if rhs == elem { (lhs, flip_dir(raw_dir)) } else { return None; };
     let &Inst::Branch { cond: bc, then_lbl, else_lbl } = rest.get(1)? else { return None; };
     if bc != cond { return None; }
-    let (update_on_then, join_lbl, phi_tmp) = match parse_one_arm(&rest[2..], then_lbl, else_lbl, elem) {
-        Some((arm_acc, uot, jl)) if arm_acc == acc => (uot, jl, None),
-        _ => parse_two_arm(&rest[2..], then_lbl, else_lbl, elem, acc)?,
+    let (uot, join_lbl, phi_tmp) = match parse_one_arm(&rest[2..], then_lbl, else_lbl, elem) {
+        Some((arm_acc, u, jl)) if arm_acc == acc => (u, jl, None), _ => parse_two_arm(&rest[2..], then_lbl, else_lbl, elem, acc)?,
     };
-    if acc == iv || acc == limit || acc == ptr || acc == elem || acc == cond { return None; }
-    if dead_v.is_some_and(|dv| dv == iv || dv == limit || dv == ptr || dv == acc || dv == elem || dv == cond) {
-        return None;
-    }
-    let op = resolve_minmax_op(kind, dir, update_on_then)?;
+    if [iv, limit, ptr, elem, cond].contains(&acc) || dead_v.is_some_and(|dv| [iv, limit, ptr, acc, elem, cond].contains(&dv)) { return None; }
+    let op = resolve_minmax_op(kind, dir, uot)?;
     if !labels_isolated(&f.insts, body_start, iv_step_start, [then_lbl, else_lbl, join_lbl]) { return None; }
-    verify_minmax_isolation(f, hdr_idx, body_start, iv_step_start, [Some(elem), Some(cond), phi_tmp], dead_v)
-        .then_some(MinMaxMatch { kind, op, ptr, acc })
+    verify_minmax_isolation(f, hdr_idx, body_start, iv_step_start, [Some(elem), Some(cond), phi_tmp], dead_v).then_some((kind, op, ptr, acc))
+}
+
+pub(crate) fn match_minmax_loop(
+    f: &IrFunc, hdr_idx: usize, body_start: usize, iv_step_start: usize, iv: VReg, limit: VReg,
+) -> Option<MinMaxMatch> {
+    let (kind, op, ptr, acc) = match_minmax_core(f, hdr_idx, body_start, iv_step_start, iv, limit)?;
+    let kind = match kind { AnyMinMaxKind::F64 => MinMaxKind::F64, AnyMinMaxKind::I64 => MinMaxKind::I64, AnyMinMaxKind::F32 => return None };
+    Some(MinMaxMatch { kind, op, ptr, acc })
+}
+
+pub(crate) fn match_f32_minmax_loop(
+    f: &IrFunc, hdr_idx: usize, body_start: usize, iv_step_start: usize, iv: VReg, limit: VReg,
+) -> Option<(MinMaxOp, VReg, VReg)> {
+    let (kind, op, ptr, acc) = match_minmax_core(f, hdr_idx, body_start, iv_step_start, iv, limit)?;
+    (kind == AnyMinMaxKind::F32).then_some((op, ptr, acc))
 }
 
 pub(crate) fn is_straight_or_minmax(
@@ -179,5 +188,5 @@ pub(crate) fn is_straight_or_minmax(
         | Inst::Float32BinOp { .. } | Inst::FloatCast { .. } | Inst::IntCast { .. }
         | Inst::LoadElem { .. } | Inst::StoreElem { .. } | Inst::SimdOp { .. })
         && inst_def(i) != Some(iv) && inst_def(i) != Some(limit));
-    ok || match_minmax_loop(f, hdr_idx, body_start, iv_step_start, iv, limit).is_some()
+    ok || match_minmax_core(f, hdr_idx, body_start, iv_step_start, iv, limit).is_some()
 }

@@ -28,7 +28,14 @@ unsafe fn write_blob_and_symbols(mem: usize, alloc_size: usize, blob: &[u8]) {
     if alloc_size > blob.len() {
         std::ptr::write_bytes::<u8>((mem + blob.len()) as _, 0xcc, alloc_size - blob.len());
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(target_arch = "aarch64")]
+    {
+        let brk0 = 0xd420_0000u32.to_le_bytes();
+        for off in ((blob.len() + 3) & !3..alloc_size).step_by(4) {
+            if off + 4 <= alloc_size { std::ptr::copy_nonoverlapping(brk0.as_ptr(), (mem + off) as _, 4); }
+        }
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = alloc_size;
     let (rt_ptr, wr_ptr, ex_ptr) = host_symbol_pointers();
     std::ptr::copy_nonoverlapping(rt_ptr.to_le_bytes().as_ptr(), mem as _, 8);
@@ -76,18 +83,11 @@ fn validate_code_offset(blob: &[u8], hdr_off: usize, label: &str, allow_zero: bo
 }
 
 fn validate_blob_header(blob: &[u8], page_align: usize) -> Result<(usize, usize), String> {
-    if blob.starts_with(b"\0asm") {
-        return Err("corrupt hosted native module: WASM bytecode cannot be mapped as native JIT".into());
-    }
-    if blob.starts_with(b"\x7fELF")
-        || blob.starts_with(b"MZ")
-        || blob.starts_with(b"HPLG")
-        || blob.starts_with(b"PK\x03\x04")
-        || blob.starts_with(b"#!")
-        || matches!(blob.get(0..4), Some([0xfe, 0xed, 0xfa, 0xce | 0xcf] | [0xce | 0xcf, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe]))
-    {
-        return Err("corrupt hosted native module: foreign binary format cannot be mapped as native JIT".into());
-    }
+    if blob.starts_with(b"\0asm") { return Err("corrupt hosted native module: WASM bytecode cannot be mapped as native JIT".into()); }
+    if blob.starts_with(b"\x7fELF") || blob.starts_with(b"MZ") || blob.starts_with(b"HPLG") || blob.starts_with(b"PK\x03\x04") || blob.starts_with(b"#!")
+        || matches!(blob.get(0..4), Some([0xfe, 0xed, 0xfa, 0xce | 0xcf]
+            | [0xce | 0xcf, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe | 0xbf] | [0xbe | 0xbf, 0xba, 0xfe, 0xca]))
+    { return Err("corrupt hosted native module: foreign binary format cannot be mapped as native JIT".into()); }
     if blob.len() < JIT_HEADER_BYTES { return Err("corrupt hosted native module (< 40 bytes)".into()); }
     if blob.len() > MAX_JIT_BLOB_BYTES { return Err("corrupt hosted native module: blob exceeds 256 MiB limit".into()); }
     let entry_off = validate_code_offset(blob, 24, "entry", false)?;

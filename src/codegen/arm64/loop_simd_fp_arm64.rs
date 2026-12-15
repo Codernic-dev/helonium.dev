@@ -55,7 +55,7 @@ pub(super) fn enc_ldp_q_post(qt1: u32, qt2: u32, rn: u32, imm16: u32) -> u32 {
 }
 
 #[inline]
-fn enc_fadd_2d(vd: u32, vn: u32, vm: u32) -> u32 {
+pub(super) fn enc_fadd_2d(vd: u32, vn: u32, vm: u32) -> u32 {
     0x4e60_d400 | (vm << 16) | (vn << 5) | vd
 }
 

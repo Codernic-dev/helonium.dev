@@ -99,7 +99,7 @@ pub(super) fn emit_b_placeholder(words: &mut Vec<u32>) -> usize {
     idx
 }
 
-fn emit_b_cond_placeholder(words: &mut Vec<u32>, cond: u32) -> usize {
+pub(super) fn emit_b_cond_placeholder(words: &mut Vec<u32>, cond: u32) -> usize {
     words.push(0x5400_0040 | (cond ^ 1));
     emit_b_placeholder(words)
 }

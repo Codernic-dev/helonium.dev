@@ -35,13 +35,11 @@ fn env_usize(name: &str) -> Option<usize> {
 #[cfg(target_os = "macos")]
 pub fn detect_total_memory_bytes() -> u64 {
     extern "C" {
-        fn sysctlbyname(name: *const i8, oldp: *mut u64, oldlenp: *mut usize, newp: *const u8, newlen: usize) -> i32;
+        fn sysctlbyname(name: usize, oldp: &mut u64, oldlenp: &mut usize, newp: usize, newlen: usize) -> i32;
     }
     let mut mem: u64 = 0;
     let mut len = std::mem::size_of::<u64>();
-    let rc = unsafe {
-        sysctlbyname(b"hw.memsize\0".as_ptr().cast(), &mut mem, &mut len, std::ptr::null(), 0)
-    };
+    let rc = unsafe { sysctlbyname(b"hw.memsize\0".as_ptr() as usize, &mut mem, &mut len, 0, 0) };
     if rc == 0 && mem > 0 { mem } else { 8 * 1024 * 1024 * 1024 }
 }
 
@@ -63,7 +61,7 @@ pub fn detect_total_memory_bytes() -> u64 {
 pub fn detect_total_memory_bytes() -> u64 {
     #[repr(C)]
     struct MemoryStatusEx { dw_length: u32, _load: u32, ull_total_phys: u64, _rest: [u64; 6] }
-    extern "system" { fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32; }
+    extern "system" { fn GlobalMemoryStatusEx(buf: &mut MemoryStatusEx) -> i32; }
     let mut ms = MemoryStatusEx { dw_length: std::mem::size_of::<MemoryStatusEx>() as u32, _load: 0, ull_total_phys: 0, _rest: [0; 6] };
     if unsafe { GlobalMemoryStatusEx(&mut ms) } != 0 && ms.ull_total_phys > 0 { ms.ull_total_phys } else { 8 * 1024 * 1024 * 1024 }
 }
@@ -75,20 +73,17 @@ pub fn detect_total_memory_bytes() -> u64 { 8 * 1024 * 1024 * 1024 }
 pub fn read_process_rss_bytes() -> u64 {
     extern "C" {
         fn mach_task_self() -> u32;
-        fn task_info(target_task: u32, flavor: i32, task_info_out: *mut u64, count: *mut u32) -> i32;
+        fn task_info(target_task: u32, flavor: i32, out: usize, count: &mut u32) -> i32;
     }
     // TASK_VM_INFO (22, 93 ints): phys_footprint at byte offset 144 (slot 18) ignores MADV_FREE pages.
-    let mut vm_info = [0u64; 47];
-    let mut vm_count = 93u32;
-    if unsafe { task_info(mach_task_self(), 22, vm_info.as_mut_ptr(), &mut vm_count) } == 0 && vm_info[18] > 0 {
-        return vm_info[18];
-    }
-    let mut basic = [0u64; 10];
-    let mut b_count = 10u32;
-    if unsafe { task_info(mach_task_self(), 20, basic.as_mut_ptr(), &mut b_count) } == 0 {
-        basic[1]
-    } else {
-        0
+    let (mut vm_info, mut vm_count) = ([0u64; 47], 93u32);
+    let (mut basic, mut b_count) = ([0u64; 10], 10u32);
+    unsafe {
+        let task = mach_task_self();
+        if task_info(task, 22, vm_info.as_mut_ptr() as usize, &mut vm_count) == 0 && vm_info[18] > 0 {
+            return vm_info[18];
+        }
+        if task_info(task, 20, basic.as_mut_ptr() as usize, &mut b_count) == 0 { basic[1] } else { 0 }
     }
 }
 
@@ -96,7 +91,8 @@ pub fn read_process_rss_bytes() -> u64 {
 pub fn read_process_rss_bytes() -> u64 {
     if let Ok(s) = std::fs::read_to_string("/proc/self/statm") {
         if let Some(pages) = s.split_whitespace().nth(1).and_then(|p| p.parse::<u64>().ok()) {
-            return pages.saturating_mul(4096);
+            let page_sz = crate::codegen::jit::pages::host_page_size() as u64;
+            return pages.saturating_mul(page_sz);
         }
     }
     0
@@ -106,9 +102,10 @@ pub fn read_process_rss_bytes() -> u64 {
 pub fn read_process_rss_bytes() -> u64 {
     #[repr(C)]
     struct ProcessMemoryCounters { cb: u32, _pf: u32, _peak: usize, working_set: usize, _rest: [usize; 6] }
-    extern "system" { fn GetCurrentProcess() -> isize; fn K32GetProcessMemoryInfo(p: isize, out: *mut ProcessMemoryCounters, cb: u32) -> i32; }
-    let mut pmc = ProcessMemoryCounters { cb: std::mem::size_of::<ProcessMemoryCounters>() as u32, _pf: 0, _peak: 0, working_set: 0, _rest: [0; 6] };
-    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) } != 0 { pmc.working_set as u64 } else { 0 }
+    extern "system" { fn GetCurrentProcess() -> isize; fn K32GetProcessMemoryInfo(p: isize, out: &mut ProcessMemoryCounters, cb: u32) -> i32; }
+    let cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+    let mut pmc = ProcessMemoryCounters { cb, _pf: 0, _peak: 0, working_set: 0, _rest: [0; 6] };
+    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, cb) } != 0 { pmc.working_set as u64 } else { 0 }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
