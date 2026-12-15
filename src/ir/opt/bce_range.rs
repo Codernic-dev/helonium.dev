@@ -1,44 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::bce_facts::{same_len, FuncFacts};
+use super::bce_facts::{same_len, FuncFacts, LenOrigin};
+use super::bce_ipa::{decompose_offset, is_immutable, record_call_upper_bounds, slice_ub_proves_safe, TrapQuery};
 use super::cfg::BasicBlock;
 use super::dom::DomTree;
+use super::func_attrs::FuncSummaries;
 use crate::ir::{Inst, IrBinOp, IrUnOp, VReg};
 use std::collections::HashMap;
-
-pub(super) fn is_immutable(facts: &FuncFacts, v: VReg) -> bool {
-    let cnt = facts.def_counts.get(&v).copied().unwrap_or(0);
-    if v.0 < facts.param_count { cnt == 0 } else { cnt <= 1 }
-}
-
-pub(super) fn decompose_offset(facts: &FuncFacts, insts: &[Inst], mut v: VReg) -> (VReg, i64, usize) {
-    let (mut off, mut earliest) = (0i64, usize::MAX);
-    for _ in 0..6 {
-        if facts.def_counts.get(&v) != Some(&1) || v.0 < facts.param_count { break; }
-        let Some(&pos) = facts.def_pos.get(&v) else { break; };
-        match insts[pos] {
-            Inst::Mov { src, .. } => { v = src; earliest = earliest.min(pos); }
-            Inst::BinOp { op: IrBinOp::Add, lhs, rhs, .. } => {
-                let Some((b, c)) = facts.consts.get(&rhs).map(|&c| (lhs, c))
-                    .or_else(|| facts.consts.get(&lhs).map(|&c| (rhs, c))) else { break; };
-                let Some(n) = off.checked_add(c) else { break; };
-                v = b; off = n; earliest = earliest.min(pos);
-            }
-            Inst::BinOp { op: IrBinOp::Sub, lhs, rhs, .. } => {
-                let Some(&c) = facts.consts.get(&rhs) else { break; };
-                let Some(n) = off.checked_sub(c) else { break; };
-                v = lhs; off = n; earliest = earliest.min(pos);
-            }
-            _ => break,
-        }
-    }
-    (v, off, earliest)
-}
 
 #[derive(Clone, Default)]
 pub(super) struct DomFacts {
     pub lower_bounds: HashMap<VReg, i64>,
     pub upper_bounds: HashMap<(VReg, VReg), (i64, usize)>,
+    pub slice_upper_bounds: HashMap<(VReg, LenOrigin), (i64, usize)>,
 }
 
 fn is_bool_cmp(facts: &FuncFacts, insts: &[Inst], v: VReg) -> bool {
@@ -51,9 +25,10 @@ fn is_bool_cmp(facts: &FuncFacts, insts: &[Inst], v: VReg) -> bool {
 }
 
 #[derive(Clone, Copy)]
-struct RangeCtx<'a> {
-    facts: &'a FuncFacts,
-    insts: &'a [Inst],
+pub(super) struct RangeCtx<'a> {
+    pub facts: &'a FuncFacts,
+    pub summaries: &'a FuncSummaries,
+    pub insts: &'a [Inst],
 }
 
 fn record_cmp(
@@ -122,11 +97,14 @@ fn apply_cond(
 }
 
 fn walk_dom(
-    b: usize, cur: DomFacts, ctx: RangeCtx<'_>, blocks: &[BasicBlock], dom: &DomTree,
+    b: usize, mut cur: DomFacts, ctx: RangeCtx<'_>, blocks: &[BasicBlock], dom: &DomTree,
     out: &mut [DomFacts],
 ) {
     out[b] = cur.clone();
     if blocks[b].end == 0 { return; }
+    for p in blocks[b].start..blocks[b].end {
+        record_call_upper_bounds(ctx, p, &mut cur);
+    }
     let term_pos = blocks[b].end - 1;
     let branch = match ctx.insts[term_pos] {
         Inst::Branch { cond, then_lbl, else_lbl } if then_lbl != else_lbl => Some((cond, then_lbl, else_lbl)),
@@ -148,44 +126,45 @@ fn walk_dom(
 }
 
 pub(super) fn collect_dom_facts(
-    facts: &FuncFacts, insts: &[Inst], blocks: &[BasicBlock], dom: &DomTree,
+    facts: &FuncFacts, summaries: &FuncSummaries, insts: &[Inst], blocks: &[BasicBlock], dom: &DomTree,
 ) -> Vec<DomFacts> {
     let mut out = vec![DomFacts::default(); blocks.len()];
     if !blocks.is_empty() {
         let mut init = DomFacts::default();
         for &r in &facts.nonneg_regs { init.lower_bounds.insert(r, 0); }
-        walk_dom(0, init, RangeCtx { facts, insts }, blocks, dom, &mut out);
+        walk_dom(0, init, RangeCtx { facts, summaries, insts }, blocks, dom, &mut out);
     }
     out
 }
 
 fn rem_proves_safe(
-    facts: &FuncFacts, insts: &[Inst], df: &DomFacts, base: VReg, len: VReg, trap_pos: usize,
+    ctx: RangeCtx<'_>, df: &DomFacts, base: VReg, len: VReg, trap_pos: usize,
 ) -> bool {
-    if facts.def_counts.get(&base) != Some(&1) { return false; }
-    let Some(&dp) = facts.def_pos.get(&base) else { return false; };
-    let Inst::BinOp { op: IrBinOp::Rem, lhs, rhs, .. } = insts[dp] else { return false; };
+    if ctx.facts.def_counts.get(&base) != Some(&1) { return false; }
+    let Some(&dp) = ctx.facts.def_pos.get(&base) else { return false; };
+    let Inst::BinOp { op: IrBinOp::Rem, lhs, rhs, .. } = ctx.insts[dp] else { return false; };
     let rhs_pos = df.lower_bounds.get(&rhs).is_some_and(|&lb| lb >= 1);
-    rhs_pos && facts.nonneg_regs.contains(&lhs) && dp < trap_pos && same_len(facts, insts, len, rhs, dp, trap_pos)
+    rhs_pos && ctx.facts.nonneg_regs.contains(&lhs) && dp < trap_pos
+        && same_len(ctx.facts, ctx.summaries, ctx.insts, len, rhs, dp, trap_pos)
 }
 
 pub(super) fn dom_proves_safe(
-    facts: &FuncFacts, insts: &[Inst], df: &DomFacts, idx: VReg, len: VReg, trap_pos: usize,
+    ctx: RangeCtx<'_>, df: &DomFacts, idx: VReg, len: VReg, trap_pos: usize,
 ) -> bool {
-    let (base, k, _) = decompose_offset(facts, insts, idx);
-    let nonneg_ok = if let Some(&c) = facts.consts.get(&base) {
+    let (base, k, _) = decompose_offset(ctx.facts, ctx.insts, idx);
+    let nonneg_ok = if let Some(&c) = ctx.facts.consts.get(&base) {
         c.checked_add(k).is_some_and(|v| v >= 0)
     } else {
         df.lower_bounds.get(&base).is_some_and(|&lb| lb.checked_add(k).is_some_and(|v| v >= 0))
     };
     if !nonneg_ok { return false; }
-    if k == 0 && rem_proves_safe(facts, insts, df, base, len, trap_pos) { return true; }
+    if k == 0 && rem_proves_safe(ctx, df, base, len, trap_pos) { return true; }
     for (&(ub_base, ub_len), &(max_off, guard_pos)) in &df.upper_bounds {
         if ub_base != base || k > max_off { continue; }
-        let (s, e) = if guard_pos < trap_pos { (guard_pos, trap_pos) } else { (0, insts.len()) };
-        if same_len(facts, insts, len, ub_len, s, e) {
+        let (s, e) = if guard_pos < trap_pos { (guard_pos, trap_pos) } else { (0, ctx.insts.len()) };
+        if same_len(ctx.facts, ctx.summaries, ctx.insts, len, ub_len, s, e) {
             return true;
         }
     }
-    false
+    slice_ub_proves_safe(ctx, df, TrapQuery { base, off: k, len, trap_pos })
 }

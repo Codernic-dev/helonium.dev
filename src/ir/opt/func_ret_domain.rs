@@ -81,32 +81,77 @@ impl CondExpr {
     }
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SymInfo {
+    pub eq_params: u64,
+    pub eq_slice_len: u64,
+    pub slice_ptr: u64,
+    pub lt_params: u64,
+    pub lt_slice_len: u64,
+}
+
+impl SymInfo {
+    pub fn is_empty(self) -> bool {
+        self.eq_params == 0 && self.eq_slice_len == 0 && self.slice_ptr == 0
+            && self.lt_params == 0 && self.lt_slice_len == 0
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct RetState {
     pub ivs: HashMap<VReg, Iv>,
     pub slots: HashMap<(u32, i64), Iv>,
+    pub syms: HashMap<VReg, SymInfo>,
+    pub slot_syms: HashMap<(u32, i64), SymInfo>,
+    pub param_lo: HashMap<u32, i64>,
+    pub slice_len_lo: HashMap<u32, i64>,
 }
 
 impl RetState {
+    pub fn for_func(func: &IrFunc) -> Self {
+        let mut st = Self::default();
+        for k in 0..(func.param_count as usize).min(64) {
+            let v = VReg(k as u32);
+            if is_slice_param(func, v) {
+                st.syms.insert(v, SymInfo { slice_ptr: 1u64 << k, ..Default::default() });
+                st.slice_len_lo.insert(k as u32, 0);
+            } else {
+                st.syms.insert(v, SymInfo { eq_params: 1u64 << k, ..Default::default() });
+            }
+        }
+        st
+    }
     pub fn get(&self, v: VReg) -> Iv { self.ivs.get(&v).copied().unwrap_or(Iv::TOP) }
+    pub fn sym(&self, v: VReg) -> SymInfo { self.syms.get(&v).copied().unwrap_or_default() }
     pub fn set(&mut self, v: VReg, iv: Iv) {
         if iv.is_top() { self.ivs.remove(&v); } else { self.ivs.insert(v, iv); }
     }
-    pub fn join_from(&mut self, other: &Self, widen: bool) -> bool {
-        let prev = self.clone();
-        self.ivs.retain(|k, v| {
-            let Some(&ov) = other.ivs.get(k) else { return false; };
-            let j = v.join(ov);
-            *v = if widen { j.widen(*v) } else { j };
-            !v.is_top()
-        });
-        self.slots.retain(|k, v| {
-            let Some(&ov) = other.slots.get(k) else { return false; };
-            let j = v.join(ov);
-            *v = if widen { j.widen(*v) } else { j };
-            !v.is_top()
-        });
-        *self != prev
+    pub fn set_sym(&mut self, v: VReg, s: SymInfo) {
+        if s.is_empty() { self.syms.remove(&v); } else { self.syms.insert(v, s); }
+    }
+    pub fn record_lo(&mut self, v: VReg, iv: Iv) {
+        if iv.lo == i64::MIN { return; }
+        let s = self.sym(v);
+        Self::bump_lo(&mut self.param_lo, s.eq_params, iv.lo);
+        Self::bump_lo(&mut self.slice_len_lo, s.eq_slice_len, iv.lo);
+    }
+    fn bump_lo(map: &mut HashMap<u32, i64>, mut mask: u64, lo: i64) {
+        while mask != 0 {
+            let k = mask.trailing_zeros();
+            mask &= mask - 1;
+            let e = map.entry(k).or_insert(i64::MIN);
+            if lo > *e { *e = lo; }
+        }
+    }
+    pub fn eff_lt(&self, v: VReg) -> (u64, u64) {
+        let s = self.sym(v);
+        let (mut lt_p, mut lt_s) = (s.lt_params, s.lt_slice_len);
+        let hi = self.get(v).hi;
+        if hi < i64::MAX {
+            for (&k, &plo) in &self.param_lo { if hi < plo { lt_p |= 1u64 << k; } }
+            for (&k, &slo) in &self.slice_len_lo { if hi < slo { lt_s |= 1u64 << k; } }
+        }
+        (lt_p, lt_s)
     }
 }
 
@@ -134,48 +179,16 @@ fn invert_cmp(op: IrBinOp) -> IrBinOp {
     }
 }
 
-fn refine_cmp(st: &mut RetState, op: IrBinOp, lhs: VReg, rhs: VReg) -> bool {
-    let (op, lhs, rhs) = match op {
-        IrBinOp::Gt => (IrBinOp::Lt, rhs, lhs),
-        IrBinOp::Ge => (IrBinOp::Le, rhs, lhs),
-        _ => (op, lhs, rhs),
-    };
-    let (a, b) = (st.get(lhs), st.get(rhs));
-    match op {
-        IrBinOp::Lt => {
-            let (Some(ahi), Some(blo)) = (b.hi.checked_sub(1), a.lo.checked_add(1)) else { return false; };
-            let (Some(na), Some(nb)) = (a.meet(Iv { lo: i64::MIN, hi: ahi }), b.meet(Iv { lo: blo, hi: i64::MAX })) else { return false; };
-            st.set(lhs, na); st.set(rhs, nb);
-        }
-        IrBinOp::Le => {
-            let (Some(na), Some(nb)) = (a.meet(Iv { lo: i64::MIN, hi: b.hi }), b.meet(Iv { lo: a.lo, hi: i64::MAX })) else { return false; };
-            st.set(lhs, na); st.set(rhs, nb);
-        }
-        IrBinOp::Eq => { let Some(m) = a.meet(b) else { return false; }; st.set(lhs, m); st.set(rhs, m); }
-        IrBinOp::Ne if b.lo == b.hi => {
-            if a.lo == a.hi && a.lo == b.lo { return false; }
-            if a.lo == b.lo { if let Some(n) = a.lo.checked_add(1) { st.set(lhs, Iv { lo: n, hi: a.hi }); } }
-            else if a.hi == b.lo { if let Some(n) = a.hi.checked_sub(1) { st.set(lhs, Iv { lo: a.lo, hi: n }); } }
-        }
-        _ => {}
-    }
-    true
-}
-
 pub(super) fn refine_edge(
     st: &mut RetState, cond: VReg, truth: bool, conds: &HashMap<VReg, CondExpr>, depth: u8,
 ) -> bool {
     if depth > 4 { return true; }
     let Some(&ce) = conds.get(&cond) else { return true; };
     match ce {
-        CondExpr::Cmp(op, l, r) => refine_cmp(st, if truth { op } else { invert_cmp(op) }, l, r),
+        CondExpr::Cmp(op, l, r) => super::func_ret_sym::refine_cmp(st, if truth { op } else { invert_cmp(op) }, l, r),
         CondExpr::Not(inner) => refine_edge(st, inner, !truth, conds, depth + 1),
-        CondExpr::And(a, b) if truth => {
-            refine_edge(st, a, true, conds, depth + 1) && refine_edge(st, b, true, conds, depth + 1)
-        }
-        CondExpr::Or(a, b) if !truth => {
-            refine_edge(st, a, false, conds, depth + 1) && refine_edge(st, b, false, conds, depth + 1)
-        }
+        CondExpr::And(a, b) if truth => refine_edge(st, a, true, conds, depth + 1) && refine_edge(st, b, true, conds, depth + 1),
+        CondExpr::Or(a, b) if !truth => refine_edge(st, a, false, conds, depth + 1) && refine_edge(st, b, false, conds, depth + 1),
         _ => true,
     }
 }

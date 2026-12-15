@@ -1137,7 +1137,54 @@ Converged all Cycle 12 verified IR optimizer improvements (`StackAddr + BinOp` E
 
 - Explore inter-procedural upper-bound return summaries (`returns_lt_arg`, e.g., clamped index `< arg_len`) in `src/ir/opt/func_ret_attrs.rs` + `src/ir/opt/bce_range.rs` for zero-trap helper-indexed kernels without dominating `idx < a.len()` guards.
 - Explore loop vectorization / SIMD widening or register-pressure-aware unroll heuristics for promoted scalar accumulators.
-- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime execution.
+- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime verification.
+
+---
+
+## 29. Cycle 17 — `helonium-core` `explore` & `converge` (2026-12-15)
+
+### Parallel Breakthrough Probes Conducted & Converged
+
+1. **Inter-Procedural Upper-Bound Return Summaries (`returns_lt_arg`, `returns_lt_slice_len`) & Call-Site BCE (`src/ir/opt/`) — MERGED**:
+   - Extended `FuncSummary` in `src/ir/opt/func_attrs.rs` (`199` LOC) with `returns_lt_arg: u64` and `returns_lt_slice_len: u64` bitmasks (`call_returns_lt_arg`, `call_returns_lt_slice_len`) computed via greatest-fixpoint symbolic propagation in `src/ir/opt/func_ret_attrs.rs` (`97` LOC), `src/ir/opt/func_ret_domain.rs` (`194` LOC), `src/ir/opt/func_ret_step.rs` (`129` LOC), and `src/ir/opt/func_ret_sym.rs` (`195` LOC) across `Rem`, clamped/guarded returns, and transitive `Inst::Call` sites.
+   - Extended `src/ir/opt/bce_facts.rs` (`179` LOC), `src/ir/opt/bce_range.rs` (`170` LOC), `src/ir/opt/bce.rs` (`145` LOC), and added `src/ir/opt/bce_ipa.rs` (`91` LOC) to propagate `Inst::Call` upper bounds into `DomFacts.slice_upper_bounds` and eliminate bounds traps in helper-indexed loops without dominating `idx < a.len()` guards in the caller.
+   - Added `tests/v42_ir_ipa_upper_bound_tests.rs` (`192` LOC): `BENCH_V42_IPA_UPPER opt_50x_us=55306 traps=64->0 (-100.0%) total_insts=1336->952 (-28.7%) loop_insts=1088->704 (-35.3%)`.
+
+2. **HCAF v2 (`.caf`) Provenance, `HELO_PLUGIN_TRUSTED_PUBKEY` Env-Trust Parity & Atomic Temp Exec Hardening (`src/coc/`, `src/cli_bundle.rs`) — MERGED**:
+   - Audited JIT pages (`src/codegen/jit/`), Linux seccomp/Landlock (`src/rt/plugin_os_sandbox_linux.rs`), Windows Job Objects (`src/rt/plugin_os_sandbox_win.rs`), `.hplug` v3 (`src/rt/plugin_capsule_v3.rs`), and `tests/` `ETXTBSY` sites against `../protocols/`.
+   - Hardened `src/coc/universal_caf_run.rs` (`199` LOC), `src/coc/mod.rs` (`19` LOC), and `src/cli_bundle.rs` (`102` LOC): rejects non-zero reserved header bytes, `signed_flag > 1`, out-of-range entry counts (`0` or `> 1024`), unsigned bundles with non-zero key/padding, and integer overflows; enforces `HELO_PLUGIN_TRUSTED_PUBKEY` in `helo inspect` / `helo run` via `inspect_universal_caf_with_env_trust` / `run_universal_caf_with_env_trust`; and replaces predictable `/tmp/helo_caf_run_<pid>` writes with `O_CREAT|O_EXCL` unique temp executables (`0o700`, RAII cleanup) + `ETXTBSY` retry.
+   - Expanded `tests/universal_caf_tests.rs` (`137` LOC): `3/3` passing.
+
+3. **Register-Pressure-Aware Counted Loop Unrolling in `post_inline_opt` (`src/ir/opt/unroll.rs`) — DEAD-END (REVERTED)**:
+   - Probed 2x/4x counted loop unrolling (`body_len <= 24`, `<= 14` vregs) with preheader underflow guard and scalar cleanup loop (`BENCH_V42_UNROLL loop_branches_jumps=16448->4224 (-74.3%)`).
+   - Reverted from main workspace because unconditional IR-level unrolling in `post_inline_opt` duplicates loop bodies (+75% to +130% static IR instructions), regressing existing IR code-size/IV invariants in `v32_ir_licm_strength_tests`, `v33_ir_gvn_iv_tests`, `v34_ir_loop_load_iv_tests`, `v36_ir_sroa_dse_tests`, and `v38_ir_ipa_attrs_tests`.
+
+### Post-Edit Converge Verification
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `386` passed (`108` result blocks), `0` failed, `0` ignored |
+| `cargo test --lib plugin_os_sandbox --quiet` | `3` passed, `0` failed |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v42_ir_ipa_upper_bound_tests --test v41_ir_ipa_bce_range_tests --test v41_ir_mem2reg_field_tests --test universal_caf_tests --test v34_sandbox_wx_landlock_tests --test v29_plugin_hostile_sandbox_tests --test v33_sandbox_provenance_tests -- --nocapture` | `31` passed (`3 + 4 + 6 + 3 + 3 + 8 + 4`), `0` failed |
+| `cargo check --target x86_64-pc-windows-gnu --all-targets` | `0` errors, `0` warnings |
+| `cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json src/ir/opt/` | `35 / 35` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/coc/` | `7 / 7` passing (`0` violations) |
+| `codernic-pirsig-audit --json tests/` | `95 / 95` passing (`0` violations) |
+| `codernic-pirsig-audit --json src/` | `583 / 600` passing (`17` pre-existing OS/FFI/Metal failing files, `145` violations; `0` violations in all modified/added IR-opt, CoC, and CLI bundle files) |
+
+### Dead-Ends & Remaining Gaps
+
+- Unconditional IR-level counted loop unrolling in `post_inline_opt` (`src/ir/opt/unroll.rs`) regresses static IR instruction count (`v32`, `v34`, `v36`, `v38`) and interferes with `(i + 4) - 4` IV reassociation checks (`v33`). Any future loop unrolling or SIMD widening must be lowered at machine codegen (`src/codegen/`) or gated on explicit `#[unroll]` / `SimdOp` kernels rather than unconditionally expanding IR in `post_inline_opt`.
+- `aarch64-unknown-linux-gnu` and `aarch64-apple-darwin` target crates are not installed on this `x86_64` Linux host, requiring native Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime execution.
+
+### Next-Cycle Recommendations & Targets
+
+- Explore codegen-level loop unrolling / SIMD widening (`src/codegen/`) or `#[unroll]`-gated IR unrolling so machine code benefits without regressing IR optimization size invariants.
+- Explore `mem2reg` / `licm` scalar promotion for non-escaping dynamic-offset or multi-return struct values across helper calls.
+- Execute native `cargo test` on Apple Silicon macOS, `aarch64` Linux, and Windows CI runners for end-to-end `MAP_JIT`, `__clear_cache`, and `JOB_OBJECT` runtime verification.
 
 
 

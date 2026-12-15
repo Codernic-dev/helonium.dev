@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::fs;
-use helonium::coc::{build_universal_caf, inspect_universal_caf, run_universal_caf};
+use std::process::Command;
+use helonium::coc::universal_caf::CAF_KIND_INDEX;
+use helonium::coc::{
+    build_universal_caf, encode_universal_caf_v2, inspect_universal_caf,
+    inspect_universal_caf_with_env_trust, run_universal_caf, run_universal_caf_with_env_trust,
+    CafEntry,
+};
 use helonium::codegen::Target;
 use helonium::rt::crypto::ed25519;
 
@@ -68,5 +74,64 @@ fn p5_universal_caf_v2_reproducible_signed_and_wasm_fallback() {
     assert_eq!(code_w, 0);
     assert_eq!(mode_w, "wasm32-vm-fallback");
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn p5_universal_caf_v2_rejects_malformed_headers_and_bad_counts() {
+    let entry = CafEntry {
+        path: "targets.json".into(),
+        target_tag: "index".into(),
+        kind: CAF_KIND_INDEX,
+        blake3: helonium::blake3::hash_bytes(b"{}"),
+        bytes: b"{}".to_vec(),
+    };
+    let unsigned = encode_universal_caf_v2(&[0x11; 32], std::slice::from_ref(&entry), None);
+    assert!(inspect_universal_caf(&unsigned, None).is_ok());
+
+    for (off, val) in [(6usize, 1u8), (40, 2), (41, 1), (44, 1), (108, 1)] {
+        let mut bad = unsigned.clone();
+        bad[off] = val;
+        assert!(inspect_universal_caf(&bad, None).is_err(), "caf bad header byte at {off}");
+    }
+    for bad_cnt in [0u32, 1025u32, u32::MAX] {
+        let mut bad = unsigned.clone();
+        bad[140..144].copy_from_slice(&bad_cnt.to_le_bytes());
+        assert!(inspect_universal_caf(&bad, None).is_err(), "caf bad entry count {bad_cnt}");
+    }
+}
+
+#[test]
+fn p5_universal_caf_v2_cli_enforces_env_trusted_pubkey() {
+    let dir = std::env::temp_dir().join(format!("helo_p5_caf_trust_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("src/main.hl"), "fn main() -> i64 { 0 }\n").unwrap();
+    let seed = [0x55u8; 32];
+    let (pk, _) = ed25519::keypair_from_seed(&seed);
+    let pk_hex: String = pk.iter().map(|b| format!("{b:02x}")).collect();
+    let (caf_signed, caf_unsigned) = (dir.join("signed.caf"), dir.join("unsigned.caf"));
+    build_universal_caf(&dir, &caf_signed, None, Some(&seed)).unwrap();
+    build_universal_caf(&dir, &caf_unsigned, None, None).unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_helo");
+    let out_unsig = Command::new(bin)
+        .env("HELO_PLUGIN_TRUSTED_PUBKEY", &pk_hex)
+        .args(["run", caf_unsigned.to_str().unwrap()])
+        .output().unwrap();
+    assert!(!out_unsig.status.success(), "CLI must reject unsigned .caf");
+
+    let out_bad = Command::new(bin)
+        .env("HELO_PLUGIN_TRUSTED_PUBKEY", "not_hex")
+        .args(["inspect", caf_signed.to_str().unwrap()])
+        .output().unwrap();
+    assert!(!out_bad.status.success(), "CLI must reject malformed trusted pubkey");
+
+    let out_ok = Command::new(bin)
+        .env("HELO_PLUGIN_TRUSTED_PUBKEY", &pk_hex)
+        .args(["run", caf_signed.to_str().unwrap()])
+        .output().unwrap();
+    assert!(out_ok.status.success(), "CLI failed: {}", String::from_utf8_lossy(&out_ok.stderr));
+    let _ = (inspect_universal_caf_with_env_trust, run_universal_caf_with_env_trust);
     let _ = fs::remove_dir_all(&dir);
 }

@@ -3,21 +3,38 @@
 use std::collections::{HashMap, HashSet};
 
 use super::cfg::inst_def;
-use super::func_attrs::{call_returns_nonneg, FuncSummaries};
+use super::func_attrs::{call_returns_nonneg, call_writes_mem, FuncSummaries};
 use super::func_ret_domain::{is_nonneg_rt_op, is_slice_param};
 use crate::ir::{Inst, IrBinOp, IrFunc, IrUnOp, ScalarKind, VReg};
 
-pub(super) fn same_len(facts: &FuncFacts, insts: &[Inst], a: VReg, b: VReg, start: usize, end: usize) -> bool {
-    if a == b && !insts[start..end].iter().any(|i| inst_def(i) == Some(a)) { return true; }
-    facts.len_origins.get(&a).is_some_and(|&slot| {
-        if facts.len_origins.get(&b) != Some(&slot) { return false; }
-        let addrs = facts.slot_addrs.get(&slot);
-        !insts[start..end].iter().any(|i| match *i {
-            Inst::Store64 { addr, .. } => addrs.is_some_and(|s| s.contains(&addr)),
-            Inst::Call { .. } | Inst::CallIndirect { .. } | Inst::RtCall { .. } | Inst::Spawn { .. } => true,
-            _ => false,
-        })
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum LenOrigin {
+    Slot(u32),
+    Param(u32),
+}
+
+pub(super) fn has_len_clobber(
+    facts: &FuncFacts, summaries: &FuncSummaries, insts: &[Inst],
+    orig: LenOrigin, start: usize, end: usize,
+) -> bool {
+    insts[start..end].iter().any(|i| match *i {
+        Inst::Store64 { addr, .. } => match orig {
+            LenOrigin::Slot(slot) => facts.slot_addrs.get(&slot).is_some_and(|s| s.contains(&addr)),
+            LenOrigin::Param(_) => !facts.slot_addrs.values().any(|s| s.contains(&addr)),
+        },
+        Inst::Call { func, .. } => call_writes_mem(func, summaries),
+        Inst::CallIndirect { .. } | Inst::RtCall { .. } | Inst::Spawn { .. } => true,
+        _ => false,
     })
+}
+
+pub(super) fn same_len(
+    facts: &FuncFacts, summaries: &FuncSummaries, insts: &[Inst],
+    a: VReg, b: VReg, start: usize, end: usize,
+) -> bool {
+    if a == b && !insts[start..end].iter().any(|i| inst_def(i) == Some(a)) { return true; }
+    let Some(&oa) = facts.len_origins.get(&a) else { return false; };
+    facts.len_origins.get(&b) == Some(&oa) && !has_len_clobber(facts, summaries, insts, oa, start, end)
 }
 
 pub(super) struct FuncFacts {
@@ -26,7 +43,8 @@ pub(super) struct FuncFacts {
     pub def_pos: HashMap<VReg, usize>,
     pub consts: HashMap<VReg, i64>,
     pub nonneg_regs: HashSet<VReg>,
-    pub len_origins: HashMap<VReg, u32>,
+    pub len_origins: HashMap<VReg, LenOrigin>,
+    pub slice_origins: HashMap<VReg, LenOrigin>,
     pub slot_addrs: HashMap<u32, HashSet<VReg>>,
 }
 
@@ -53,25 +71,56 @@ fn inst_proves_nonneg(
     }
 }
 
-fn seed_single_defs(func: &IrFunc, summaries: &FuncSummaries, facts: &mut FuncFacts) {
+fn seed_single_defs(func: &IrFunc, summaries: &FuncSummaries, facts: &mut FuncFacts) -> HashMap<VReg, u32> {
     let mut stack_offs = HashMap::new();
+    for k in 0..func.param_count {
+        if is_slice_param(func, VReg(k)) { facts.slice_origins.insert(VReg(k), LenOrigin::Param(k)); }
+    }
     for inst in &func.insts {
-        if let Inst::StackAddr { dst, byte_offset } = *inst { stack_offs.insert(dst, byte_offset); }
+        if let Inst::StackAddr { dst, byte_offset } = *inst {
+            stack_offs.insert(dst, byte_offset);
+            if facts.def_counts.get(&dst) == Some(&1) { facts.slice_origins.insert(dst, LenOrigin::Slot(byte_offset)); }
+        }
+    }
+    for inst in &func.insts {
+        let Some(d) = inst_def(inst) else { continue; };
+        if facts.def_counts.get(&d) != Some(&1) || d.0 < func.param_count { continue; }
+        if let Inst::ConstInt { val, .. } = *inst { facts.consts.insert(d, val); }
+        if inst_proves_nonneg(inst, func, facts, summaries, &facts.nonneg_regs) {
+            facts.nonneg_regs.insert(d);
+        }
+    }
+    stack_offs
+}
+
+fn propagate_origins(
+    func: &IrFunc, facts: &mut FuncFacts, stack_offs: &HashMap<VReg, u32>, unique_len_stores: &HashMap<u32, VReg>,
+) -> bool {
+    let mut changed = false;
+    for (&slot, &src) in unique_len_stores {
+        if let Some(&orig) = facts.len_origins.get(&src) {
+            if let Some(addrs) = facts.slot_addrs.get(&slot) {
+                for &a in addrs {
+                    if facts.slice_origins.get(&a) != Some(&orig) { facts.slice_origins.insert(a, orig); changed = true; }
+                }
+            }
+        }
     }
     for inst in &func.insts {
         let Some(d) = inst_def(inst) else { continue; };
         if facts.def_counts.get(&d) != Some(&1) || d.0 < func.param_count { continue; }
         match *inst {
-            Inst::ConstInt { val, .. } => { facts.consts.insert(d, val); }
-            Inst::Load64 { addr, offset: 8, .. } => {
-                if let Some(&s) = stack_offs.get(&addr) { facts.len_origins.insert(d, s); }
+            Inst::Load64 { addr, offset: 8, .. } => if let Some(&orig) = facts.slice_origins.get(&addr) {
+                if facts.len_origins.insert(d, orig).is_none() { changed = true; }
+            },
+            Inst::Mov { src, .. } => {
+                if let Some(&orig) = facts.len_origins.get(&src) { if facts.len_origins.insert(d, orig).is_none() { changed = true; } }
+                if let Some(&orig) = facts.slice_origins.get(&src) { if facts.slice_origins.insert(d, orig).is_none() { changed = true; } }
             }
-            _ => {}
-        }
-        if inst_proves_nonneg(inst, func, facts, summaries, &facts.nonneg_regs) {
-            facts.nonneg_regs.insert(d);
+            _ => { let _ = stack_offs; }
         }
     }
+    changed
 }
 
 pub(super) fn analyze_func(func: &IrFunc, summaries: &FuncSummaries) -> FuncFacts {
@@ -83,22 +132,26 @@ pub(super) fn analyze_func(func: &IrFunc, summaries: &FuncSummaries) -> FuncFact
     }
     let mut facts = FuncFacts {
         param_count: func.param_count, def_counts, def_pos,
-        consts: HashMap::new(), nonneg_regs: HashSet::new(), len_origins: HashMap::new(), slot_addrs,
+        consts: HashMap::new(), nonneg_regs: HashSet::new(),
+        len_origins: HashMap::new(), slice_origins: HashMap::new(), slot_addrs,
     };
-    seed_single_defs(func, summaries, &mut facts);
-    for _ in 0..4 {
-        let mut changed = false;
+    let stack_offs = seed_single_defs(func, summaries, &mut facts);
+    let mut store8_cnt: HashMap<u32, (usize, VReg)> = HashMap::new();
+    for inst in &func.insts {
+        if let Inst::Store64 { src, addr, offset } = *inst {
+            if let Some(&slot) = stack_offs.get(&addr) {
+                if offset == 8 { store8_cnt.entry(slot).and_modify(|e| e.0 += 1).or_insert((1, src)); }
+                else if (1..16).contains(&offset) { store8_cnt.entry(slot).and_modify(|e| e.0 += 2).or_insert((2, src)); }
+            }
+        }
+    }
+    let unique_len_stores: HashMap<u32, VReg> = store8_cnt.into_iter().filter(|&(_, (c, _))| c == 1).map(|(k, (_, s))| (k, s)).collect();
+    for _ in 0..6 {
+        let mut changed = propagate_origins(func, &mut facts, &stack_offs, &unique_len_stores);
         for inst in &func.insts {
             let Some(d) = inst_def(inst) else { continue; };
             if facts.def_counts.get(&d) != Some(&1) || d.0 < func.param_count { continue; }
-            if let Inst::Mov { src, .. } = *inst {
-                if let Some(&slot) = facts.len_origins.get(&src) {
-                    if facts.len_origins.insert(d, slot).is_none() { changed = true; }
-                }
-            }
-            if !facts.nonneg_regs.contains(&d)
-                && inst_proves_nonneg(inst, func, &facts, summaries, &facts.nonneg_regs)
-            {
+            if !facts.nonneg_regs.contains(&d) && inst_proves_nonneg(inst, func, &facts, summaries, &facts.nonneg_regs) {
                 facts.nonneg_regs.insert(d);
                 changed = true;
             }

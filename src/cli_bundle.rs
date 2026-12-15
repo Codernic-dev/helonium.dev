@@ -4,7 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use helonium::coc::{build_universal_caf, inspect_universal_caf, run_universal_caf};
+use helonium::coc::{
+    build_universal_caf, inspect_universal_caf_with_env_trust, run_universal_caf_with_env_trust,
+};
 use helonium::codegen::Target;
 
 fn parse_targets_csv(csv: &str) -> Result<Vec<Target>, String> {
@@ -64,7 +66,7 @@ pub fn cmd_inspect(args: &[String]) -> ExitCode {
         Ok(b) => b,
         Err(e) => { eprintln!("error reading {path}: {e}"); return ExitCode::from(1); }
     };
-    match inspect_universal_caf(&bytes, None) {
+    match inspect_universal_caf_with_env_trust(&bytes) {
         Ok(idx) => {
             if json_mode {
                 let ents: Vec<String> = idx.entries.iter().map(|e| {
@@ -85,7 +87,7 @@ pub fn cmd_inspect(args: &[String]) -> ExitCode {
 
 pub fn run_caf_bundle_cli(path: &Path, program_args: &[String], receipt_out: Option<&str>) -> ExitCode {
     let t0 = std::time::Instant::now();
-    match run_universal_caf(path, program_args, None) {
+    match run_universal_caf_with_env_trust(path, program_args) {
         Ok((code, mode)) => {
             let ms = t0.elapsed().as_millis() as u64;
             println!("\x1b[32;1mExecuted\x1b[0m `{}` via `{}` (exit status: {}) in {}ms", path.display(), mode, code, ms);

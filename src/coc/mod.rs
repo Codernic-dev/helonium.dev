@@ -13,4 +13,7 @@ pub use coc_bundle::{pack_deterministic_bundle, scaffold_coc_manifests, verify_c
 pub use manifest::*;
 pub use ui_manifest::UiManifestConfig;
 pub use universal_caf::{build_universal_caf, encode_universal_caf_v2, CafEntry, UniversalCafReport, MAGIC_HCAF_V2};
-pub use universal_caf_run::{inspect_universal_caf, run_universal_caf, UniversalCafIndex};
+pub use universal_caf_run::{
+    inspect_universal_caf, inspect_universal_caf_with_env_trust, run_universal_caf,
+    run_universal_caf_with_env_trust, UniversalCafIndex,
+};

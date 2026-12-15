@@ -2,6 +2,7 @@
 
 pub mod bce;
 mod bce_facts;
+mod bce_ipa;
 mod bce_range;
 pub mod cfg;
 pub mod const_cse;
@@ -14,6 +15,8 @@ pub mod func_attrs;
 mod func_param_attrs;
 mod func_ret_attrs;
 mod func_ret_domain;
+mod func_ret_step;
+mod func_ret_sym;
 pub mod gvn_iv;
 mod gvn_reassoc;
 mod gvn_state;

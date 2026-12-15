@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::bce_facts::{analyze_func, is_nonneg_before_loop, same_len, FuncFacts};
-use super::bce_range::{collect_dom_facts, decompose_offset, dom_proves_safe};
+use super::bce_ipa::{decompose_offset, record_call_upper_bounds};
+use super::bce_range::{collect_dom_facts, dom_proves_safe, RangeCtx};
 use super::cfg::{build_blocks, inst_def, BasicBlock};
 use super::dom::build_dom_tree;
 use super::func_attrs::FuncSummaries;
@@ -111,27 +112,30 @@ pub fn eliminate_bounds_checks_with(func: &mut IrFunc, summaries: &FuncSummaries
     let facts = analyze_func(func, summaries);
     let blocks = build_blocks(&func.insts);
     let dom = build_dom_tree(&blocks);
-    let dom_facts = collect_dom_facts(&facts, &func.insts, &blocks, &dom);
+    let dom_facts = collect_dom_facts(&facts, summaries, &func.insts, &blocks, &dom);
     let loops = find_while_loops(&facts, &func.insts, &blocks);
+    let ctx = RangeCtx { facts: &facts, summaries, insts: &func.insts };
     let mut to_rewrite = Vec::<(usize, LabelId)>::new();
     for (b_idx, blk) in blocks.iter().enumerate() {
         let mut checked = HashSet::<(VReg, VReg)>::new();
+        let mut blk_df = dom_facts[b_idx].clone();
         for p in blk.start..blk.end {
             if let Some(tm) = match_bounds_trap(&facts, &func.insts, p) {
                 let (base, k, _) = decompose_offset(&facts, &func.insts, tm.idx);
                 let hit_checked = k == 0 && checked.contains(&(base, tm.len));
-                let hit_dom = dom_proves_safe(&facts, &func.insts, &dom_facts[b_idx], tm.idx, tm.len, p);
+                let hit_dom = dom_proves_safe(ctx, &blk_df, tm.idx, tm.len, p);
                 let hit_loop = loops.iter().any(|lp| {
                     dominates(&dom.idom, lp.body_blk, b_idx) && blk.start >= lp.body_start && blk.end <= lp.lend
                         && base == lp.idx_var && k >= 0 && k <= lp.max_offset
-                        && same_len(&facts, &func.insts, tm.len, lp.len_var, lp.check_start, lp.lend)
+                        && same_len(&facts, summaries, &func.insts, tm.len, lp.len_var, lp.check_start, lp.lend)
                         && is_nonneg_before_loop(&facts, summaries, func, lp.idx_var, lp.lstart, lp.lend)
                         && body_preserves_index(&func.insts, lp.body_start, p, lp.lend, lp.idx_var)
                 });
                 if hit_checked || hit_dom || hit_loop { to_rewrite.push((tm.branch_pos, tm.ok_lbl)); }
                 else if k == 0 { checked.insert((base, tm.len)); }
-            } else if let Some(d) = inst_def(&func.insts[p]) {
-                checked.retain(|&(i, l)| i != d && l != d);
+            } else {
+                record_call_upper_bounds(ctx, p, &mut blk_df);
+                if let Some(d) = inst_def(&func.insts[p]) { checked.retain(|&(i, l)| i != d && l != d); }
             }
         }
     }
