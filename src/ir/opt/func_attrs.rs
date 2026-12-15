@@ -6,7 +6,7 @@ use super::cfg::mutates_memory;
 use super::func_param_attrs::scan_param_uses;
 use super::func_ret_attrs::{func_ret_summary, RetSummary};
 use super::func_ret_domain::is_slice_param;
-use super::stack_alias::{build_stack_alias_info, count_global_defs, is_non_escaped_addr, StackAliasInfo};
+use super::stack_alias::{build_stack_alias_info, count_global_defs, is_non_escaped_root, StackAliasInfo};
 use crate::ir::{FuncId, Inst, IrFunc, IrModule, VReg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,12 +77,12 @@ pub fn call_returns_lt_slice_len(func: FuncId, arg_idx: usize, summaries: &FuncS
 fn record_inst_effect(inst: &Inst, alias: &StackAliasInfo, eff: &mut LocalEffects) {
     match *inst {
         Inst::Store64 { addr, .. } | Inst::StoreElem { ptr: addr, .. } => {
-            if is_non_escaped_addr(addr, alias).is_none() {
+            if is_non_escaped_root(addr, alias).is_none() {
                 eff.writes_non_local = true;
             }
         }
         Inst::Load64 { addr, .. } | Inst::LoadElem { ptr: addr, .. } => {
-            if is_non_escaped_addr(addr, alias).is_none() {
+            if is_non_escaped_root(addr, alias).is_none() {
                 eff.reads_non_local = true;
             }
         }
@@ -119,7 +119,7 @@ fn scan_local_effects(func: &IrFunc) -> LocalEffects {
         local_nocap,
         local_ro,
         param_calls,
-        alias: StackAliasInfo { stack_regs: HashMap::new(), escaped_bases: Default::default(), all_bases: Vec::new(), consts: HashMap::new() },
+        alias: StackAliasInfo::default(),
         has_ret_val,
     };
     for inst in &func.insts {

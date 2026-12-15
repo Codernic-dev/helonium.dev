@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use super::cfg::{inst_def, mutates_memory};
 use super::func_attrs::{call_is_pure, call_writes_mem, FuncSummaries};
 use super::stack_alias::{
-    build_stack_alias_info_with, call_clobbers_addr, is_non_escaped_addr, ptrs_may_alias,
-    StackAliasInfo,
+    build_stack_alias_info_with, call_clobbers_addr, is_non_escaped_root, ptrs_may_alias,
+    stack_root, StackAliasInfo,
 };
 use crate::ir::{FuncId, Inst, IrSimdOp, LabelId, VReg};
 
@@ -66,7 +66,7 @@ pub fn summarize_loop_mem(slice: &[Inst], summaries: &FuncSummaries) -> LoopMemS
 }
 
 pub(super) fn is_non_escaped_stack(v: VReg, mem: &FuncMemInfo) -> Option<u32> {
-    is_non_escaped_addr(v, &mem.alias).map(|(root, _)| root)
+    is_non_escaped_root(v, &mem.alias)
 }
 
 pub(super) fn load64_aliases_store64(addr: VReg, off: i32, s_addr: VReg, s_off: i32, mem: &FuncMemInfo) -> bool {
@@ -80,9 +80,7 @@ pub(super) fn elem_aliases_ptr(elem_ptr: VReg, other_ptr: VReg, mem: &FuncMemInf
         (Some(_), None) | (None, Some(_)) => return false,
         (None, None) => {}
     }
-    if let (Some(&(r1, _)), Some(&(r2, _))) =
-        (mem.alias.stack_regs.get(&elem_ptr), mem.alias.stack_regs.get(&other_ptr))
-    {
+    if let (Some(r1), Some(r2)) = (stack_root(elem_ptr, &mem.alias), stack_root(other_ptr, &mem.alias)) {
         if r1 != r2 { return false; }
     }
     true

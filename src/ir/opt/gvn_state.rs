@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::func_attrs::{call_writes_mem, FuncSummaries};
-use super::stack_alias::{call_clobbers_addr, is_non_escaped_addr, ptrs_may_alias, StackAliasInfo};
+use super::stack_alias::{call_clobbers_addr, is_non_escaped_root, ptrs_may_alias, StackAliasInfo};
 use crate::ir::{FuncId, Inst, IrBinOp, VReg};
 use std::collections::HashMap;
 
@@ -163,16 +163,16 @@ impl GvnState {
         self.cse.retain(|k, _| match k {
             GvnKey::Load64(a, o) => !ptrs_may_alias(*a, *o as i64, base, off, alias),
             GvnKey::LoadElem(p, _, _) => {
-                is_non_escaped_addr(base, alias).is_some() || is_non_escaped_addr(*p, alias).is_some()
+                is_non_escaped_root(base, alias).is_some() || is_non_escaped_root(*p, alias).is_some()
             }
             _ => true,
         });
     }
 
     pub fn kill_opaque_mem(&mut self, alias: &StackAliasInfo) {
-        self.mem.retain(|&(kb, _), _| is_non_escaped_addr(kb, alias).is_some());
+        self.mem.retain(|&(kb, _), _| is_non_escaped_root(kb, alias).is_some());
         self.cse.retain(|k, _| match k {
-            GvnKey::Load64(a, _) => is_non_escaped_addr(*a, alias).is_some(),
+            GvnKey::Load64(a, _) => is_non_escaped_root(*a, alias).is_some(),
             GvnKey::LoadElem(_, _, _) => false,
             _ => true,
         });

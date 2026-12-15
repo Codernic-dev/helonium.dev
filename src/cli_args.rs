@@ -65,7 +65,7 @@ fn resolve_build_targets(tgt_opt: Option<&str>) -> Result<Vec<Target>, ExitCode>
 }
 
 fn write_target_artifacts(tgt: Target, out_file: &Path, bin: &[u8]) {
-    let _ = fs::write(out_file, bin);
+    let _ = helonium::os_exec::write_executable_atomic(out_file, bin);
     if tgt == Target::Wasm32Web {
         let name = out_file.file_name().and_then(|s| s.to_str()).unwrap_or("app.wasm");
         let mjs = helonium::codegen::wasm32::generate_web_mjs_loader(name);
@@ -75,8 +75,6 @@ fn write_target_artifacts(tgt: Target, out_file: &Path, bin: &[u8]) {
         let mjs = helonium::codegen::wasm32::web_loader::generate_webgpu_mjs_loader(name, "main");
         let _ = fs::write(out_file.with_extension("wgsl.mjs"), mjs);
     }
-    #[cfg(unix)]
-    { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(out_file, fs::Permissions::from_mode(0o755)); }
 }
 
 pub fn build_binary_output(

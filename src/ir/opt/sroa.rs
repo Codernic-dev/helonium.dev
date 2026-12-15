@@ -43,7 +43,7 @@ fn compute_promotable_offsets(info: &SroaInfo) -> HashSet<u32> {
     candidates.sort_unstable();
     candidates.dedup();
     let mut blocked = HashSet::new();
-    for &eb in &info.alias.escaped_bases {
+    for &eb in info.alias.escaped_bases.iter().chain(info.alias.dyn_stack_regs.values()) {
         let next_b = info.alias.all_bases.iter().copied().find(|&b| b > eb).unwrap_or(u32::MAX);
         for &c in &candidates {
             if (c as i64 + 8) > eb as i64 && c < next_b { blocked.insert(c); }
@@ -74,7 +74,9 @@ fn is_written_before_branch_or_read(
 fn fully_promoted_bases(info: &SroaInfo, promotable: &HashSet<u32>) -> HashSet<u32> {
     let mut fully = HashSet::new();
     for &b in &info.alias.all_bases {
-        if info.alias.escaped_bases.contains(&b) { continue; }
+        if info.alias.escaped_bases.contains(&b)
+            || info.alias.dyn_stack_regs.values().any(|&r| r == b)
+        { continue; }
         let all_ok = info.access_offs.iter().filter(|&&(ab, _)| ab == b).all(|&(_, eff)| promotable.contains(&eff));
         if all_ok { fully.insert(b); }
     }

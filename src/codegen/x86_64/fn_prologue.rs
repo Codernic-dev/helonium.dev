@@ -4,6 +4,9 @@ use super::blob::{Fixup, PendingLbl};
 use super::encoding::{emit_call_inst, emit_closure_ctrl_x64, emit_jump_or_branch};
 use super::fast_emit::{analyze_fn_x64, emit_fused_cmp_branch, X64FnOpt};
 use super::inst_mem::emit_load_rbp_rax;
+use super::loop_unroll_x64::{
+    collect_single_def_consts, emit_straight_inst_x64, try_emit_unrolled_loop_x64, EmitStateX64,
+};
 use super::module::OsAbi;
 use super::regalloc_x64::{
     emit_push_reg_x64, emit_save_callee_x64, emit_store_vreg_x64, set_lean_frame_mode, X64RegAllocGuard,
@@ -114,37 +117,29 @@ fn emit_fn_body_x64(
     ctx: &FnCtxX64,
     opt: &X64FnOpt,
 ) {
+    let consts = collect_single_def_consts(f);
     let mut label_offsets = vec![0usize; f.label_count as usize];
     let mut pending_lbls: Vec<PendingLbl> = Vec::new();
     let mut i = 0;
     while i < f.insts.len() {
+        let mut st = EmitStateX64 { code, fixups, label_offsets: &mut label_offsets, pending_lbls: &mut pending_lbls };
+        if let Some(next_i) = try_emit_unrolled_loop_x64(f, i, &consts, &mut st, ctx, opt) {
+            i = next_i;
+            continue;
+        }
         if opt.fused_cmps.contains(&i) {
-            if let (
-                Inst::BinOp { op, lhs, rhs, .. },
-                Inst::Branch { then_lbl, else_lbl, .. },
-            ) = (&f.insts[i], &f.insts[i + 1])
-            {
+            if let (Inst::BinOp { op, lhs, rhs, .. }, Inst::Branch { then_lbl, else_lbl, .. }) = (&f.insts[i], &f.insts[i + 1]) {
                 let elide_else = matches!(f.insts.get(i + 2), Some(Inst::Label(l)) if l == else_lbl);
-                emit_fused_cmp_branch(
-                    code, ctx.local_stack_bytes, opt, (*op, *lhs, *rhs),
-                    (*then_lbl, *else_lbl, elide_else), &mut pending_lbls,
-                );
+                emit_fused_cmp_branch(code, ctx.local_stack_bytes, opt, (*op, *lhs, *rhs), (*then_lbl, *else_lbl, elide_else), &mut pending_lbls);
                 i += 2;
                 continue;
             }
         }
         let inst = &f.insts[i];
         if let Inst::Jump(lbl) = inst {
-            if matches!(f.insts.get(i + 1), Some(Inst::Label(l)) if l == lbl) {
-                i += 1;
-                continue;
-            }
+            if matches!(f.insts.get(i + 1), Some(Inst::Label(l)) if l == lbl) { i += 1; continue; }
         }
-        if !super::inst_alu::compile_alu_inst_fast(inst, code, ctx.local_stack_bytes, fixups, opt)
-            && !super::inst_fp::compile_fp_inst(inst, code, ctx.local_stack_bytes)
-            && !super::inst_compact::compile_compact_inst(inst, code, ctx.local_stack_bytes)
-            && !super::inst_simd::compile_simd_inst(inst, code, ctx.local_stack_bytes)
-        {
+        if !emit_straight_inst_x64(inst, code, fixups, ctx, opt) {
             if let Inst::Label(l) = inst { label_offsets[l.0 as usize] = code.len(); }
             else { compile_fn_inst(inst, code, fixups, &mut pending_lbls, ctx); }
         }

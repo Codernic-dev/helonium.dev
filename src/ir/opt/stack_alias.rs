@@ -4,11 +4,14 @@ use super::cfg::{inst_def, push_uses};
 use super::func_attrs::{
     call_arg_is_nocapture, call_arg_is_readonly, call_is_pure, call_writes_mem, FuncSummaries,
 };
+use super::stack_alias_dyn::{mark_escaped_elem, stack_root_of, try_propagate_dyn_reg};
 use crate::ir::{FuncId, Inst, IrBinOp, VReg};
 use std::collections::{HashMap, HashSet};
 
+#[derive(Default)]
 pub struct StackAliasInfo {
     pub stack_regs: HashMap<VReg, (u32, u32)>,
+    pub dyn_stack_regs: HashMap<VReg, u32>,
     pub escaped_bases: HashSet<u32>,
     pub all_bases: Vec<u32>,
     pub consts: HashMap<VReg, i64>,
@@ -16,12 +19,12 @@ pub struct StackAliasInfo {
 
 pub fn eff_offset(base: u32, offset: i32) -> Option<u32> {
     let eff = base as i64 + offset as i64;
-    if eff >= 0 && eff <= u32::MAX as i64 { Some(eff as u32) } else { None }
+    (eff >= 0 && eff <= u32::MAX as i64).then_some(eff as u32)
 }
 
 fn add_u32_i64(base: u32, delta: i64) -> Option<u32> {
     let eff = base as i64 + delta;
-    if eff >= 0 && eff <= u32::MAX as i64 { Some(eff as u32) } else { None }
+    (eff >= 0 && eff <= u32::MAX as i64).then_some(eff as u32)
 }
 
 pub fn count_global_defs(insts: &[Inst]) -> HashMap<VReg, usize> {
@@ -71,45 +74,32 @@ fn try_propagate_reg(
     false
 }
 
-fn mark_escaped_elem(inst: &Inst, stack_regs: &HashMap<VReg, (u32, u32)>, escaped: &mut HashSet<u32>) {
-    match *inst {
-        Inst::LoadElem { dst, ptr, idx, .. } => {
-            if let Some(&(r, _)) = stack_regs.get(&idx) { escaped.insert(r); }
-            if let Some(&(root, _)) = stack_regs.get(&ptr) { if dst == ptr || stack_regs.contains_key(&dst) { escaped.insert(root); } }
-        }
-        Inst::StoreElem { idx, val, .. } => {
-            for r_v in [val, idx] { if let Some(&(r, _)) = stack_regs.get(&r_v) { escaped.insert(r); } }
-        }
-        _ => {}
-    }
-}
 fn mark_escaped_inst(
-    inst: &Inst, stack_regs: &HashMap<VReg, (u32, u32)>,
+    inst: &Inst, stack_regs: &HashMap<VReg, (u32, u32)>, dyn_regs: &HashMap<VReg, u32>,
     summaries: &FuncSummaries, escaped: &mut HashSet<u32>, uses: &mut Vec<VReg>,
 ) {
+    let is_trk = |v| stack_root_of(v, stack_regs, dyn_regs).is_some();
     match *inst {
         Inst::StackAddr { .. } => {}
-        Inst::Mov { dst, src }
-            if stack_regs.contains_key(&dst) && stack_regs.contains_key(&src) => {}
-        Inst::BinOp { op: IrBinOp::Add | IrBinOp::Sub, dst, .. }
-            if stack_regs.contains_key(&dst) => {}
+        Inst::Mov { dst, src } if is_trk(dst) && is_trk(src) => {}
+        Inst::BinOp { op: IrBinOp::Add | IrBinOp::Sub, dst, .. } if is_trk(dst) => {}
         Inst::Load64 { dst, addr, offset } => {
             if let Some(&(root, cur)) = stack_regs.get(&addr) {
-                if dst == addr || stack_regs.contains_key(&dst) || eff_offset(cur, offset).is_none() {
-                    escaped.insert(root);
-                }
+                if dst == addr || is_trk(dst) || eff_offset(cur, offset).is_none() { escaped.insert(root); }
+            } else if let Some(&root) = dyn_regs.get(&addr) {
+                if dst == addr || is_trk(dst) { escaped.insert(root); }
             }
         }
         Inst::Store64 { src, addr, offset } => {
-            if let Some(&(sr, _)) = stack_regs.get(&src) { escaped.insert(sr); }
+            if let Some(sr) = stack_root_of(src, stack_regs, dyn_regs) { escaped.insert(sr); }
             if let Some(&(root, cur)) = stack_regs.get(&addr) {
                 if eff_offset(cur, offset).is_none() { escaped.insert(root); }
             }
         }
-        Inst::LoadElem { .. } | Inst::StoreElem { .. } => mark_escaped_elem(inst, stack_regs, escaped),
+        Inst::LoadElem { .. } | Inst::StoreElem { .. } => mark_escaped_elem(inst, stack_regs, dyn_regs, escaped),
         Inst::Call { func, ref args, .. } => {
             for (i, a) in args.iter().enumerate() {
-                if let Some(&(r, _)) = stack_regs.get(a) {
+                if let Some(r) = stack_root_of(*a, stack_regs, dyn_regs) {
                     if !call_arg_is_nocapture(func, i, summaries) { escaped.insert(r); }
                 }
             }
@@ -117,7 +107,7 @@ fn mark_escaped_inst(
         _ => {
             uses.clear();
             push_uses(inst, uses);
-            for u in uses.iter() { if let Some(&(r, _)) = stack_regs.get(u) { escaped.insert(r); } }
+            for u in uses.iter() { if let Some(r) = stack_root_of(*u, stack_regs, dyn_regs) { escaped.insert(r); } }
         }
     }
 }
@@ -129,7 +119,7 @@ pub fn build_stack_alias_info(insts: &[Inst], defs: &HashMap<VReg, usize>) -> St
 pub fn build_stack_alias_info_with(
     insts: &[Inst], defs: &HashMap<VReg, usize>, summaries: &FuncSummaries,
 ) -> StackAliasInfo {
-    let (mut stack_regs, mut consts) = (HashMap::new(), HashMap::new());
+    let (mut stack_regs, mut dyn_stack_regs, mut consts) = (HashMap::new(), HashMap::new(), HashMap::new());
     let (mut escaped_bases, mut all_bases) = (HashSet::new(), Vec::new());
     for inst in insts {
         if let Inst::StackAddr { dst, byte_offset } = *inst {
@@ -142,19 +132,27 @@ pub fn build_stack_alias_info_with(
     }
     if !stack_regs.is_empty() {
         while insts.iter().any(|i| try_propagate_reg(i, defs, &consts, &mut stack_regs)) {}
+        while insts.iter().any(|i| try_propagate_dyn_reg(i, defs, &stack_regs, &mut dyn_stack_regs)) {}
         let mut uses = Vec::new();
         for inst in insts {
-            mark_escaped_inst(inst, &stack_regs, summaries, &mut escaped_bases, &mut uses);
+            mark_escaped_inst(inst, &stack_regs, &dyn_stack_regs, summaries, &mut escaped_bases, &mut uses);
         }
     }
     all_bases.sort_unstable();
     all_bases.dedup();
-    StackAliasInfo { stack_regs, escaped_bases, all_bases, consts }
+    StackAliasInfo { stack_regs, dyn_stack_regs, escaped_bases, all_bases, consts }
+}
+
+pub fn stack_root(v: VReg, info: &StackAliasInfo) -> Option<u32> {
+    stack_root_of(v, &info.stack_regs, &info.dyn_stack_regs)
 }
 
 pub fn is_non_escaped_addr(v: VReg, info: &StackAliasInfo) -> Option<(u32, u32)> {
-    let &(root, cur) = info.stack_regs.get(&v)?;
-    if info.escaped_bases.contains(&root) { None } else { Some((root, cur)) }
+    info.stack_regs.get(&v).copied().filter(|&(root, _)| !info.escaped_bases.contains(&root))
+}
+
+pub fn is_non_escaped_root(v: VReg, info: &StackAliasInfo) -> Option<u32> {
+    stack_root(v, info).filter(|root| !info.escaped_bases.contains(root))
 }
 
 pub fn canon_stack_addr(addr: VReg, offset: i64, info: &StackAliasInfo) -> Option<(u32, i64)> {
@@ -169,24 +167,26 @@ pub fn ptrs_may_alias(a1: VReg, o1: i64, a2: VReg, o2: i64, info: &StackAliasInf
             return ((c1 as i64 + o1) - (c2 as i64 + o2)).abs() < 8;
         }
     }
-    if is_non_escaped_addr(a1, info).is_some() || is_non_escaped_addr(a2, info).is_some() {
+    if let (Some(r1), Some(r2)) = (stack_root(a1, info), stack_root(a2, info)) {
+        return r1 == r2;
+    }
+    if is_non_escaped_root(a1, info).is_some() || is_non_escaped_root(a2, info).is_some() {
         return false;
     }
     true
 }
 
 pub fn call_passes_stack_root(args: &[VReg], root: u32, info: &StackAliasInfo) -> bool {
-    args.iter().any(|a| matches!(info.stack_regs.get(a), Some(&(ar, _)) if ar == root))
+    args.iter().any(|a| stack_root(*a, info) == Some(root))
 }
 
 pub fn call_clobbers_addr(
     func: FuncId, args: &[VReg], addr: VReg, info: &StackAliasInfo, summaries: &FuncSummaries,
 ) -> bool {
     if !call_writes_mem(func, summaries) { return false; }
-    let Some((root, _)) = is_non_escaped_addr(addr, info) else { return true; };
+    let Some(root) = is_non_escaped_root(addr, info) else { return true; };
     args.iter().enumerate().any(|(i, arg)| {
-        matches!(info.stack_regs.get(arg), Some(&(ar, _)) if ar == root)
-            && !call_arg_is_readonly(func, i, summaries)
+        stack_root(*arg, info) == Some(root) && !call_arg_is_readonly(func, i, summaries)
     })
 }
 
@@ -194,6 +194,6 @@ pub fn call_may_access_addr(
     func: FuncId, args: &[VReg], addr: VReg, info: &StackAliasInfo, summaries: &FuncSummaries,
 ) -> bool {
     if call_is_pure(func, summaries) { return false; }
-    let Some((root, _)) = is_non_escaped_addr(addr, info) else { return true; };
+    let Some(root) = is_non_escaped_root(addr, info) else { return true; };
     call_passes_stack_root(args, root, info)
 }

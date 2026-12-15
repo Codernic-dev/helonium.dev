@@ -7,6 +7,7 @@ use crate::ast::FnDecl;
 use crate::codegen::Target;
 use crate::compile_benchmark_source;
 use crate::loader::{load_project_from_path, BuildMode, LoadedProject};
+use crate::os_exec::{exec_output_retry, write_unique_temp_exec};
 use crate::rt::json::escape_json_string;
 use crate::sema::{check_program_with_features, Ty, TypeId};
 use crate::span::{SourceMap, Span};
@@ -83,17 +84,11 @@ fn build_harness_source(proj: &LoadedProject, fdecl: &FnDecl, params: &[(&str, &
         sig_p.join(", "), args.join(", "), args.join(", ")))
 }
 
-fn write_temp_bin(bytes: &[u8], tag: usize) -> Result<std::path::PathBuf, String> {
-    let p = std::env::temp_dir().join(format!("helo_fuzz_{}_{}", std::process::id(), tag));
-    std::fs::write(&p, bytes).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)); }
-    Ok(p)
-}
-
 fn run_case(bin: &Path, args: &[i64]) -> Option<i32> {
     let strs: Vec<String> = args.iter().map(i64::to_string).collect();
-    Command::new(bin).args(&strs).output().ok().and_then(|o| o.status.code())
+    let mut cmd = Command::new(bin);
+    cmd.args(&strs);
+    exec_output_retry(&mut cmd).ok().and_then(|o| o.status.code())
 }
 
 fn shrink_counterexample(bin: &Path, mut cur: Vec<i64>, tys: &[&str]) -> Vec<i64> {
@@ -123,7 +118,7 @@ fn generate_inputs(seed: &mut u64, tys: &[&str], cases: usize) -> Vec<Vec<i64>> 
 }
 
 fn fuzz_single_fn(
-    proj: &LoadedProject, fdecl: &FnDecl, param_tys: Vec<(String, &'static str)>, seed: &mut u64, cases: usize, idx: usize,
+    proj: &LoadedProject, fdecl: &FnDecl, param_tys: Vec<(String, &'static str)>, seed: &mut u64, cases: usize, _idx: usize,
 ) -> FuzzFnReport {
     let fname = proj.interner.resolve(fdecl.name).to_string();
     let pairs: Vec<(&str, &'static str)> = param_tys.iter().map(|(n, t)| (n.as_str(), *t)).collect();
@@ -133,16 +128,15 @@ fn fuzz_single_fn(
     let Ok(art) = compile_benchmark_source(&harness, Target::host()) else {
         return FuzzFnReport { name: fname, status: "harness_unsupported".into(), cases_run: 0, counterexample: None };
     };
-    let Ok(bin) = write_temp_bin(&art.binary, idx) else {
+    let Ok(bin) = write_unique_temp_exec("helo_fuzz", Target::host().default_extension(), &art.binary) else {
         return FuzzFnReport { name: fname, status: "io_error".into(), cases_run: 0, counterexample: None };
     };
     let ty_strs: Vec<&str> = param_tys.iter().map(|(_, t)| *t).collect();
     let (mut fail, mut run) = (None, 0usize);
     for row in generate_inputs(seed, &ty_strs, cases) {
         run += 1;
-        if run_case(&bin, &row) == Some(103) { fail = Some(shrink_counterexample(&bin, row, &ty_strs)); break; }
+        if run_case(&bin.0, &row) == Some(103) { fail = Some(shrink_counterexample(&bin.0, row, &ty_strs)); break; }
     }
-    let _ = std::fs::remove_file(&bin);
     FuzzFnReport { name: fname, status: if fail.is_some() { "falsified" } else { "passed" }.into(), cases_run: run, counterexample: fail }
 }
 

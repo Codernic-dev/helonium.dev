@@ -4,13 +4,13 @@ use super::cfg::{build_blocks, inst_def, BasicBlock};
 use super::func_attrs::FuncSummaries;
 use super::licm_mem::{build_func_mem_info_with, FuncMemInfo};
 use super::stack_alias::{
-    call_clobbers_addr, call_may_access_addr, canon_stack_addr, is_non_escaped_addr, ptrs_may_alias,
+    call_clobbers_addr, call_may_access_addr, canon_stack_addr, is_non_escaped_root, ptrs_may_alias,
 };
 use crate::ir::{Inst, IrFunc, VReg};
 use std::collections::HashMap;
 
 fn is_non_escaped(v: VReg, mem: &FuncMemInfo) -> bool {
-    is_non_escaped_addr(v, &mem.alias).is_some()
+    is_non_escaped_root(v, &mem.alias).is_some()
 }
 
 fn may_alias(a1: VReg, o1: i32, a2: VReg, o2: i32, mem: &FuncMemInfo) -> bool {

@@ -10,29 +10,54 @@ use super::licm_mem::{
     FuncMemInfo, LoopMemSummary,
 };
 use super::licm_sink::{apply_loop_exits, find_loop_exit_targets};
-use super::stack_alias::{call_passes_stack_root, eff_offset, StackAliasInfo};
+use super::stack_alias::{call_passes_stack_root, eff_offset, stack_root, StackAliasInfo};
 use crate::ir::{Inst, IrBinOp, IrFunc, VReg};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum PromoKey { Const(u32, u32), Dyn(u32, VReg, i32) }
+
+impl PromoKey {
+    fn root(self) -> u32 { match self { Self::Const(r, _) | Self::Dyn(r, _, _) => r } }
+}
 
 fn stack_canon(addr: VReg, offset: i32, alias: &StackAliasInfo) -> Option<(u32, u32)> {
     let &(root, cur) = alias.stack_regs.get(&addr)?;
     eff_offset(cur, offset).map(|eff| (root, eff))
 }
 
+fn promo_key(
+    addr: VReg, offset: i32, loop_defs: &HashSet<VReg>, alias: &StackAliasInfo,
+) -> Option<PromoKey> {
+    if let Some((r, e)) = stack_canon(addr, offset, alias) {
+        Some(PromoKey::Const(r, e))
+    } else if !loop_defs.contains(&addr) {
+        alias.dyn_stack_regs.get(&addr).map(|&r| PromoKey::Dyn(r, addr, offset))
+    } else {
+        None
+    }
+}
+
 fn mem_op_conflicts(
     op_addr: VReg, op_off: i32, cand_addr: VReg, cand_off: i32,
-    canon: (u32, u32), mem: &FuncMemInfo,
+    canon: PromoKey, mem: &FuncMemInfo,
 ) -> bool {
-    let (root, eff) = canon;
+    let root = canon.root();
     let is_esc = mem.alias.escaped_bases.contains(&root);
-    if let Some((r2, e2)) = stack_canon(op_addr, op_off, &mem.alias) {
-        if r2 == root { return (eff as i64 - e2 as i64).abs() < 8; }
-        return is_esc && mem.alias.escaped_bases.contains(&r2);
+    if let Some(r2) = stack_root(op_addr, &mem.alias) {
+        if r2 != root { return is_esc && mem.alias.escaped_bases.contains(&r2); }
+        if let (PromoKey::Const(_, e1), Some((_, e2))) = (canon, stack_canon(op_addr, op_off, &mem.alias)) {
+            return (e1 as i64 - e2 as i64).abs() < 8;
+        }
+        if let PromoKey::Dyn(_, ca, co) = canon {
+            if op_addr == ca { return (co as i64 - op_off as i64).abs() < 8; }
+        }
+        return true;
     }
     is_esc || load64_aliases_store64(cand_addr, cand_off, op_addr, op_off, mem)
 }
 
 fn has_unsafe_root_use(ins: &Inst, root: u32, alias: &StackAliasInfo, uses: &mut Vec<VReg>) -> bool {
-    let is_root = |v: VReg| alias.stack_regs.get(&v).is_some_and(|&(r, _)| r == root);
+    let is_root = |v: VReg| stack_root(v, alias) == Some(root);
     match *ins {
         Inst::StackAddr { .. } | Inst::Load64 { .. } | Inst::Store64 { .. } => false,
         Inst::Mov { dst, .. } | Inst::BinOp { op: IrBinOp::Add | IrBinOp::Sub, dst, .. }
@@ -67,31 +92,23 @@ fn calls_and_elems_safe(
 }
 
 fn is_promotable_acc(
-    slice: &[Inst], canon: (u32, u32), sample: (VReg, i32),
+    slice: &[Inst], canon: PromoKey, sample: (VReg, i32),
     loop_defs: &HashSet<VReg>, mem: &FuncMemInfo, lmem: &LoopMemSummary,
 ) -> bool {
-    let (root, _) = canon;
+    let root = canon.root();
     let (addr, offset) = sample;
     if !calls_and_elems_safe(slice, root, addr, mem, lmem) { return false; }
     for ins in slice {
         match *ins {
             Inst::Load64 { dst, addr: la, offset: lo } => {
-                if stack_canon(la, lo, &mem.alias) == Some(canon) {
-                    if loop_defs.contains(&la) || dst == la || mem.alias.stack_regs.contains_key(&dst) {
-                        return false;
-                    }
-                } else if mem_op_conflicts(la, lo, addr, offset, canon, mem) {
-                    return false;
-                }
+                if promo_key(la, lo, loop_defs, &mem.alias) == Some(canon) {
+                    if loop_defs.contains(&la) || dst == la || stack_root(dst, &mem.alias).is_some() { return false; }
+                } else if mem_op_conflicts(la, lo, addr, offset, canon, mem) { return false; }
             }
             Inst::Store64 { src, addr: sa, offset: so } => {
-                if stack_canon(sa, so, &mem.alias) == Some(canon) {
-                    if loop_defs.contains(&sa) || mem.alias.stack_regs.contains_key(&src) {
-                        return false;
-                    }
-                } else if mem_op_conflicts(sa, so, addr, offset, canon, mem) {
-                    return false;
-                }
+                if promo_key(sa, so, loop_defs, &mem.alias) == Some(canon) {
+                    if loop_defs.contains(&sa) || stack_root(src, &mem.alias).is_some() { return false; }
+                } else if mem_op_conflicts(sa, so, addr, offset, canon, mem) { return false; }
             }
             _ => {}
         }
@@ -101,8 +118,8 @@ fn is_promotable_acc(
 
 fn find_acc_candidate(
     slice: &[Inst], loop_defs: &HashSet<VReg>, mem: &FuncMemInfo, lmem: &LoopMemSummary,
-) -> Option<((u32, u32), (VReg, i32))> {
-    let mut stats: HashMap<(u32, u32), (bool, bool, VReg, i32)> = HashMap::new();
+) -> Option<(PromoKey, (VReg, i32))> {
+    let mut stats: HashMap<PromoKey, (bool, bool, VReg, i32)> = HashMap::new();
     let mut order = Vec::new();
     for ins in slice {
         let (is_load, addr, offset) = match *ins {
@@ -111,7 +128,7 @@ fn find_acc_candidate(
             _ => continue,
         };
         if loop_defs.contains(&addr) { continue; }
-        let Some(canon) = stack_canon(addr, offset, &mem.alias) else { continue; };
+        let Some(canon) = promo_key(addr, offset, loop_defs, &mem.alias) else { continue; };
         let entry = stats.entry(canon).or_insert_with(|| {
             order.push(canon);
             (false, false, addr, offset)
@@ -144,15 +161,11 @@ fn try_promote_one_loop(
     for (rel, ins) in slice.iter().enumerate() {
         match *ins {
             Inst::Load64 { dst, addr: la, offset: lo }
-                if stack_canon(la, lo, &mem.alias) == Some(canon) =>
-            {
-                edits.insert(start + rel, Some(Inst::Mov { dst, src: acc_reg }));
-            }
+                if promo_key(la, lo, &loop_defs, &mem.alias) == Some(canon) =>
+            { edits.insert(start + rel, Some(Inst::Mov { dst, src: acc_reg })); }
             Inst::Store64 { src, addr: sa, offset: so }
-                if stack_canon(sa, so, &mem.alias) == Some(canon) =>
-            {
-                edits.insert(start + rel, Some(Inst::Mov { dst: acc_reg, src }));
-            }
+                if promo_key(sa, so, &loop_defs, &mem.alias) == Some(canon) =>
+            { edits.insert(start + rel, Some(Inst::Mov { dst: acc_reg, src })); }
             _ => {}
         }
     }

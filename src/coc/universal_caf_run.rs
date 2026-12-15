@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
 
 use crate::blake3::{hash_bytes, hash_hex};
 use crate::codegen::Target;
+use crate::os_exec::{exec_status_retry, write_unique_temp_exec};
 use super::universal_caf::{
     build_caf_signing_msg, CafEntry, CAF_KIND_NATIVE, CAF_KIND_WASM, HCAF_V2_HEADER_LEN,
     MAGIC_HCAF_V2,
 };
 
 const MAX_CAF_ENTRIES: usize = 1024;
-static CAF_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 pub struct UniversalCafIndex {
@@ -23,11 +20,6 @@ pub struct UniversalCafIndex {
     pub signer_hex: Option<String>,
     pub bundle_blake3: String,
     pub entries: Vec<CafEntry>,
-}
-
-struct TempExecGuard(PathBuf);
-impl Drop for TempExecGuard {
-    fn drop(&mut self) { let _ = fs::remove_file(&self.0); }
 }
 
 fn read_slice<'a>(b: &'a [u8], off: usize, len: usize, label: &str) -> Result<&'a [u8], String> {
@@ -139,41 +131,6 @@ fn find_native_match(entries: &[CafEntry], host: Target) -> Option<&CafEntry> {
     None
 }
 
-fn write_unique_temp_exec(bytes: &[u8], ext: &str) -> Result<TempExecGuard, String> {
-    let dir = std::env::temp_dir();
-    for _ in 0..8 {
-        let seq = CAF_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!("helo_caf_run_{}_{}{}", std::process::id(), seq, ext));
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        { use std::os::unix::fs::OpenOptionsExt; opts.mode(0o700); }
-        match opts.open(&path) {
-            Ok(mut f) => {
-                let guard = TempExecGuard(path);
-                f.write_all(bytes).and_then(|()| f.flush()).map_err(|e| e.to_string())?;
-                return Ok(guard);
-            }
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-    Err("failed to allocate unique temporary CAF executable".to_string())
-}
-
-fn exec_status_retry(path: &Path, program_args: &[String]) -> Result<ExitStatus, String> {
-    for attempt in 0..9u64 {
-        match Command::new(path).args(program_args).status() {
-            Ok(st) => return Ok(st),
-            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy || e.raw_os_error() == Some(26) => {
-                std::thread::sleep(Duration::from_millis(5 * (attempt + 1).min(4)));
-            }
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-    Command::new(path).args(program_args).status().map_err(|e| e.to_string())
-}
-
 pub fn run_universal_caf(
     path: &Path, program_args: &[String], expected_pk: Option<&[u8; 32]>,
 ) -> Result<(i32, String), String> {
@@ -181,8 +138,10 @@ pub fn run_universal_caf(
     let index = inspect_universal_caf(&bytes, expected_pk)?;
     let host = Target::host();
     if let Some(nat) = find_native_match(&index.entries, host) {
-        let tmp = write_unique_temp_exec(&nat.bytes, host.default_extension())?;
-        let status = exec_status_retry(&tmp.0, program_args)?;
+        let tmp = write_unique_temp_exec("helo_caf_run", host.default_extension(), &nat.bytes)?;
+        let mut cmd = Command::new(&tmp.0);
+        cmd.args(program_args);
+        let status = exec_status_retry(&mut cmd).map_err(|e| e.to_string())?;
         return Ok((status.code().unwrap_or(1), host.name().to_string()));
     }
     if let Some(wasm) = index.entries.iter().find(|e| e.kind == CAF_KIND_WASM) {

@@ -14,6 +14,7 @@ pub mod inst_mem;
 pub mod inst_simd;
 pub mod inst_simd_ternary;
 pub mod inst_simd_ternary_4r;
+pub mod loop_unroll_x64;
 pub mod module;
 pub mod regalloc_x64;
 pub mod registers;

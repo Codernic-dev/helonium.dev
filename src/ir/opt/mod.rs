@@ -30,6 +30,7 @@ pub mod mem2reg;
 pub mod regalloc;
 pub mod sroa;
 mod stack_alias;
+mod stack_alias_dyn;
 pub mod tco;
 mod tco_peel;
 pub mod unroll;
