@@ -38,20 +38,6 @@ fn main() -> i64 {
     fs::write(dir.join("main.hl"), src).expect("write main.hl");
 }
 
-fn mark_exec(p: &std::path::Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(p).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(p, perms).unwrap();
-    }
-    #[cfg(not(unix))]
-    {
-        assert!(p.exists(), "expected executable artifact at {:?}", p);
-    }
-}
-
 #[test]
 fn s5_freestanding_arm64_linux_and_macos() {
     let tmp = make_tmp_dir("freestanding");
@@ -109,7 +95,7 @@ fn s5_selfhost_cross_targets_arm64() {
     let mac_bytes = fs::read(&mac_out).unwrap();
     assert_eq!(u32::from_le_bytes(mac_bytes[0..4].try_into().unwrap()), 0xfeed_facf);
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        mark_exec(&mac_out);
+        common::write_executable_atomic(&mac_out, &mac_bytes).unwrap();
         assert_eq!(common::exec_output_retry(&mac_out, &[]).unwrap().status.code(), Some(42));
     }
     let _ = fs::remove_dir_all(&tmp);

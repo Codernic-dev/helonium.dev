@@ -17,19 +17,6 @@ fn temp_path(name: &str) -> PathBuf {
     p
 }
 
-fn set_exec_perms(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = fs::Permissions::from_mode(0o755);
-        fs::set_permissions(path, perms).expect("set executable permissions");
-    }
-    #[cfg(not(unix))]
-    {
-        assert!(path.exists(), "expected executable artifact at {:?}", path);
-    }
-}
-
 fn run_cmd_in_env(exe: &Path, args: &[&str]) -> std::process::Output {
     let mut cmd = Command::new(exe);
     cmd.env("PATH", "").args(args);
@@ -66,7 +53,8 @@ fn run_stage_build(compiler: &Path, src: &str, out: &Path) {
         &["build", src, "-o", &out_str, "--target", Target::host().name()],
     );
     assert!(res.status.success(), "stage build failed: {:?}", res);
-    set_exec_perms(out);
+    let bytes = fs::read(out).expect("read stage output");
+    common::write_executable_atomic(out, &bytes).expect("write executable stage output");
 }
 
 fn scan_dir_for_forbidden(dir: &Path, forbidden: &[&str]) {

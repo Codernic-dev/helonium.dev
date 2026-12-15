@@ -13,7 +13,7 @@ use super::loop_unroll_arm64::{
     emit_b_placeholder, emit_preheader_bound_arm64, emit_scalar_tail_arm64,
     emit_unroll_guard_arm64, UnrollCand,
 };
-use crate::ir::{IrFunc, VReg};
+use crate::ir::{IrBinOp, IrFunc, VReg};
 
 #[inline]
 pub(super) fn enc_eor_16b(vd: u32) -> u32 {
@@ -86,8 +86,9 @@ fn emit_reduce_preheader(
     match kind {
         SimdReduceKind::AddIv => { emit_neon_preheader(words, iv_hw); None }
         SimdReduceKind::AddExpr { op, c } => { emit_expr_preheader_arm64(words, vreg_base, iv_hw, op, c); None }
-        SimdReduceKind::AddArrI64 { ptr } | SimdReduceKind::XorArrI64 { ptr } => {
-            Some(emit_arr_preheader_arm64(words, vreg_base, ptr))
+        SimdReduceKind::AddArrI64 { ptr } | SimdReduceKind::XorArrI64 { ptr }
+        | SimdReduceKind::AndArrI64 { ptr } | SimdReduceKind::OrArrI64 { ptr } => {
+            Some(emit_arr_preheader_arm64(words, vreg_base, ptr, matches!(kind, SimdReduceKind::AndArrI64 { .. })))
         }
     }
 }
@@ -105,7 +106,12 @@ pub(super) fn try_emit_simd_reduce_arm64(
             .or_else(|| super::loop_simd_fp_arm64::try_emit_simd_f64_arm64(f, cand, consts, st, vreg_base));
     };
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.words.len() * 4;
-    let is_xor = matches!(kind, SimdReduceKind::XorArrI64 { .. });
+    let bit_op = match kind {
+        SimdReduceKind::XorArrI64 { .. } => Some(IrBinOp::BitXor),
+        SimdReduceKind::AndArrI64 { .. } => Some(IrBinOp::BitAnd),
+        SimdReduceKind::OrArrI64 { .. } => Some(IrBinOp::BitOr),
+        _ => None,
+    };
     let ptr_hw = emit_reduce_preheader(st.words, vreg_base, iv_hw, kind);
     let adj = if cand.body_lbl.is_some() { 7 } else { 8 };
     let bound_reg = Some(17u32);
@@ -114,14 +120,14 @@ pub(super) fn try_emit_simd_reduce_arm64(
     let mut guard_idxs = emit_unroll_guard_arm64(st.words, vreg_base, consts, &cand.bounds, adj, bound_reg);
     if let Some(d) = pre_vs { guard_idxs.push(d); }
     match ptr_hw {
-        Some(base) => emit_arr_loop_body_arm64(st.words, iv_hw, base, is_xor),
+        Some(base) => emit_arr_loop_body_arm64(st.words, iv_hw, base, bit_op),
         None => emit_neon_loop_body(st.words, iv_hw),
     }
     let b_back = emit_b_placeholder(st.words);
     st.fixups.push(FixupKind::Branch26 { inst_idx: b_back, target_byte_off: simd_hdr_off });
     let merge_off = st.words.len() * 4;
     for inst_idx in guard_idxs { st.fixups.push(FixupKind::Branch26 { inst_idx, target_byte_off: merge_off }); }
-    if is_xor { super::loop_simd_xor_arm64::emit_neon_xor_merge(st.words, acc_hw); } else { emit_neon_merge(st.words, acc_hw); }
+    if let Some(op) = bit_op { super::loop_simd_xor_arm64::emit_neon_bit_merge(st.words, acc_hw, op); } else { emit_neon_merge(st.words, acc_hw); }
     let scalar_off = st.words.len() * 4;
     emit_scalar_tail_arm64(f, cand, scalar_off, st, vreg_base);
     Some(cand.end_idx)

@@ -22,11 +22,13 @@ pub(super) enum SimdReduceKind {
     AddExpr { op: IrBinOp, c: ConstOrVReg },
     AddArrI64 { ptr: VReg },
     XorArrI64 { ptr: VReg },
+    AndArrI64 { ptr: VReg },
+    OrArrI64 { ptr: VReg },
 }
 
 fn match_acc_binop(tail: &[Inst], val: VReg, iv: VReg, limit: VReg) -> Option<(VReg, IrBinOp)> {
     let Inst::BinOp { op, dst, lhs, rhs } = *tail.first()? else { return None; };
-    if !matches!(op, IrBinOp::Add | IrBinOp::BitXor) { return None; }
+    if !matches!(op, IrBinOp::Add | IrBinOp::BitXor | IrBinOp::BitAnd | IrBinOp::BitOr) { return None; }
     let acc = match tail.len() {
         1 => dst,
         2 => match tail[1] {
@@ -92,10 +94,11 @@ pub(super) fn match_simd_reduce_x64(
         if acc == ptr {
             return None;
         }
-        let k = if red_op == IrBinOp::BitXor {
-            SimdReduceKind::XorArrI64 { ptr }
-        } else {
-            SimdReduceKind::AddArrI64 { ptr }
+        let k = match red_op {
+            IrBinOp::BitXor => SimdReduceKind::XorArrI64 { ptr },
+            IrBinOp::BitAnd => SimdReduceKind::AndArrI64 { ptr },
+            IrBinOp::BitOr => SimdReduceKind::OrArrI64 { ptr },
+            _ => SimdReduceKind::AddArrI64 { ptr },
         };
         (acc, k)
     } else {
@@ -105,7 +108,7 @@ pub(super) fn match_simd_reduce_x64(
     else {
         return None;
     };
-    if matches!(kind, SimdReduceKind::XorArrI64 { .. }) && acc_hw == 0 {
+    if matches!(kind, SimdReduceKind::XorArrI64 { .. } | SimdReduceKind::AndArrI64 { .. } | SimdReduceKind::OrArrI64 { .. }) && acc_hw == 0 {
         return None;
     }
     Some((iv_hw, acc_hw, kind))
@@ -155,9 +158,10 @@ pub(super) fn emit_expr_preheader_x64(
     emit_vpbroadcastq_ymm(code, 8, 8);
 }
 
-pub(super) fn emit_arr_preheader_x64(code: &mut Vec<u8>, stack: u32, ptr: VReg) -> u8 {
+pub(super) fn emit_arr_preheader_x64(code: &mut Vec<u8>, stack: u32, ptr: VReg, all_ones: bool) -> u8 {
     for d in 0..4u8 {
-        emit_vpxor_ymm_zero(code, d);
+        if all_ones { super::loop_simd_xor_x64::emit_vpcmpeqd_ymm_ones(code, d); }
+        else { emit_vpxor_ymm_zero(code, d); }
     }
     match lookup_vloc(ptr) {
         Some(VLoc::Reg(hw)) if (hw & 7) != 5 => hw,
@@ -180,15 +184,14 @@ pub(super) fn emit_vmovdqu_sib(code: &mut Vec<u8>, dst_ymm: u8, base: u8, iv_hw:
     }
 }
 
-pub(super) fn emit_arr_loop_body_x64(code: &mut Vec<u8>, iv_hw: u8, base: u8, is_xor: bool) {
+pub(super) fn emit_arr_loop_body_x64(code: &mut Vec<u8>, iv_hw: u8, base: u8, bit_op: Option<IrBinOp>) {
     for k in 0..4u8 {
         emit_vmovdqu_sib(code, k + 4, base, iv_hw, k * 32);
     }
     for k in 0..4u8 {
-        if is_xor {
-            super::loop_simd_xor_x64::emit_vpxor_ymm(code, k, k, k + 4);
-        } else {
-            emit_vpaddq_ymm(code, k, k, k + 4);
+        match bit_op {
+            Some(op) => super::loop_simd_xor_x64::emit_vpbit_ymm(code, op, k, k, k + 4),
+            None => emit_vpaddq_ymm(code, k, k, k + 4),
         }
     }
     emit_alu_reg_imm32(code, 0, iv_hw, 16);

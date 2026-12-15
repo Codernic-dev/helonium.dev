@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 #[cfg(any(unix, all(windows, target_arch = "x86_64")))]
 #[repr(C, align(16))]
-struct JmpBuf([u64; 32]);
+struct JmpBuf([u64; 48]);
 
 #[cfg(any(unix, all(windows, target_arch = "x86_64")))]
 thread_local! {
@@ -58,7 +58,7 @@ pub fn call_jit_fn0_trapped(entry: usize) -> i32 {
     if entry == 0 { return -1; }
     #[cfg(any(unix, all(windows, target_arch = "x86_64")))]
     {
-        let mut buf = JmpBuf([0u64; 32]);
+        let mut buf = JmpBuf([0u64; 48]);
         let buf_ptr = buf.0.as_mut_ptr();
         let prev = TRAP_JMP.with(|c| { let p = c.get(); c.set(buf_ptr); p });
         let _g = JmpGuard(prev);

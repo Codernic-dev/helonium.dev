@@ -16,28 +16,16 @@ use super::loop_unroll_x64::{
 use super::module::OsAbi;
 use super::regalloc_x64::{emit_load_vreg_x64, lookup_vloc};
 use crate::ir::opt::regalloc::VLoc;
-use crate::ir::{IrFunc, VReg};
+use crate::ir::{IrBinOp, IrFunc, VReg};
 
 pub(super) fn avx2_supported() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        std::arch::is_x86_feature_detected!("avx2")
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        false
-    }
+    #[cfg(target_arch = "x86_64")] { std::arch::is_x86_feature_detected!("avx2") }
+    #[cfg(not(target_arch = "x86_64"))] { false }
 }
 
 pub(super) fn fma_supported() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        std::arch::is_x86_feature_detected!("fma")
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        false
-    }
+    #[cfg(target_arch = "x86_64")] { std::arch::is_x86_feature_detected!("fma") }
+    #[cfg(not(target_arch = "x86_64"))] { false }
 }
 
 fn emit_vmovdqu_xmm_rsp(code: &mut Vec<u8>, load: bool, xmm: u8, disp: u8) {
@@ -156,8 +144,9 @@ fn emit_reduce_preheader_x64(
     match kind {
         SimdReduceKind::AddIv => { emit_simd_preheader(code, iv_hw); None }
         SimdReduceKind::AddExpr { op, c } => { emit_expr_preheader_x64(code, stack, iv_hw, op, c); None }
-        SimdReduceKind::AddArrI64 { ptr } | SimdReduceKind::XorArrI64 { ptr } => {
-            Some(emit_arr_preheader_x64(code, stack, ptr))
+        SimdReduceKind::AddArrI64 { ptr } | SimdReduceKind::XorArrI64 { ptr }
+        | SimdReduceKind::AndArrI64 { ptr } | SimdReduceKind::OrArrI64 { ptr } => {
+            Some(emit_arr_preheader_x64(code, stack, ptr, matches!(kind, SimdReduceKind::AndArrI64 { .. })))
         }
     }
 }
@@ -182,16 +171,21 @@ pub(super) fn try_emit_simd_reduce_x64(
     let simd_hdr_off = st.code.len();
     let mut guard_disps = emit_unroll_guard(st.code, ctx.local_stack_bytes, opt, &cand.bounds, adj, bound_reg);
     if let Some(d) = pre_jo { guard_disps.push(d); }
-    let is_xor = matches!(kind, SimdReduceKind::XorArrI64 { .. });
+    let bit_op = match kind {
+        SimdReduceKind::XorArrI64 { .. } => Some(IrBinOp::BitXor),
+        SimdReduceKind::AndArrI64 { .. } => Some(IrBinOp::BitAnd),
+        SimdReduceKind::OrArrI64 { .. } => Some(IrBinOp::BitOr),
+        _ => None,
+    };
     match ptr_base {
-        Some(base) => emit_arr_loop_body_x64(st.code, iv_hw, base, is_xor),
+        Some(base) => emit_arr_loop_body_x64(st.code, iv_hw, base, bit_op),
         None => emit_simd_loop_body(st.code, iv_hw),
     }
     let d_back = emit_jmp_placeholder(st.code);
     st.fixups.push(super::blob::Fixup::Rel32 { disp_pos: d_back, target_off: simd_hdr_off });
     let merge_off = st.code.len();
     for d in guard_disps { st.fixups.push(super::blob::Fixup::Rel32 { disp_pos: d, target_off: merge_off }); }
-    if is_xor { super::loop_simd_xor_x64::emit_xor_merge_x64(st.code, acc_hw); } else { emit_simd_merge(st.code, acc_hw); }
+    if let Some(op) = bit_op { super::loop_simd_xor_x64::emit_bit_merge_x64(st.code, acc_hw, op); } else { emit_simd_merge(st.code, acc_hw); }
     if ctx.abi == OsAbi::Windows { emit_win64_restore_xmm(st.code, 4); }
     let scalar_off = st.code.len();
     emit_scalar_tail(f, cand, scalar_off, st, ctx, opt);

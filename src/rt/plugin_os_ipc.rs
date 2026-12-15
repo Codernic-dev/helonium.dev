@@ -86,6 +86,14 @@ pub(crate) fn decode_hex_32(s: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
+pub(crate) fn decode_and_zeroize_hex_32(s: String) -> Option<[u8; 32]> {
+    let decoded = decode_hex_32(&s);
+    let mut raw = s.into_bytes();
+    raw.fill(0);
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    decoded
+}
+
 pub(crate) fn build_canonical_ipc_header(
     cap_mask: u32, max_ticks: i64, max_bytes: i64, m_len: u32, in_len: u32, b_len: u32,
 ) -> [u8; 32] {
@@ -116,10 +124,14 @@ pub(crate) fn verify_worker_provenance(prov_key: &[u8; 32], req: &WorkerRequest)
 
 pub(crate) fn spawn_isolated_worker(exe: PathBuf, prov_key: &[u8; 32]) -> std::io::Result<Child> {
     let mut cmd = Command::new(exe);
+    let hex_key = encode_hex_32(prov_key);
     cmd.env_clear()
         .env("HELO_SANDBOX_WORKER", "1")
         .env("HELO_SANDBOX_IPC_FD", "2")
-        .env("HELO_SANDBOX_PROV_KEY", encode_hex_32(prov_key));
+        .env("HELO_SANDBOX_PROV_KEY", &hex_key);
+    let mut key_bytes = hex_key.into_bytes();
+    key_bytes.fill(0);
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
     #[cfg(windows)]
     for key in ["SystemRoot", "WINDIR"] {
         if let Some(val) = std::env::var_os(key) {

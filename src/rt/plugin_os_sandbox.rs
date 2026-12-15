@@ -3,7 +3,7 @@
 use crate::codegen::jit::MappedJitModule;
 use crate::rt::bytes_store::{alloc_bytes_buf, read_bytes_buf};
 use crate::rt::plugin_os_ipc::{
-    decode_hex_32, read_bounded_worker_request, verify_worker_provenance, write_worker_reply,
+    decode_and_zeroize_hex_32, read_bounded_worker_request, verify_worker_provenance, write_worker_reply,
 };
 use crate::rt::plugin_sandbox::SandboxGuard;
 
@@ -163,7 +163,7 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
 fn apply_kernel_sandbox(_max_ticks: i64, _max_bytes: i64) -> Result<(), String> { Ok(()) }
 
 pub fn run_sandbox_worker_main() -> i32 {
-    let prov_key = std::env::var("HELO_SANDBOX_PROV_KEY").ok().and_then(|s| decode_hex_32(&s));
+    let prov_key = std::env::var("HELO_SANDBOX_PROV_KEY").ok().and_then(decode_and_zeroize_hex_32);
     std::env::remove_var("HELO_SANDBOX_PROV_KEY");
     let req = match read_bounded_worker_request() {
         Ok(req) => req,

@@ -75,6 +75,12 @@ fn validate_blob_header(blob: &[u8], page_align: usize) -> Result<(usize, usize)
     if blob.starts_with(b"\0asm") {
         return Err("corrupt hosted native module: WASM bytecode cannot be mapped as native JIT".into());
     }
+    if blob.starts_with(b"\x7fELF")
+        || blob.starts_with(b"MZ")
+        || matches!(blob.get(0..4), Some([0xfe, 0xed, 0xfa, 0xce | 0xcf] | [0xce | 0xcf, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe]))
+    {
+        return Err("corrupt hosted native module: foreign binary format cannot be mapped as native JIT".into());
+    }
     if blob.len() < JIT_HEADER_BYTES {
         return Err("corrupt hosted native module (< 40 bytes)".into());
     }
@@ -165,6 +171,9 @@ impl MappedJitModule {
 
     pub fn guard_layout(&self) -> (usize, usize, usize) { (self.base_addr, self.addr, self.addr + self.size) }
     pub fn provenance_hash(&self) -> [u8; 32] { self.provenance_hash }
+    pub fn verify_provenance(&self, expected: &[u8; 32]) -> bool {
+        crate::rt::crypto::constant_time_eq(&self.provenance_hash, expected)
+    }
 
     /// Executes the mapped JIT module under `HostExecGuard`.
     pub fn execute(&self) -> i32 {

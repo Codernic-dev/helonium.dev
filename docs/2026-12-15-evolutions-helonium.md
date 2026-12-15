@@ -425,3 +425,53 @@
   - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 AVX2 `xmm6..9`/`xmm6..11` save/restore, `SetProcessMitigationPolicy`, and `JOB_OBJECT` verification.
   - Remediate remaining `tests/` direct `fs::write` + `Command::new` ETXTBSY patterns outside `tests/common/mod.rs` (`v04`, `v07`, `v095`, `v10`, `v16`, `v17`, `ui_codegen_test`) using atomic rename/retry helpers.
 
+## 15. Cycle 25 — `helonium-core` `explore` (2026-12-15)
+
+### Parallel Breakthrough Probes & Merged Tracks
+
+1. **Bitwise `BitAnd`/`BitOr`/`BitXor` SIMD Vectorization & `.hl` Slice Loop Audit (`src/codegen/x86_64/loop_simd_{expr_x64,xor_x64,x64}.rs`, `src/codegen/arm64/loop_simd_{expr_arm64,xor_arm64,arm64}.rs`, `tests/v50_bitwise_simd_and_or_tests.rs`) — MERGED**:
+   - Generalized bitwise array and expression reductions across both x86_64 AVX2 and ARM64 NEON to support `AndArrI64` (`vpand`/`and.16b`, initialized to all-ones via `vpcmpeqd`/`movi.2d`) and `OrArrI64` (`vpor`/`orr.16b`) alongside `XorArrI64` (`vpxor`/`eor.16b`).
+   - Root-cause audit of `BENCH_V49_HL_XOR_10M kernel_us=9794` vs `BENCH_V47_SIMD_ARR_I64 arr_10m_elf_us=602`: `a.len()` is already hoisted (`Load64` before `LabelId(0)`), `a.get(i)` bounds checks are eliminated by `bce`, and `XorArrI64` emits AVX2 `vpxor ymm`; the ~9.7 ms total came from `main()`'s 800,000 `b.push(0)` setup calls inside `mapped.execute()`. Isolating the 10M-element `.hl` slice reduction (`1100 - 100` reps / 10) in `tests/v50_bitwise_simd_and_or_tests.rs` (`196` LOC, `3/3` passing, including `qemu-aarch64` ELF parity) achieves `BENCH_V50_HL_SLICE_10M xor_10m_us=328 and_10m_us=324 or_10m_us=327`.
+
+2. **JIT Provenance, Seccomp Sandbox & Cross-OS Hardening (`src/codegen/jit/ffi.rs`, `src/rt/plugin_os_{ipc,sandbox,sandbox_win}.rs`, `src/rt/trap_jmp.rs`, `tests/v50_sandbox_provenance_tests.rs`) — MERGED**:
+   - Added constant-time `MappedJitModule::verify_provenance` (`SPEC-SEC-PROVENANCE-001`) and explicit foreign binary header rejection (`\0asm` WASM, `\x7fELF`, `MZ`, Mach-O) in `validate_blob_header` (`src/codegen/jit/ffi.rs`, `194` LOC).
+   - Zeroized `HELO_SANDBOX_PROV_KEY` hex buffers in `spawn_isolated_worker` and `run_sandbox_worker_main` (`decode_and_zeroize_hex_32`), added Windows `PROCESS_IMAGE_LOAD_POLICY` (`10`, `0x0000_0007`) to `WIN_MITIGATION_POLICIES`, and expanded `JmpBuf` from `[u64; 32]` to `[u64; 48]` (`src/rt/trap_jmp.rs`, `77` LOC).
+   - Verified in `tests/v50_sandbox_provenance_tests.rs` (`168` LOC, `3/3` passing): `HPLG` v2/v3 provenance/tamper rejection, foreign binary rejection, and Linux x86_64 seccomp kills (`mprotect`, `clone`, `fork`, `vfork`, `ptrace`, `prctl`, `process_vm_readv`, `process_vm_writev`, `memfd_create`, `execveat`, `userfaultfd`, `mmap(PROT_EXEC)`).
+
+3. **ETXTBSY Test Hygiene Remediation (`tests/v10_selfhost_bootstrap_tests.rs`, `tests/v17_s5_selfhost_arm64_dwarf_tests.rs`) — MERGED**:
+   - Audited 14 target test files outside `tests/common/mod.rs`: `v04`, `v07`, `v095`, `v10_os_abi`, `v16`, `v17_s2..s4`, and `ui_codegen_test` were already clean or only invoke `CARGO_BIN_EXE_helo`; migrated `tests/v10_selfhost_bootstrap_tests.rs` (`154` LOC) and `tests/v17_s5_selfhost_arm64_dwarf_tests.rs` (`149` LOC) off local `set_permissions(0o755)` helpers onto `common::write_executable_atomic` and `common::exec_output_retry`.
+
+### Post-Edit Verification
+
+| Verification Command | Result |
+| --- | --- |
+| `cargo clippy --all-targets -- -D warnings` | `0` warnings |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet` | `129` blocks (`457` passed, `0` failed, `0` ignored) |
+| `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v47_codegen_simd_expr_arr_tests --test v49_bitwise_surface_tests --test v50_bitwise_simd_and_or_tests --test v50_sandbox_provenance_tests -- --nocapture` | `14` passed (`4+4+3+3`), `0` failed; `BENCH_V50_HL_SLICE_10M xor_10m_us=328 and_10m_us=324 or_10m_us=327` |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins` | `0` errors, `0` warnings |
+| `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins` | `0` errors, `0` warnings |
+| `HELO_SKIP_METAL_SHIMS=1 RUSTFLAGS="-D warnings" cargo check --target x86_64-apple-darwin --lib --bins` | `0` errors, `0` warnings |
+| `codernic-pirsig-audit --json` (`src/codegen/x86_64/`, `src/codegen/arm64/`, `tests/`) | `0` violations (`26/26`, `24/24`, `116/116`) |
+
+### Dead-Ends & Next-Cycle Recommendations
+
+- **Dead-End**: Native `MAP_JIT` (`pthread_jit_write_protect_np`), `aarch64` `__clear_cache`, and Windows `JOB_OBJECT` / `SetProcessMitigationPolicy` / Win64 AVX2 runtime execution cannot be executed on the Linux host and require Apple Silicon macOS and Windows CI runners.
+- **Dead-End**: Moving `PR_SET_DUMPABLE(0)`/`RLIMIT_CORE(0)` earlier in `run_sandbox_worker_main` via a new `unsafe` block was deferred to avoid introducing additional `[UNSAFE_BLOCK]` Pirsig violations in `src/rt/`.
+- **Next-Cycle Recommendations**:
+  - Run native `cargo test` on Apple Silicon macOS and Windows CI runners for end-to-end `MAP_JIT`, Win64 AVX2 `xmm6..9`/`xmm6..11` save/restore, `PROCESS_IMAGE_LOAD_POLICY` / `PROCESS_DYNAMIC_CODE_POLICY`, and `JOB_OBJECT` verification.
+  - Extend SIMD reduction vectorization to `f64` min/max (`vminpd`/`vmaxpd`, `fmin.2d`/`fmax.2d`) and `i64` min/max (`vpminsq`/`smin` or compare+blend) slice loops.
+  - Isolate setup allocations outside `mapped.execute()` or pre-build buffers in `BENCH_V49_HL_XOR_10M` / `v50` setup paths if end-to-end `.hl` microbenchmark variance needs tightening.
+
+### Cycle 25 `converge` Gate (2026-12-15)
+
+- Converged all Cycle 25 edits (`src/codegen/x86_64/loop_simd_{expr_x64,xor_x64,x64}.rs`, `src/codegen/arm64/loop_simd_{expr_arm64,xor_arm64,arm64}.rs`, `src/codegen/jit/ffi.rs`, `src/rt/plugin_os_{ipc,sandbox,sandbox_win}.rs`, `src/rt/trap_jmp.rs`, `tests/v10_selfhost_bootstrap_tests.rs`, `tests/v17_s5_selfhost_arm64_dwarf_tests.rs`, `tests/v50_bitwise_simd_and_or_tests.rs`, `tests/v50_sandbox_provenance_tests.rs`) onto `main`.
+- Post-merge verification:
+  - `cargo clippy --all-targets -- -D warnings`: `0` warnings.
+  - `HELO_PACKAGES_DIR="$PWD/packages" cargo test --quiet`: `129` blocks (`457` passed, `0` failed, `0` ignored).
+  - `HELO_PACKAGES_DIR="$PWD/packages" cargo test --release --test v47_codegen_simd_expr_arr_tests --test v49_bitwise_surface_tests --test v50_bitwise_simd_and_or_tests --test v50_sandbox_provenance_tests -- --nocapture`: `14` passed (`4+4+3+3`), `0` failed (`BENCH_V47_SIMD_ARR_I64 arr_10m_elf_us=742`, `BENCH_V49_HL_XOR_10M kernel_us=9417`, `BENCH_V50_HL_SLICE_10M xor_10m_us=344 and_10m_us=351 or_10m_us=339`).
+  - `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-gnu --lib --bins`: `0` errors, `0` warnings.
+  - `RUSTFLAGS="-D warnings" cargo check --target x86_64-pc-windows-msvc --lib --bins`: `0` errors, `0` warnings.
+  - `HELO_SKIP_METAL_SHIMS=1 RUSTFLAGS="-D warnings" cargo check --target x86_64-apple-darwin --lib --bins`: `0` errors, `0` warnings.
+  - `codernic-pirsig-audit --json`: `0` violations across `src/codegen/x86_64/` (`26/26`), `src/codegen/arm64/` (`24/24`), and `tests/` (`116/116`); `src/` `603/621` passed (`145` violations, all pre-existing `[UNSAFE_BLOCK]` / `[RAW_POINTER]` / `[FROM_RAW_PARTS]`, `0` file/fn LOC violations).
+
+
