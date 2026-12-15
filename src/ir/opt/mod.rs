@@ -28,6 +28,8 @@ mod licm_promo;
 mod licm_sink;
 pub mod mem2reg;
 pub mod regalloc;
+pub mod sret_sroa;
+mod sret_analyze;
 pub mod sroa;
 mod stack_alias;
 mod stack_alias_dyn;
@@ -105,6 +107,7 @@ pub fn optimize_module(ir: &mut IrModule) {
     let pre_summaries = summarize_module(ir);
     par_each_func(&mut ir.funcs, &pre_summaries, pre_inline_opt);
     inline::inline_small_calls(ir);
+    sret_sroa::run_sret_sroa(ir);
     let post_summaries = summarize_module(ir);
     par_each_func(&mut ir.funcs, &post_summaries, post_inline_opt);
 }

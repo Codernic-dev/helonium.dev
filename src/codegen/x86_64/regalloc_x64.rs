@@ -32,6 +32,27 @@ pub fn lookup_vloc(v: VReg) -> Option<VLoc> {
     })
 }
 
+pub fn swap_vloc_x64(v: VReg, new_loc: VLoc) -> Option<VLoc> {
+    X64_REGALLOC.with(|c| {
+        let mut borrow = c.borrow_mut();
+        let (p, _) = borrow.as_mut()?;
+        let slot = p.locs.get_mut(v.0 as usize)?;
+        Some(std::mem::replace(slot, new_loc))
+    })
+}
+
+pub fn free_caller_regs_x64(abi_windows: bool) -> Vec<u8> {
+    let pool: &[u8] = if abi_windows { &[8, 9, 10, 11] } else { &[8, 9, 10, 11, 6, 7] };
+    X64_REGALLOC.with(|c| {
+        let borrow = c.borrow();
+        let Some((p, _)) = borrow.as_ref() else { return pool.to_vec(); };
+        pool.iter()
+            .copied()
+            .filter(|&r| !p.locs.contains(&VLoc::Reg(r)))
+            .collect()
+    })
+}
+
 pub fn emit_mov_gpr(code: &mut Vec<u8>, dst: u8, src: u8) {
     if dst == src { return; }
     let rex = 0x48 | if dst >= 8 { 1 } else { 0 } | if src >= 8 { 4 } else { 0 };

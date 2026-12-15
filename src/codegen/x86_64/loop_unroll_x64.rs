@@ -9,6 +9,8 @@ use super::fast_emit::{
     resolve_reg_or_load, X64FnOpt,
 };
 use super::fn_prologue::FnCtxX64;
+use super::loop_accum_x64::{build_accum_plan, emit_accum_init, emit_accum_merge, emit_unrolled_body_x64};
+use super::module::OsAbi;
 use super::regalloc_x64::emit_load_vreg_x64;
 use crate::ir::opt::cfg::inst_def;
 use crate::ir::{Inst, IrBinOp, IrFunc, LabelId, VReg};
@@ -61,13 +63,10 @@ pub fn collect_single_def_consts(f: &IrFunc) -> HashMap<VReg, i64> {
 }
 
 fn is_straight_inst(ins: &Inst) -> bool {
-    matches!(
-        ins,
-        Inst::ConstInt { .. } | Inst::StackAddr { .. } | Inst::Load64 { .. } | Inst::Store64 { .. }
-            | Inst::Mov { .. } | Inst::BinOp { .. } | Inst::UnOp { .. } | Inst::FloatBinOp { .. }
-            | Inst::FloatUnOp { .. } | Inst::Float32BinOp { .. } | Inst::FloatCast { .. }
-            | Inst::IntCast { .. } | Inst::LoadElem { .. } | Inst::StoreElem { .. } | Inst::SimdOp { .. }
-    )
+    matches!(ins, Inst::ConstInt { .. } | Inst::StackAddr { .. } | Inst::Load64 { .. } | Inst::Store64 { .. }
+        | Inst::Mov { .. } | Inst::BinOp { .. } | Inst::UnOp { .. } | Inst::FloatBinOp { .. }
+        | Inst::FloatUnOp { .. } | Inst::Float32BinOp { .. } | Inst::FloatCast { .. }
+        | Inst::IntCast { .. } | Inst::LoadElem { .. } | Inst::StoreElem { .. } | Inst::SimdOp { .. })
 }
 
 fn match_iv_step(ins: &Inst, consts: &HashMap<VReg, i64>) -> Option<VReg> {
@@ -181,17 +180,21 @@ pub fn try_emit_unrolled_loop_x64(
     st: &mut EmitStateX64<'_>, ctx: &FnCtxX64, opt: &X64FnOpt,
 ) -> Option<usize> {
     let cand = match_top_tested(f, idx, opt, consts).or_else(|| match_bottom_tested(f, idx, opt, consts))?;
+    let accum = build_accum_plan(
+        &f.insts[cand.body_start..cand.iv_step_idx], cand.bounds.iv, cand.bounds.limit, ctx.abi == OsAbi::Windows,
+    );
     st.label_offsets[cand.hdr_lbl.0 as usize] = st.code.len();
+    if let Some(ref ap) = accum { emit_accum_init(st.code, ap); }
     let unroll_hdr_off = st.code.len();
     let adj = if cand.body_lbl.is_some() { 3 } else { 4 };
     let guard_disps = emit_unroll_guard(st.code, ctx.local_stack_bytes, opt, &cand.bounds, adj);
-    for _ in 0..4 {
-        for inst in &f.insts[cand.body_start..=cand.iv_step_idx] { emit_straight_inst_x64(inst, st.code, st.fixups, ctx, opt); }
-    }
+    emit_unrolled_body_x64(&f.insts[cand.body_start..=cand.iv_step_idx], cand.bounds.iv, accum.as_ref(), st, ctx, opt);
     let d_back = emit_jmp_placeholder(st.code);
     st.fixups.push(Fixup::Rel32 { disp_pos: d_back, target_off: unroll_hdr_off });
+    let merge_off = st.code.len();
+    for d in guard_disps { st.fixups.push(Fixup::Rel32 { disp_pos: d, target_off: merge_off }); }
+    if let Some(ref ap) = accum { emit_accum_merge(st.code, ap); }
     let scalar_off = st.code.len();
-    for d in guard_disps { st.fixups.push(Fixup::Rel32 { disp_pos: d, target_off: scalar_off }); }
     emit_scalar_tail(f, &cand, scalar_off, st, ctx, opt);
     Some(cand.end_idx)
 }
