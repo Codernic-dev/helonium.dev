@@ -9,7 +9,9 @@ use helonium::rt::bytes_rt::parse_hex_bytes;
 use helonium::rt::crypto::ed25519;
 use helonium::rt::plugin_capsule::{decode_and_verify_hplug_trusted, encode_hplug, PluginCapsule};
 use helonium::rt::plugin_sandbox::{PluginTrap, SandboxGuard};
-use helonium::{build_plugin_capsule_signed, run_project_jit, run_source_jit, verify_source_in_memory, VerifyOptions};
+#[cfg(unix)]
+use helonium::run_source_jit;
+use helonium::{build_plugin_capsule_signed, run_project_jit, verify_source_in_memory, VerifyOptions};
 
 static S4_LOCK: Mutex<()> = Mutex::new(());
 
@@ -148,7 +150,9 @@ fn s4_guard_pages_and_os_isolated_worker() {
 #[test]
 fn s4_linear_mmap_and_shm_region_borrow_safety() {
     let _g = S4_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let ok_src = r#"
+    #[cfg(unix)]
+    {
+        let ok_src = r#"
 fn main() -> i64 {
     let mut shm = sys::shm_region_create("/helo_s4_shm_linear", 64);
     let w = shm.as_mut_slice();
@@ -160,7 +164,8 @@ fn main() -> i64 {
     0
 }
 "#;
-    assert_eq!(run_source_jit(ok_src, vec!["s4_shm.hl".into()]).unwrap().1, 0);
+        assert_eq!(run_source_jit(ok_src, vec!["s4_shm.hl".into()]).unwrap().1, 0);
+    }
     let close_while_borrowed = "fn main() -> i64 {\n    let shm = sys::shm_region_create(\"/helo_s4_bad1\", 32);\n    let s = shm.as_slice();\n    let _ = shm.close(true);\n    s.get(0).to_i64()\n}\n";
     let r1 = verify_source_in_memory(close_while_borrowed, &VerifyOptions::default());
     assert!(!r1.ok && r1.diagnostics.iter().any(|d| d.code == "E0505"), "expected E0505: {:?}", r1.diagnostics);
