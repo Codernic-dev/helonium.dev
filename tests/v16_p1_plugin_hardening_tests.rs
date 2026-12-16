@@ -58,7 +58,7 @@ fn main() -> i64 {
     let plug_hl = dir.join("plug.hl");
     fs::write(&plug_hl, plug_src).unwrap();
     let cap_path = dir.join("shift.hplug");
-    let cap_str = cap_path.display().to_string();
+    let cap_str = cap_path.to_string_lossy().replace('\\', "/");
     let main_src = format!(
         "use adapters::tool::LocalTool;\nuse ports::tool::ToolPort;\nfn main() {{\n    let _t = LocalTool {{}};\n    let plug = Plugin::<ToolPort>::load(\"{cap_str}\");\n    let src = Bytes::from_str(\"abc\");\n    let out = plug.call_bytes(\"shift\", &src);\n    assert_eq(out.to_utf8(), \"bcd\");\n    assert_eq(src.to_utf8(), \"abc\");\n}}\n"
     );
@@ -87,7 +87,7 @@ fn main() -> i64 {
     let plug_hl = dir.join("spin.hl");
     fs::write(&plug_hl, plug_src).unwrap();
     let cap_path = dir.join("spin.hplug");
-    let cap_str = cap_path.display().to_string();
+    let cap_str = cap_path.to_string_lossy().replace('\\', "/");
     let main_src = format!(
         "use adapters::tool::LocalTool;\nuse ports::tool::ToolPort;\nfn main() {{\n    let _t = LocalTool {{}};\n    let plug = Plugin::<ToolPort>::load(\"{cap_str}\");\n    let inp = Bytes::new();\n    let out = plug.call_bounded(\"spin\", &inp, 250, 65536);\n    assert_eq(out.len(), 0);\n    assert_eq(plug.last_trap().contains(\"OutOfFuel\"), true);\n}}\n"
     );
@@ -114,7 +114,7 @@ fn main() -> i64 {
     let plug_hl = dir.join("oom.hl");
     fs::write(&plug_hl, plug_src).unwrap();
     let cap_path = dir.join("oom.hplug");
-    let cap_str = cap_path.display().to_string();
+    let cap_str = cap_path.to_string_lossy().replace('\\', "/");
     let main_src = format!(
         "use adapters::tool::LocalTool;\nuse ports::tool::ToolPort;\nfn main() {{\n    let _t = LocalTool {{}};\n    let plug = Plugin::<ToolPort>::load(\"{cap_str}\");\n    let inp = Bytes::new();\n    let out = plug.call_bounded(\"oom\", &inp, 50000, 4096);\n    assert_eq(out.len(), 0);\n    assert_eq(plug.last_trap().contains(\"OutOfMemory\"), true);\n}}\n"
     );

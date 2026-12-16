@@ -104,7 +104,8 @@ fn s4_metered_stdlib_fuel_traps_and_safe_ffi_exit() {
     fs::write(&tensor_hl, "#[capabilities(pure)]\nfn main() -> i64 {\n    let a = deming::ones(128, 128);\n    let b = deming::ones(128, 128);\n    let _c = a.matmul(&b);\n    0\n}\n").unwrap();
     let main_src = format!(
         "use adapters::t::Dummy;\nuse ports::t::Tool;\nfn main() {{\n    let _d = Dummy {{}};\n    let inp = Bytes::new();\n    let pr = Plugin::<Tool>::load(\"{}\");\n    assert_eq(pr.call_bounded(\"x\", &inp, 50, 65536).len(), 0);\n    assert_eq(pr.last_trap().contains(\"OutOfFuel\"), true);\n    let pt = Plugin::<Tool>::load(\"{}\");\n    assert_eq(pt.call_bounded(\"x\", &inp, 80, 4194304).len(), 0);\n    assert_eq(pt.last_trap().contains(\"OutOfFuel\"), true);\n}}\n",
-        dir.join("r.hplug").display(), dir.join("t.hplug").display()
+        dir.join("r.hplug").to_string_lossy().replace('\\', "/"),
+        dir.join("t.hplug").to_string_lossy().replace('\\', "/")
     );
     init_port_app(&dir, &main_src);
     fs::write(dir.join("r.hplug"), build_plugin_capsule_signed(&regex_hl, Some(&dir), Some("Tool"), None).unwrap().0).unwrap();
@@ -129,7 +130,8 @@ fn s4_guard_pages_and_os_isolated_worker() {
     fs::write(evil_dir.join("src/main.hl"), "#[capabilities(fs)]\nfn main() -> i64 {\n    let s = fs::read_to_string(\"/etc/passwd\");\n    plugin::ret_bytes(Bytes::from_str(s));\n    0\n}\n").unwrap();
     let main_src = format!(
         "use adapters::t::Dummy;\nuse ports::t::Tool;\nfn main() {{\n    let _d = Dummy {{}};\n    let pg = Plugin::<Tool>::load(\"{}\");\n    let src_b = Bytes::from_str(\"abc\");\n    let res = pg.call_isolated(\"ok\", &src_b, 100000, 65536);\n    assert_eq(res.to_utf8(), \"cde\");\n    let pe = Plugin::<Tool>::load(\"{}\");\n    let empty_b = Bytes::new();\n    let bad = pe.call_isolated(\"fs\", &empty_b, 100000, 65536);\n    assert_eq(bad.len(), 0);\n}}\n",
-        dir.join("good.hplug").display(), dir.join("fs.hplug").display()
+        dir.join("good.hplug").to_string_lossy().replace('\\', "/"),
+        dir.join("fs.hplug").to_string_lossy().replace('\\', "/")
     );
     init_port_app(&dir, &main_src);
     let (good_b, _) = build_plugin_capsule_signed(&good_hl, Some(&dir), Some("Tool"), None).unwrap();
