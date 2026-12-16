@@ -97,6 +97,7 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         if syscall(linux::SYS_CLOSE_RANGE, 3usize, u32::MAX as usize, 0usize) != 0 {
             for fd in 3..4096 { let _ = close(fd); }
         }
+        let req_ll = std::env::var_os("HELO_SANDBOX_REQUIRE_LANDLOCK").as_deref() == Some(std::ffi::OsStr::new("1"));
         let abi = syscall(linux::SYS_LANDLOCK_CREATE_RULESET, 0usize, 0usize, linux::LANDLOCK_CREATE_RULESET_VERSION);
         if abi >= 1 {
             let (attr, attr_sz) = linux::landlock_ruleset_attr_for_abi(abi);
@@ -106,10 +107,10 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
                 let err = std::io::Error::last_os_error();
                 let _ = close(fd as i32);
                 if rc != 0 { return Err(format!("SandboxError: landlock_restrict_self failed: {err}")); }
-            } else if !linux::is_landlock_unsupported(std::io::Error::last_os_error().raw_os_error()) {
+            } else if req_ll || !linux::is_landlock_unsupported(std::io::Error::last_os_error().raw_os_error()) {
                 return Err(format!("SandboxError: landlock_create_ruleset failed: {}", std::io::Error::last_os_error()));
             }
-        } else if !linux::is_landlock_unsupported(std::io::Error::last_os_error().raw_os_error()) {
+        } else if req_ll || !linux::is_landlock_unsupported(std::io::Error::last_os_error().raw_os_error()) {
             return Err(format!("SandboxError: landlock_create_ruleset(version) failed: {}", std::io::Error::last_os_error()));
         }
         if prctl(65, 1, 0, 0, 0) != 0 && !matches!(std::io::Error::last_os_error().raw_os_error(), Some(1 | 22 | 38)) {
@@ -149,10 +150,11 @@ fn apply_kernel_sandbox(max_ticks: i64, max_bytes: i64) -> Result<(), String> {
         unsafe { CloseHandle(job); }
         return Err("SandboxError: AssignProcessToJobObject failed".into());
     }
+    let strict_mit = std::env::var_os("HELO_SANDBOX_STRICT_MITIGATIONS").as_deref() == Some(std::ffi::OsStr::new("1"));
     for &(pol, val) in win::WIN_MITIGATION_POLICIES {
         if unsafe { SetProcessMitigationPolicy(pol, std::ptr::addr_of!(val) as usize, std::mem::size_of::<u32>()) == 0 } {
             let err = std::io::Error::last_os_error();
-            if win::should_fail_win_mitigation(pol, err.raw_os_error()) {
+            if strict_mit || win::should_fail_win_mitigation(pol, err.raw_os_error()) {
                 return Err(format!("SandboxError: SetProcessMitigationPolicy({pol}) failed: {err}"));
             }
         }

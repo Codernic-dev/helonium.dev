@@ -94,35 +94,41 @@ impl VerifiedIr {
 /// Opaque native JIT blob emitted directly by the Helonium compiler pipeline.
 /// Cannot be constructed outside the crate from arbitrary bytes.
 #[derive(Clone)]
-pub struct VerifiedJitBlob(Vec<u8>);
+pub struct VerifiedJitBlob {
+    bytes: Vec<u8>,
+    from_auth_cache: bool,
+}
 
 impl VerifiedJitBlob {
-    pub fn as_bytes(&self) -> &[u8] { &self.0 }
+    pub fn as_bytes(&self) -> &[u8] { &self.bytes }
+    pub fn is_from_authenticated_cache(&self) -> bool { self.from_auth_cache }
 }
 
 pub fn emit_verified_hosted_blob(ir: &VerifiedIr, target: crate::codegen::Target) -> Result<VerifiedJitBlob, String> {
     crate::ir::verify::verify_ir_module(&ir.0)?;
-    emit_hosted_blob(&ir.0, target).map(VerifiedJitBlob)
+    emit_hosted_blob(&ir.0, target).map(|bytes| VerifiedJitBlob { bytes, from_auth_cache: false })
 }
 
 pub(crate) fn emit_verified_hosted_blob_from_ir(ir: &crate::ir::IrModule, target: crate::codegen::Target) -> Result<VerifiedJitBlob, String> {
     crate::ir::verify::verify_ir_module(ir)?;
-    emit_hosted_blob(ir, target).map(VerifiedJitBlob)
+    emit_hosted_blob(ir, target).map(|bytes| VerifiedJitBlob { bytes, from_auth_cache: false })
 }
 
-pub(crate) fn verified_blob_from_cached_bytes(bytes: Vec<u8>) -> VerifiedJitBlob {
-    VerifiedJitBlob(bytes)
+pub(crate) fn verified_blob_from_cached_bytes(bytes: Vec<u8>) -> Result<VerifiedJitBlob, String> {
+    let guard_size = JIT_GUARD_PAGE.max(pages::host_page_size());
+    ffi::validate_blob_header(&bytes, guard_size)?;
+    Ok(VerifiedJitBlob { bytes, from_auth_cache: true })
 }
 
 pub fn execute_verified_hosted_module(blob: &VerifiedJitBlob) -> Result<i32, String> {
     let _guard = HostExecGuard::enter();
     let _watchdog = crate::sys_limits::MemoryWatchdog::start_for_host();
-    let mapped = MappedJitModule::map_verified_blob(&blob.0)?;
+    let mapped = MappedJitModule::map_verified_blob(&blob.bytes)?;
     Ok(mapped.execute())
 }
 
 pub fn map_verified_module(blob: &VerifiedJitBlob) -> Result<MappedJitModule, String> {
-    MappedJitModule::map_verified_blob(&blob.0)
+    MappedJitModule::map_verified_blob(&blob.bytes)
 }
 
 pub fn verify_and_map_hplug(bytes: &[u8], expected_abi: Option<&[u8; 32]>) -> Result<MappedJitModule, String> {

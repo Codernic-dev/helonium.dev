@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::blake3;
+use crate::jit_disk_cache_auth::{compute_frame_mac, verify_frame_mac};
 use crate::dce::TreeShakeReport;
 use crate::oracle::{FileAuditRow, OracleCounts, OracleLimits, OracleReport};
 use crate::span::FileRole;
 
-const BUILD_MAGIC: &[u8; 8] = b"HELOPRJ1";
-pub const FORMAT_VERSION: u32 = 2;
+const BUILD_MAGIC: &[u8; 8] = b"HELOPRJ2";
+pub const FORMAT_VERSION: u32 = 3;
 const FRAME_HEADER_LEN: usize = 8 + 4 + 4 + 32;
 
 pub struct CachedProjectBuild {
@@ -88,29 +88,29 @@ fn u8_to_role(v: u8) -> Option<FileRole> {
     })
 }
 
-pub(crate) fn frame_encode(magic: &[u8; 8], body: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn frame_encode(magic: &[u8; 8], body: &[u8], key: &[u8; 32]) -> Option<Vec<u8>> {
     let len_u32 = u32::try_from(body.len()).ok()?;
-    let digest = blake3::hash_bytes(body);
     let mut out = Vec::with_capacity(FRAME_HEADER_LEN + body.len());
     out.extend_from_slice(magic);
     put_u32(&mut out, FORMAT_VERSION);
     put_u32(&mut out, len_u32);
-    out.extend_from_slice(&digest);
+    let mac = compute_frame_mac(key, &out[..16], body);
+    out.extend_from_slice(&mac);
     out.extend_from_slice(body);
     Some(out)
 }
 
-pub(crate) fn frame_decode<'a>(magic: &[u8; 8], raw: &'a [u8]) -> Option<&'a [u8]> {
+pub(crate) fn frame_decode<'a>(magic: &[u8; 8], raw: &'a [u8], key: &[u8; 32]) -> Option<&'a [u8]> {
     if raw.len() < FRAME_HEADER_LEN || &raw[..8] != magic { return None; }
     let ver = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]);
     let len = u32::from_le_bytes([raw[12], raw[13], raw[14], raw[15]]) as usize;
     if ver != FORMAT_VERSION || FRAME_HEADER_LEN.checked_add(len) != Some(raw.len()) { return None; }
     let body = &raw[FRAME_HEADER_LEN..];
-    if blake3::hash_bytes(body) != raw[16..48] { return None; }
+    if !verify_frame_mac(key, &raw[..16], body, &raw[16..48]) { return None; }
     Some(body)
 }
 
-pub fn encode_build(build: &CachedProjectBuild) -> Option<Vec<u8>> {
+pub fn encode_build(build: &CachedProjectBuild, key: &[u8; 32]) -> Option<Vec<u8>> {
     let mut body = Vec::with_capacity(build.payload.len() + 256);
     body.push(u8::from(build.uses_rt));
     put_u64(&mut body, build.lines as u64);
@@ -142,11 +142,11 @@ pub fn encode_build(build: &CachedProjectBuild) -> Option<Vec<u8>> {
         put_u64(&mut body, f.fn_count as u64);
     }
     put_bytes(&mut body, &build.payload)?;
-    frame_encode(BUILD_MAGIC, &body)
+    frame_encode(BUILD_MAGIC, &body, key)
 }
 
-pub fn decode_build(raw: &[u8]) -> Option<CachedProjectBuild> {
-    let mut cur = Cursor(frame_decode(BUILD_MAGIC, raw)?);
+pub fn decode_build(raw: &[u8], key: &[u8; 32]) -> Option<CachedProjectBuild> {
+    let mut cur = Cursor(frame_decode(BUILD_MAGIC, raw, key)?);
     let uses_rt = cur.u8()? != 0;
     let lines = cur.usize()?;
     let func_count = cur.usize()?;

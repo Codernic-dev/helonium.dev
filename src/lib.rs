@@ -8,6 +8,7 @@ pub mod parser; pub mod rt; pub mod sdk; pub mod sema; pub mod span;
 pub mod sys_limits; pub mod ui_ir; pub mod verify;
 
 pub mod jit_disk_cache;
+mod jit_disk_cache_auth;
 pub mod project_disk_cache;
 mod project_disk_cache_codec;
 mod project_disk_cache_index;

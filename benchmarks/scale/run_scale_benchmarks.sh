@@ -231,7 +231,7 @@ for wl in alloc_arena db_kv_10k http_loopback; do
   bench_workload "$wl"
 done
 
-CPU_MODEL=$(lscpu 2>/dev/null | awk -F: '/Model name/ { gsub(/^[ \t]+/, "", $2); print $2; exit }')
+CPU_MODEL=$(LC_ALL=C lscpu 2>/dev/null | awk -F: '/Model name/ { gsub(/^[ \t]+/, "", $2); print $2; exit }')
 cat > "$JSON_OUT" <<EOF
 {
   "generated_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",

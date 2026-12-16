@@ -26,10 +26,10 @@ fn artifact_from_cache(
 
 fn jit_from_cache(
     hit: CachedProjectBuild, total: std::time::Duration,
-) -> (CompileTimings, codegen::jit::VerifiedJitBlob, OracleReport) {
+) -> Result<(CompileTimings, codegen::jit::VerifiedJitBlob, OracleReport), String> {
     let timings = cache_timings(&hit, total);
-    let blob = codegen::jit::verified_blob_from_cached_bytes(hit.payload);
-    (timings, blob, hit.report)
+    let blob = codegen::jit::verified_blob_from_cached_bytes(hit.payload)?;
+    Ok((timings, blob, hit.report))
 }
 
 pub fn compile_project_with_mode(
@@ -82,7 +82,7 @@ pub fn compile_verified_project_hosted_jit(
     let total_start = Instant::now();
     let spec = ProjectCacheSpec::hosted_jit(mode);
     if let Some(hit) = project_disk_cache::get_fast(path, &spec) {
-        return Ok(jit_from_cache(hit, total_start.elapsed()));
+        if let Ok(ok) = jit_from_cache(hit, total_start.elapsed()) { return Ok(ok); }
     }
     let t0 = Instant::now();
     let project = loader::load_project_from_path(path, mode)
@@ -91,7 +91,7 @@ pub fn compile_verified_project_hosted_jit(
     let pkey = project_disk_cache::compute_project_key(&project, &spec);
     if let Some(hit) = project_disk_cache::get_by_key(&pkey) {
         let _ = project_disk_cache::put(path, &spec, &project, &pkey, &hit);
-        return Ok(jit_from_cache(hit, total_start.elapsed()));
+        if let Ok(ok) = jit_from_cache(hit, total_start.elapsed()) { return Ok(ok); }
     }
     let (project, mut timings, ir_mod, report) = finish_loaded_pipeline(project, load_dur, total_start)?;
     let t4 = Instant::now();

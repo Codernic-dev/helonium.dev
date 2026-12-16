@@ -54,8 +54,11 @@ pub fn jit_compile_hl_plugin(src: &str, _abi_hash: &[u8; 32], max_caps: u32) -> 
         return Ok(hit.clone());
     }
     if let Some(disk_hit) = crate::jit_disk_cache::get(src.as_bytes(), max_caps) {
-        insert_mem_cache(key, &disk_hit);
-        return Ok(disk_hit);
+        let align = codegen::jit::JIT_GUARD_PAGE.max(codegen::jit::pages::host_page_size());
+        if codegen::jit::ffi::validate_blob_header(&disk_hit.1, align).is_ok() {
+            insert_mem_cache(key, &disk_hit);
+            return Ok(disk_hit);
+        }
     }
     let compiled = compile_hl_plugin_uncached(src, max_caps)?;
     let _ = crate::jit_disk_cache::put(src.as_bytes(), max_caps, compiled.0, &compiled.1);

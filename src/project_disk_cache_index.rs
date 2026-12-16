@@ -11,7 +11,7 @@ use crate::project_disk_cache_codec::{
 };
 use crate::span::FileRole;
 
-const INDEX_MAGIC: &[u8; 8] = b"HELOPDX1";
+const INDEX_MAGIC: &[u8; 8] = b"HELOPDX2";
 pub(crate) const MANIFEST_NAMES: [&str; 4] =
     ["helo.toml", "codernic-manifest.json", "codernic-app.json", "codernic.lock"];
 
@@ -75,7 +75,7 @@ pub(crate) fn build_index_from_loaded(
     })
 }
 
-pub fn encode_index(idx: &ProjectIndex) -> Option<Vec<u8>> {
+pub fn encode_index(idx: &ProjectIndex, key: &[u8; 32]) -> Option<Vec<u8>> {
     let mut body = Vec::with_capacity(256);
     body.extend_from_slice(&idx.entry_fp);
     put_str(&mut body, idx.root_dir.to_str()?)?;
@@ -93,11 +93,11 @@ pub fn encode_index(idx: &ProjectIndex) -> Option<Vec<u8>> {
     put_u32(&mut body, u32::try_from(idx.manifest_files.len()).ok()?);
     for (name, p) in &idx.manifest_files { put_str(&mut body, name)?; put_str(&mut body, p.to_str()?)?; }
     body.extend_from_slice(&idx.project_key);
-    frame_encode(INDEX_MAGIC, &body)
+    frame_encode(INDEX_MAGIC, &body, key)
 }
 
-pub fn decode_index(raw: &[u8]) -> Option<ProjectIndex> {
-    let mut cur = Cursor(frame_decode(INDEX_MAGIC, raw)?);
+pub fn decode_index(raw: &[u8], key: &[u8; 32]) -> Option<ProjectIndex> {
+    let mut cur = Cursor(frame_decode(INDEX_MAGIC, raw, key)?);
     let entry_fp = cur.hash32()?;
     let root_dir = PathBuf::from(cur.str()?);
     let oracle_cfg = OracleConfig {

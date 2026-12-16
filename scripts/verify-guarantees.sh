@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Independent verification gate for Helonium guarantees (clean clone reproducible).
+# Self-contained reproducible verification gate for Helonium guarantees (clean clone reproducible).
 # Runs Clippy zero-warnings check, borrow soundness/differential suites,
 # IR soundness + JIT/capsule fuzzing, hostile sandbox isolation, and JIT concurrency.
 
@@ -25,4 +25,4 @@ cargo test --test v16_p1_plugin_hardening_tests --test v17_s4_security_ed25519_s
 echo "[5/5] Concurrent JIT epoch reclamation & chaos reentrancy"
 cargo test --test v28_jit_concurrency_tests --test v29_jit_chaos_reentrancy_tests --no-fail-fast
 
-echo "ALL HELONIUM INDEPENDENT VERIFICATION GATES PASSED."
+echo "ALL HELONIUM SELF-CONTAINED VERIFICATION GATES PASSED."

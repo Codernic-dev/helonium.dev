@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::blake3::Blake3Hasher;
 use crate::codegen::Target;
+use crate::jit_disk_cache_auth::{hash_compiler_identity, load_or_create_hmac_key};
 use crate::loader::{BuildMode, LoadedProject, OracleConfig, TestFilter};
 use crate::project_disk_cache_codec::{decode_build, encode_build, FORMAT_VERSION};
 use crate::project_disk_cache_index::{
@@ -67,7 +68,7 @@ pub(crate) fn hash_str(h: &mut Blake3Hasher, s: &str) {
 
 fn hash_spec(h: &mut Blake3Hasher, spec: &ProjectCacheSpec) {
     h.update(&FORMAT_VERSION.to_le_bytes());
-    hash_str(h, env!("CARGO_PKG_VERSION"));
+    hash_compiler_identity(h);
     h.update(&[spec.kind as u8, u8::from(spec.debug)]);
     h.update(&[match spec.hosted { None => 0, Some(false) => 1, Some(true) => 2 }]);
     hash_str(h, spec.target.name());
@@ -125,9 +126,10 @@ pub fn compute_project_key(project: &LoadedProject, spec: &ProjectCacheSpec) -> 
 }
 
 pub fn get_by_key_in_dir(dir: &Path, key: &[u8; 32]) -> Option<CachedProjectBuild> {
+    let hmac_key = load_or_create_hmac_key(dir).ok()?;
     let path = build_entry_path(dir, key);
     let raw = fs::read(&path).ok()?;
-    match decode_build(&raw) {
+    match decode_build(&raw, &hmac_key) {
         Some(hit) => Some(hit),
         None => { let _ = fs::remove_file(&path); None }
     }
@@ -137,9 +139,10 @@ pub fn get_by_key(key: &[u8; 32]) -> Option<CachedProjectBuild> { get_by_key_in_
 
 pub fn get_fast(path: &Path, spec: &ProjectCacheSpec) -> Option<CachedProjectBuild> {
     let dir = cache_dir();
+    let hmac_key = load_or_create_hmac_key(&dir).ok()?;
     let idx_path = index_entry_path(&dir, &lookup_key(path, spec));
     let raw_idx = fs::read(&idx_path).ok()?;
-    let Some(idx) = decode_index(&raw_idx) else { let _ = fs::remove_file(&idx_path); return None; };
+    let Some(idx) = decode_index(&raw_idx, &hmac_key) else { let _ = fs::remove_file(&idx_path); return None; };
     if entry_fingerprint(path, spec.mode)? != idx.entry_fp { return None; }
     let disk_manifests = read_existing_manifests(&idx.root_dir);
     if disk_manifests.len() != idx.manifest_files.len()
@@ -183,11 +186,12 @@ pub fn put(
     project_key: &[u8; 32], build: &CachedProjectBuild,
 ) -> io::Result<()> {
     let dir = cache_dir();
-    let encoded_build = encode_build(build)
+    let hmac_key = load_or_create_hmac_key(&dir).map_err(io::Error::other)?;
+    let encoded_build = encode_build(build, &hmac_key)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "project payload exceeds u32"))?;
     atomic_write(&dir, &build_entry_path(&dir, project_key), "pbuild", &encoded_build)?;
     if let Some(idx) = build_index_from_loaded(path, spec.mode, project, *project_key) {
-        if let Some(encoded) = encode_index(&idx) {
+        if let Some(encoded) = encode_index(&idx, &hmac_key) {
             atomic_write(&dir, &index_entry_path(&dir, &lookup_key(path, spec)), "pidx", &encoded)?;
         }
     }

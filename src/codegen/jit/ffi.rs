@@ -22,21 +22,24 @@ pub unsafe fn execute_jit_entry(entry_addr: usize) -> i32 {
     (thunk.entry)()
 }
 
-unsafe fn write_blob_and_symbols(mem: usize, alloc_size: usize, blob: &[u8]) {
-    std::ptr::copy_nonoverlapping(blob.as_ptr(), mem as _, blob.len());
+unsafe fn fill_trap_bytes(addr: usize, len: usize) {
     #[cfg(target_arch = "x86_64")]
-    if alloc_size > blob.len() {
-        std::ptr::write_bytes::<u8>((mem + blob.len()) as _, 0xcc, alloc_size - blob.len());
-    }
+    if len > 0 { std::ptr::write_bytes::<u8>(addr as _, 0xcc, len); }
     #[cfg(target_arch = "aarch64")]
     {
         let brk0 = 0xd420_0000u32.to_le_bytes();
-        for off in ((blob.len() + 3) & !3..alloc_size).step_by(4) {
-            if off + 4 <= alloc_size { std::ptr::copy_nonoverlapping(brk0.as_ptr(), (mem + off) as _, 4); }
+        let (start, end) = ((addr + 3) & !3, addr.saturating_add(len));
+        for p in (start..end).step_by(4) {
+            if p + 4 <= end { std::ptr::copy_nonoverlapping(brk0.as_ptr(), p as _, 4); }
         }
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-    let _ = alloc_size;
+    let _ = (addr, len);
+}
+
+unsafe fn write_blob_and_symbols(mem: usize, alloc_size: usize, blob: &[u8]) {
+    std::ptr::copy_nonoverlapping(blob.as_ptr(), mem as _, blob.len());
+    fill_trap_bytes(mem + blob.len(), alloc_size.saturating_sub(blob.len()));
     let (rt_ptr, wr_ptr, ex_ptr) = host_symbol_pointers();
     std::ptr::copy_nonoverlapping(rt_ptr.to_le_bytes().as_ptr(), mem as _, 8);
     std::ptr::copy_nonoverlapping(wr_ptr.to_le_bytes().as_ptr(), (mem + 8) as _, 8);
@@ -69,20 +72,15 @@ pub const MAX_JIT_BLOB_BYTES: usize = 256 * 1024 * 1024;
 fn validate_code_offset(blob: &[u8], hdr_off: usize, label: &str, allow_zero: bool) -> Result<usize, String> {
     let mut off_bytes = [0u8; 8];
     off_bytes.copy_from_slice(&blob[hdr_off..hdr_off + 8]);
-    let off = usize::try_from(u64::from_le_bytes(off_bytes))
-        .map_err(|_| format!("corrupt hosted native module: {label} offset overflow"))?;
+    let off = usize::try_from(u64::from_le_bytes(off_bytes)).map_err(|_| format!("corrupt hosted native module: {label} offset overflow"))?;
     if allow_zero && off == 0 { return Ok(0); }
-    if off < JIT_HEADER_BYTES || off >= blob.len() {
-        return Err(format!("corrupt hosted native module: {label} offset out of bounds"));
-    }
+    if off < JIT_HEADER_BYTES || off >= blob.len() { return Err(format!("corrupt hosted native module: {label} offset out of bounds")); }
     #[cfg(target_arch = "aarch64")]
-    if !off.is_multiple_of(4) || off.saturating_add(4) > blob.len() {
-        return Err(format!("corrupt hosted native module: invalid aarch64 {label} offset"));
-    }
+    if !off.is_multiple_of(4) || off.saturating_add(4) > blob.len() { return Err(format!("corrupt hosted native module: invalid aarch64 {label} offset")); }
     Ok(off)
 }
 
-fn validate_blob_header(blob: &[u8], page_align: usize) -> Result<(usize, usize), String> {
+pub(crate) fn validate_blob_header(blob: &[u8], page_align: usize) -> Result<(usize, usize), String> {
     if blob.starts_with(b"\0asm") { return Err("corrupt hosted native module: WASM bytecode cannot be mapped as native JIT".into()); }
     if blob.starts_with(b"\x7fELF") || blob.starts_with(b"MZ") || blob.starts_with(b"HPLG") || blob.starts_with(b"PK\x03\x04") || blob.starts_with(b"#!")
         || matches!(blob.get(0..4), Some([0xfe, 0xed, 0xfa, 0xce | 0xcf]
@@ -152,16 +150,12 @@ impl MappedJitModule {
     ) -> Result<Self, String> {
         let base = super::pages::alloc_jit_rwx_pages(total_size)?;
         let mem = base + guard_size;
-        if let Err(e) = protect_none_pages(base, guard_size)
-            .and_then(|()| protect_none_pages(mem + alloc_size, guard_size))
-        {
-            free_jit_pages(base, total_size);
-            return Err(e);
-        }
         super::pages::jit_write_protect(false);
+        fill_trap_bytes(base, guard_size);
         write_blob_and_symbols(mem, alloc_size, blob);
+        fill_trap_bytes(mem + alloc_size, guard_size);
         super::pages::jit_write_protect(true);
-        super::pages::invalidate_jit_icache(mem, alloc_size);
+        super::pages::invalidate_jit_icache(base, total_size);
         Ok(Self { base_addr: base, total_size, addr: mem, size: alloc_size, entry_off, provenance_hash })
     }
 
@@ -186,5 +180,20 @@ impl Drop for MappedJitModule {
         if self.base_addr != 0 && self.total_size != 0 {
             unsafe { free_jit_pages(self.base_addr, self.total_size); }
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_tests {
+    use super::*;
+    #[test]
+    fn macos_map_jit_fallback_executes_without_prot_none() {
+        let (_, vblob) = crate::lib_jit::compile_verified_hosted_jit("fn main() -> i64 { 42 }").unwrap();
+        let b = vblob.as_bytes();
+        let guard = JIT_GUARD_PAGE.max(super::super::pages::host_page_size());
+        let (entry_off, alloc_sz) = validate_blob_header(b, guard).unwrap();
+        let total = guard + alloc_sz + guard;
+        let mapped = unsafe { MappedJitModule::map_blob_macos_jit(guard, alloc_sz, total, entry_off, b, [0; 32]) }.unwrap();
+        assert_eq!(mapped.execute(), 42);
     }
 }

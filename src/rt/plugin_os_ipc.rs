@@ -52,18 +52,18 @@ pub(crate) fn generate_prov_key() -> Result<[u8; 32], String> {
             .map_err(|e| format!("SandboxError: CSPRNG read failed: {e}"))?;
         Ok(key)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        use std::hash::{BuildHasher, RandomState};
-        // Mix 8 independent std::RandomState OS-CSPRNG draws (BCryptGenRandom/ProcessPrng on Windows).
-        let mut seed = [0u8; 64];
-        for (idx, chunk) in seed.chunks_exact_mut(8).enumerate() {
-            chunk.copy_from_slice(&RandomState::new().hash_one(idx).to_le_bytes());
-        }
-        let key = crate::blake3::hash_bytes(&seed);
-        crate::rt::crypto::zeroize::zeroize_bytes(&mut seed);
+        #[link(name = "bcrypt")]
+        extern "system" { fn BCryptGenRandom(h_alg: isize, pb_buffer: *mut u8, cb_buffer: u32, dw_flags: u32) -> i32; }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let mut key = [0u8; 32];
+        let st = unsafe { BCryptGenRandom(0, key.as_mut_ptr(), key.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+        if st != 0 { return Err(format!("SandboxError: BCryptGenRandom failed: status {st:#x}")); }
         Ok(key)
     }
+    #[cfg(not(any(unix, windows)))]
+    { Err("SandboxError: no OS CSPRNG available on this target".into()) }
 }
 
 pub(crate) fn encode_hex_32(bytes: &[u8; 32]) -> String {

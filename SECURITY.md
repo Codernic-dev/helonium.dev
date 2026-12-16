@@ -4,7 +4,7 @@
 
 | Version | Status |
 | :--- | :--- |
-| `2.0.x` | Supported (active security & compiler updates) |
+| `2.1.x` | Supported (active security & compiler updates) |
 | `< 2.0` | End of life |
 
 ## Security Model & Scope
@@ -20,7 +20,7 @@ Helonium enforces three explicit security layers documented in [Security, Memory
 If you discover a security vulnerability in the compiler, stdlib/crypto implementation, `.hplug` capsule loader, JIT memory protections, or toolchain installers, please report it responsibly **without** opening a public GitHub issue.
 
 - **Email**: `security@helonium.dev`
-- **Include**: Affected component & version (`2.0.x`), minimal `.hl` / `.hplug` or CLI reproduction steps, and expected vs. observed behavior.
+- **Include**: Affected component & version (`2.1.x`), minimal `.hl` / `.hplug` or CLI reproduction steps, and expected vs. observed behavior.
 
 We acknowledge valid reports within **48 hours** and coordinate remediation and advisory publication prior to public disclosure.
 

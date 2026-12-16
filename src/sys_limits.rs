@@ -142,6 +142,7 @@ pub fn run_bounded_queue<T: Send, R: Send, F: Fn(T) -> R + Sync>(
 
 static WATCHDOG_USERS: AtomicUsize = AtomicUsize::new(0);
 static WATCHDOG_STOP: AtomicBool = AtomicBool::new(false);
+static RSS_READ_WARNED: AtomicBool = AtomicBool::new(false);
 static WATCHDOG_GATE: OnceLock<(Mutex<()>, Condvar)> = OnceLock::new();
 static WATCHDOG_THREAD: OnceLock<()> = OnceLock::new();
 
@@ -155,6 +156,9 @@ fn watchdog_loop() {
             continue;
         }
         let rss = read_process_rss_bytes();
+        if rss == 0 && !RSS_READ_WARNED.swap(true, Ordering::AcqRel) {
+            eprintln!("warning: MemoryWatchdog host RSS probe returned 0; process-wide memory limit degraded");
+        }
         if limit > 0 && rss > limit {
             eprintln!(
                 "error[E0603]: Helonium memory budget exceeded ({} MB > {} MB system limit); aborting to protect host OS",
@@ -171,6 +175,7 @@ fn watchdog_loop() {
 pub struct MemoryWatchdog;
 
 impl MemoryWatchdog {
+    /// Starts a process-wide RSS watchdog thread (host last-resort guardrail, not per-worker OS isolation).
     pub fn start_for_host() -> Self {
         let gate = WATCHDOG_GATE.get_or_init(|| (Mutex::new(()), Condvar::new()));
         WATCHDOG_THREAD.get_or_init(|| {

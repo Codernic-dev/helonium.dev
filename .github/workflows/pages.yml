@@ -20,6 +20,8 @@ jobs:
           components: clippy
       - name: Clippy zero-warnings check
         run: cargo clippy --all-targets -- -D warnings
+      - name: Check version & release metadata consistency
+        run: bash scripts/check-version-consistency.sh
       - name: Build companion migrator (helo-migrate)
         run: cargo build --manifest-path tools/helo-migrate/Cargo.toml
       - name: Compiler & runtime test suite
