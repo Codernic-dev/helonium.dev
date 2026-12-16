@@ -10,6 +10,7 @@ pub const SURGICAL_MAGIC: [u8; 16] = [
 ];
 
 pub fn emit_hosted_blob(ir: &IrModule, target: Target) -> Result<Vec<u8>, String> {
+    crate::ir::verify::verify_ir_module(ir)?;
     if ir.main_func.is_none() {
         return Err("cannot run/build module: missing `fn main()` entry point".to_string());
     }

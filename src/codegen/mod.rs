@@ -159,6 +159,7 @@ pub fn emit_executable_with_mode(
     debug: bool,
     hosted: Option<bool>,
 ) -> Result<Vec<u8>, String> {
+    crate::ir::verify::verify_ir_module(ir)?;
     if target == Target::SpirvCompute { return spirv::emit_spirv_module(ir); }
     if target == Target::MetalCompute { return metal::emit_metal_module(ir); }
     if target == Target::CudaPtx { return cuda::emit_cuda_ptx_module(ir); }
