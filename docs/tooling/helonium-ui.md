@@ -20,7 +20,7 @@ Your host React/TypeScript or browser app imports the generated components from 
 
 ## 2. 5-Minute Walkthrough (`react-ts`)
 
-Every command below is verified against `helo` v2.1.0:
+Every command below is verified against `helo` v2.2.0:
 
 ### Step 1 — Initialize a UI Workspace
 

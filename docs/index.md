@@ -2,7 +2,7 @@
 layout: home
 
 hero:
-  name: Helonium v2.1
+  name: Helonium v2.2
   text: AI-Native & Capability-Safe Systems Language
   tagline: Zero-LLVM native compiler with sub-millisecond JIT, static capability safety, built-in architecture checks, and SIMD/GPU acceleration
   actions:
@@ -10,7 +10,7 @@ hero:
       text: Getting Started (5 Min)
       link: /guide/getting-started
     - theme: alt
-      text: Download v2.1.0
+      text: Download v2.2.0
       link: /guide/download
     - theme: alt
       text: Helonium UI Tutorial
@@ -73,6 +73,6 @@ As you go deeper into a codebase—especially one maintained with AI coding agen
 
 ## Where to Go Next
 
-- **New to Helonium?** Start with [Getting Started (5-Min Tour)](/guide/getting-started) or [Download v2.1.0](/guide/download).
+- **New to Helonium?** Start with [Getting Started (5-Min Tour)](/guide/getting-started) or [Download v2.2.0](/guide/download).
 - **Building a Frontend?** Follow the [Helonium UI Step-by-Step Tutorial](/tooling/helonium-ui).
 - **Going Deeper**: Read [Reproducible Benchmarks](/guide/benchmarks), [AI Agent Benchmark](/guide/ai-agent-benchmark), [Security, Proofs & Test Matrix](/guide/security-and-proofs-matrix), [Capabilities & Clean Architecture](/guide/capabilities-and-architecture), [Oracles Reference](/guide/oracles-reference), or [`/llms.txt`](/llms.txt).

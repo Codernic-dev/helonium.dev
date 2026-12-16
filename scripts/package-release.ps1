@@ -1,8 +1,8 @@
 # Copyright (c) Tadeop. All rights reserved.
-# Windows release packager for Helonium v2.1 compiler binaries + full IDE/AI SDKs.
+# Windows release packager for Helonium v2.2 compiler binaries + full IDE/AI SDKs.
 
 param(
-    [string]$Version = "2.1.0",
+    [string]$Version = "2.2.0",
     [string]$Target = "x86_64-pc-windows-msvc",
     [string]$OutDir = ""
 )

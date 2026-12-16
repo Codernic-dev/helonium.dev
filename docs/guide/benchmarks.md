@@ -1,12 +1,12 @@
-# Reproducible Benchmarks (v2.1.0)
+# Reproducible Benchmarks (v2.2.0)
 
-Every performance figure on this page was executed directly on real hardware using [`benchmarks/comp/`](https://github.com/Codernic-dev/helonium.dev/tree/main/benchmarks/comp) and [`benchmarks/scale/`](https://github.com/Codernic-dev/helonium.dev/tree/main/benchmarks/scale) with `helo v2.1.0` (accumulator TCO + `n <= 1` base-case peeling, Granlund-Montgomery constant div/rem, call-aware regalloc, and epoch-reclaimed `RwLock` host JIT). Both strengths and trade-offs vs. LLVM, GCC, and Go are reported transparently.
+Every performance figure on this page was executed directly on real hardware using [`benchmarks/comp/`](https://github.com/Codernic-dev/helonium.dev/tree/main/benchmarks/comp) and [`benchmarks/scale/`](https://github.com/Codernic-dev/helonium.dev/tree/main/benchmarks/scale) with `helo v2.2.0` (accumulator TCO + `n <= 1` base-case peeling, Granlund-Montgomery constant div/rem, call-aware regalloc, and epoch-reclaimed `RwLock` host JIT). Both strengths and trade-offs vs. LLVM, GCC, and Go are reported transparently.
 
 ## Test Environment
 
 - **CPU**: AMD Ryzen 9 9950X3D (16-core / 32-thread `x86_64`)
 - **Compilers**:
-  - `helo v2.1.0` (`rev.58 · 169f821df622`, `--release`, zero external dependencies, zero LLVM)
+  - `helo v2.2.0` (`rev.58 · 169f821df622`, `--release`, zero external dependencies, zero LLVM)
   - `rustc 1.99.0-nightly` (`-C opt-level=3 -C target-cpu=native`, LLVM backend)
   - `gcc 16.2.1` (`-O3 -march=native`)
   - `go 1.27.5` (`-ldflags="-s -w"`)
@@ -85,16 +85,16 @@ Beyond microbenchmarks, [`benchmarks/scale/run_scale_benchmarks.sh`](https://git
 
 | Benchmark | Phase | Median (15×) | p95 | Peak RSS | Binary Size |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `saas_backend_292loc` (hexagonal project) | `cli_check` | `3.187 ms` | `3.493 ms` | `12,024 KB` | — |
-| `saas_backend_292loc` (hexagonal project) | `cli_build` | `42.630 ms` | `51.177 ms` | `69,160 KB` | `16,555,800 B` |
-| `project_100mod_14951loc` (105 `.hl` files) | `cli_check` | `27.038 ms` | `29.333 ms` | `26,084 KB` | — |
-| `project_100mod_14951loc` (105 `.hl` files) | `cli_build` | `2.048 ms` | `9.411 ms` | `12,476 KB` | `244,006 B` |
-| `alloc_arena` (`200k` `Vec` + `str` churn) | `cli_build` | `42.012 ms` | `44.370 ms` | — | `16,555,800 B` |
-| `alloc_arena` (`200k` `Vec` + `str` churn) | `runtime_exec` | `34.582 ms` | `35.214 ms` | `35,556 KB` | `16,555,800 B` |
-| `db_kv_10k` (`10k` sets + `10k` gets) | `cli_build` | `43.059 ms` | `43.903 ms` | — | `16,555,800 B` |
-| `db_kv_10k` (`10k` sets + `10k` gets) | `runtime_exec` | `4.057 ms` | `4.703 ms` | `12,044 KB` | `16,555,800 B` |
-| `http_loopback` (`1,000` TCP JSON roundtrips) | `cli_build` | `42.355 ms` | `43.166 ms` | — | `16,555,800 B` |
-| `http_loopback` (`1,000` TCP JSON roundtrips) | `runtime_exec` | `14.804 ms` | `15.696 ms` | `11,760 KB` | `16,555,800 B` |
+| `saas_backend_292loc` (hexagonal project) | `cli_check` | `3.182 ms` | `3.520 ms` | `11,944 KB` | — |
+| `saas_backend_292loc` (hexagonal project) | `cli_build` | `43.011 ms` | `53.036 ms` | `69,188 KB` | `16,555,800 B` |
+| `project_100mod_14951loc` (105 `.hl` files) | `cli_check` | `27.829 ms` | `30.824 ms` | `25,500 KB` | — |
+| `project_100mod_14951loc` (105 `.hl` files) | `cli_build` | `2.152 ms` | `36.268 ms` | `12,088 KB` | `244,006 B` |
+| `alloc_arena` (`200k` `Vec` + `str` churn) | `cli_build` | `42.965 ms` | `50.725 ms` | — | `16,555,800 B` |
+| `alloc_arena` (`200k` `Vec` + `str` churn) | `runtime_exec` | `35.226 ms` | `35.819 ms` | `35,040 KB` | `16,555,800 B` |
+| `db_kv_10k` (`10k` sets + `10k` gets) | `cli_build` | `43.030 ms` | `56.572 ms` | — | `16,555,800 B` |
+| `db_kv_10k` (`10k` sets + `10k` gets) | `runtime_exec` | `4.145 ms` | `5.129 ms` | `11,712 KB` | `16,555,800 B` |
+| `http_loopback` (`1,000` TCP JSON roundtrips) | `cli_build` | `42.504 ms` | `49.893 ms` | — | `16,555,800 B` |
+| `http_loopback` (`1,000` TCP JSON roundtrips) | `runtime_exec` | `14.852 ms` | `15.597 ms` | `12,120 KB` | `16,555,800 B` |
 
 ---
 

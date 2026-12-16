@@ -11,7 +11,7 @@ META_DATE=$(awk -F= '/^date=/ { print $2; exit }' RELEASE_META)
 
 echo "Checking version consistency against Cargo.toml ($PKG_VER)..."
 test -n "$PKG_VER"
-test "${MIG_VER%%.*}" = "${PKG_VER%%.*}" || { echo "FAIL: tools/helo-migrate/Cargo.toml=$MIG_VER major != ${PKG_VER%%.*}"; exit 1; }
+test "$MIG_VER" = "$PKG_VER" || { echo "FAIL: tools/helo-migrate/Cargo.toml=$MIG_VER != $PKG_VER"; exit 1; }
 test "$META_VER" = "$PKG_VER" || { echo "FAIL: RELEASE_META=$META_VER != $PKG_VER"; exit 1; }
 test -n "$META_DATE" || { echo "FAIL: RELEASE_META date is empty"; exit 1; }
 

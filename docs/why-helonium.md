@@ -69,7 +69,7 @@ Design-by-Contract clauses (`requires` / `ensures`) automatically apply across a
 
 ## Comparison Matrix
 
-| Dimension | Helonium v2.0 | Rust | Go | Python / TypeScript |
+| Dimension | Helonium v2.2 | Rust | Go | Python / TypeScript |
 | :--- | :--- | :--- | :--- | :--- |
 | **Capability Sandboxing** | 11-bit static mask + Ed25519 `.hplug` | Ambient OS | Ambient OS | Ambient OS |
 | **External Toolchain** | Zero crates / Zero LLVM | Cargo + LLVM | Custom GC runtime | VMs + large package trees |
@@ -78,4 +78,4 @@ Design-by-Contract clauses (`requires` / `ensures`) automatically apply across a
 | **Native IoC & Contracts** | `port`, `service`, `inject`, `requires`/`ensures` | Traits | Interfaces | Libraries |
 | **Ternary SIMD** | Native NEON / AVX2 kernels built in | Manual crates | ASM / CGo | C/CUDA bindings |
 
-Next: [Download v2.1.0](/guide/download) or follow the [Getting Started (5-Min Tour)](/guide/getting-started).
+Next: [Download v2.2.0](/guide/download) or follow the [Getting Started (5-Min Tour)](/guide/getting-started).

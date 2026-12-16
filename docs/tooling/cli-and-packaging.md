@@ -1,4 +1,4 @@
-# Helonium CLI & Packaging (v2.1)
+# Helonium CLI & Packaging (v2.2)
 
 The unified `helo` binary handles script execution (`run`), compilation (`build`), static checking (`check`, `oracle`), testing (`test`), formatting (`fmt`), UI compilation (`ui`), SDK generation (`sdk`), and IDE LSP (`lsp`).
 

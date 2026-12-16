@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="2.1.0"
+VERSION="2.2.0"
 TARGET=""
 OUT_DIR="$ROOT_DIR/dist"
 

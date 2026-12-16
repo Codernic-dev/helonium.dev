@@ -1,5 +1,5 @@
 # Copyright (c) Tadeop. All rights reserved.
-# Helonium v2.1 Cross-Platform Installer for Windows (PC / ARM64)
+# Helonium v2.2 Cross-Platform Installer for Windows (PC / ARM64)
 
 param(
     [string]$Version = "latest",
@@ -110,7 +110,7 @@ try {
             $parent = Split-Path -Parent $ideDir
             if ((Test-Path $parent) -or $ideDir.EndsWith(".vscode\extensions")) {
                 New-Item -ItemType Directory -Force -Path $ideDir | Out-Null
-                $dest = Join-Path $ideDir "helonium.helonium-language-support-2.1.0"
+                $dest = Join-Path $ideDir "helonium.helonium-language-support-2.2.0"
                 if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
                 Copy-Item $VscodeSrc $dest -Recurse -Force
                 Write-Host "Installed Helonium IDE extension -> $dest"
