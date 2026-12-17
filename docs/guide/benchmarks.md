@@ -85,16 +85,16 @@ Beyond microbenchmarks, [`benchmarks/scale/run_scale_benchmarks.sh`](https://git
 
 | Benchmark | Phase | Median (15×) | p95 | Peak RSS | Binary Size |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `saas_backend_292loc` (hexagonal project) | `cli_check` | `3.182 ms` | `3.520 ms` | `11,944 KB` | — |
-| `saas_backend_292loc` (hexagonal project) | `cli_build` | `43.011 ms` | `53.036 ms` | `69,188 KB` | `16,555,800 B` |
-| `project_100mod_14951loc` (105 `.hl` files) | `cli_check` | `27.829 ms` | `30.824 ms` | `25,500 KB` | — |
-| `project_100mod_14951loc` (105 `.hl` files) | `cli_build` | `2.152 ms` | `36.268 ms` | `12,088 KB` | `244,006 B` |
-| `alloc_arena` (`200k` `Vec` + `str` churn) | `cli_build` | `42.965 ms` | `50.725 ms` | — | `16,555,800 B` |
-| `alloc_arena` (`200k` `Vec` + `str` churn) | `runtime_exec` | `35.226 ms` | `35.819 ms` | `35,040 KB` | `16,555,800 B` |
-| `db_kv_10k` (`10k` sets + `10k` gets) | `cli_build` | `43.030 ms` | `56.572 ms` | — | `16,555,800 B` |
-| `db_kv_10k` (`10k` sets + `10k` gets) | `runtime_exec` | `4.145 ms` | `5.129 ms` | `11,712 KB` | `16,555,800 B` |
-| `http_loopback` (`1,000` TCP JSON roundtrips) | `cli_build` | `42.504 ms` | `49.893 ms` | — | `16,555,800 B` |
-| `http_loopback` (`1,000` TCP JSON roundtrips) | `runtime_exec` | `14.852 ms` | `15.597 ms` | `12,120 KB` | `16,555,800 B` |
+| `saas_backend_292loc` (hexagonal project) | `cli_check` | `2.918 ms` | `3.626 ms` | `11,860 KB` | — |
+| `saas_backend_292loc` (hexagonal project) | `cli_build` | `42.478 ms` | `63.110 ms` | `69,140 KB` | `16,674,040 B` |
+| `project_100mod_14951loc` (105 `.hl` files) | `cli_check` | `25.903 ms` | `27.559 ms` | `25,868 KB` | — |
+| `project_100mod_14951loc` (105 `.hl` files) | `cli_build` | `2.103 ms` | `33.430 ms` | `11,704 KB` | `244,006 B` |
+| `alloc_arena` (`200k` `Vec` + `str` churn) | `cli_build` | `42.828 ms` | `48.067 ms` | — | `16,674,040 B` |
+| `alloc_arena` (`200k` `Vec` + `str` churn) | `runtime_exec` | `32.446 ms` | `33.237 ms` | `26,296 KB` | `16,674,040 B` |
+| `db_kv_10k` (`10k` sets + `10k` gets) | `cli_build` | `43.102 ms` | `49.405 ms` | — | `16,674,040 B` |
+| `db_kv_10k` (`10k` sets + `10k` gets) | `runtime_exec` | `3.668 ms` | `4.266 ms` | `12,000 KB` | `16,674,040 B` |
+| `http_loopback` (`1,000` TCP JSON roundtrips) | `cli_build` | `42.810 ms` | `48.369 ms` | — | `16,674,040 B` |
+| `http_loopback` (`1,000` TCP JSON roundtrips) | `runtime_exec` | `14.470 ms` | `15.358 ms` | `11,640 KB` | `16,674,040 B` |
 
 ---
 

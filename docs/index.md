@@ -75,4 +75,4 @@ As you go deeper into a codebase—especially one maintained with AI coding agen
 
 - **New to Helonium?** Start with [Getting Started (5-Min Tour)](/guide/getting-started) or [Download v2.2.0](/guide/download).
 - **Building a Frontend?** Follow the [Helonium UI Step-by-Step Tutorial](/tooling/helonium-ui).
-- **Going Deeper**: Read [Reproducible Benchmarks](/guide/benchmarks), [AI Agent Benchmark](/guide/ai-agent-benchmark), [Security, Proofs & Test Matrix](/guide/security-and-proofs-matrix), [Capabilities & Clean Architecture](/guide/capabilities-and-architecture), [Oracles Reference](/guide/oracles-reference), or [`/llms.txt`](/llms.txt).
+- **Going Deeper**: Read [Multi-Project Case Studies](/guide/production-case-studies), [Reproducible Benchmarks](/guide/benchmarks), [AI Agent Benchmark](/guide/ai-agent-benchmark), [Security, Proofs & Test Matrix](/guide/security-and-proofs-matrix), [Capabilities & Clean Architecture](/guide/capabilities-and-architecture), [Oracles Reference](/guide/oracles-reference), or [`/llms.txt`](/llms.txt).

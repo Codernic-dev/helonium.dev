@@ -26,6 +26,7 @@ export default defineConfig({
     nav: [
       { text: 'Home', link: '/../', target: '_self' },
       { text: 'Start Here', link: '/guide/getting-started' },
+      { text: 'CIDD', link: '/guide/cidd' },
       { text: 'Download', link: '/guide/download' },
       { text: 'Helonium UI', link: '/tooling/helonium-ui' },
       { text: 'Stdlib', link: '/stdlib/data-and-regex' },
@@ -37,6 +38,7 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: 'Why Helonium?', link: '/why-helonium' },
+          { text: 'CIDD Methodology', link: '/guide/cidd' },
           { text: 'Download & Install', link: '/guide/download' },
           { text: 'Getting Started (5-Min Tour)', link: '/guide/getting-started' },
           { text: 'Language Syntax', link: '/guide/language-syntax' },
@@ -79,6 +81,7 @@ export default defineConfig({
         text: '5. Production Examples & Tooling',
         collapsed: false,
         items: [
+          { text: 'Multi-Project Case Studies', link: '/guide/production-case-studies' },
           { text: 'Authenticated API Service', link: '/use-cases/authenticated-api-service' },
           { text: 'Fullstack SaaS Reference', link: '/use-cases/saas-fullstack-reference' },
           { text: 'Clean Architecture & Testing', link: '/use-cases/clean-architecture-and-testing' },

@@ -134,10 +134,12 @@ pub fn put_in_dir(dir: &Path, src_bytes: &[u8], max_caps: u32, eff_caps: u32, pa
 }
 
 pub fn get(src_bytes: &[u8], max_caps: u32) -> Option<(u32, Vec<u8>)> {
+    if crate::jit_disk_cache_auth::disk_cache_disabled() { return None; }
     get_in_dir(&cache_dir(), src_bytes, max_caps)
 }
 
 pub fn put(src_bytes: &[u8], max_caps: u32, eff_caps: u32, payload: &[u8]) -> io::Result<()> {
+    if crate::jit_disk_cache_auth::disk_cache_disabled() { return Ok(()); }
     put_in_dir(&cache_dir(), src_bytes, max_caps, eff_caps, payload)
 }
 

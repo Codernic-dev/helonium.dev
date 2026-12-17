@@ -86,20 +86,26 @@ pub unsafe fn free_jit_pages(addr: usize, size: usize) {
 
 #[cfg(target_os = "macos")]
 /// # Safety
+/// Reserves `PROT_NONE` guard pages around a `MAP_JIT` code region via `MAP_FIXED`, falling back to full `MAP_JIT`.
+pub unsafe fn alloc_jit_guarded_rwx_pages(guard_size: usize, alloc_size: usize) -> Result<(usize, bool), String> {
+    extern "C" { fn mmap(addr: usize, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> usize; fn munmap(addr: usize, len: usize) -> i32; }
+    let total = guard_size.checked_add(alloc_size).and_then(|n| n.checked_add(guard_size)).ok_or("JIT guard overflow")?;
+    let base = mmap(0, total, 0, 0x1002, -1, 0);
+    if base != usize::MAX {
+        let code = mmap(base + guard_size, alloc_size, 0x07, 0x1812, -1, 0);
+        if code == base + guard_size { return Ok((base, true)); }
+        let _ = munmap(base, total);
+    }
+    alloc_jit_rwx_pages(total).map(|p| (p, false))
+}
+
+#[cfg(target_os = "macos")]
+/// # Safety
 /// Caller must ensure size is page-aligned and greater than zero.
 pub unsafe fn alloc_jit_rwx_pages(size: usize) -> Result<usize, String> {
-    extern "C" {
-        fn mmap(addr: usize, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> usize;
-    }
-    const PROT_RWX: i32 = 0x01 | 0x02 | 0x04;
-    const MAP_PRIVATE: i32 = 0x0002;
-    const MAP_ANON: i32 = 0x1000;
-    const MAP_JIT: i32 = 0x0800;
-
-    let p = mmap(0, size, PROT_RWX, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
-    if p == usize::MAX {
-        return Err("mmap(MAP_JIT) failed while loading native Helonium module".to_string());
-    }
+    extern "C" { fn mmap(addr: usize, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> usize; }
+    let p = mmap(0, size, 0x07, 0x1802, -1, 0);
+    if p == usize::MAX { return Err("mmap(MAP_JIT) failed while loading native Helonium module".to_string()); }
     Ok(p)
 }
 
@@ -158,18 +164,10 @@ pub unsafe fn alloc_rw_pages(size: usize) -> Result<usize, String> {
 /// # Safety
 /// Caller must ensure addr is a valid allocated memory region of at least size bytes.
 pub unsafe fn protect_rx_pages(addr: usize, size: usize) -> Result<(), String> {
-    extern "system" {
-        fn VirtualProtect(lpAddress: usize, dwSize: usize, flNewProtect: u32, lpflOld: &mut u32) -> i32;
-        fn GetCurrentProcess() -> isize;
-        fn FlushInstructionCache(hProcess: isize, lpBaseAddress: usize, dwSize: usize) -> i32;
-    }
+    extern "system" { fn VirtualProtect(lpAddress: usize, dwSize: usize, flNewProtect: u32, lpflOld: &mut u32) -> i32; fn GetCurrentProcess() -> isize; fn FlushInstructionCache(hProcess: isize, lpBaseAddress: usize, dwSize: usize) -> i32; }
     let mut old = 0u32;
-    if VirtualProtect(addr, size, 0x20, &mut old) == 0 {
-        return Err("VirtualProtect(RX) failed".to_string());
-    }
-    if FlushInstructionCache(GetCurrentProcess(), addr, size) == 0 {
-        return Err("FlushInstructionCache failed".to_string());
-    }
+    if VirtualProtect(addr, size, 0x20, &mut old) == 0 { return Err("VirtualProtect(RX) failed".to_string()); }
+    if FlushInstructionCache(GetCurrentProcess(), addr, size) == 0 { return Err("FlushInstructionCache failed".to_string()); }
     Ok(())
 }
 
@@ -177,13 +175,9 @@ pub unsafe fn protect_rx_pages(addr: usize, size: usize) -> Result<(), String> {
 /// # Safety
 /// Marks JIT guard pages unreadable on Windows.
 pub unsafe fn protect_none_pages(addr: usize, size: usize) -> Result<(), String> {
-    extern "system" {
-        fn VirtualProtect(lpAddress: usize, dwSize: usize, flNewProtect: u32, lpflOld: &mut u32) -> i32;
-    }
+    extern "system" { fn VirtualProtect(lpAddress: usize, dwSize: usize, flNewProtect: u32, lpflOld: &mut u32) -> i32; }
     let mut old = 0u32;
-    if VirtualProtect(addr, size, 0x01, &mut old) == 0 {
-        return Err("VirtualProtect(NOACCESS) failed".to_string());
-    }
+    if VirtualProtect(addr, size, 0x01, &mut old) == 0 { return Err("VirtualProtect(NOACCESS) failed".to_string()); }
     Ok(())
 }
 
@@ -191,8 +185,6 @@ pub unsafe fn protect_none_pages(addr: usize, size: usize) -> Result<(), String>
 /// # Safety
 /// Caller must ensure addr came from `alloc_rw_pages`.
 pub unsafe fn free_jit_pages(addr: usize, _size: usize) {
-    extern "system" {
-        fn VirtualFree(lpAddress: usize, dwSize: usize, dwFreeType: u32) -> i32;
-    }
+    extern "system" { fn VirtualFree(lpAddress: usize, dwSize: usize, dwFreeType: u32) -> i32; }
     let _ = VirtualFree(addr, 0, 0x8000);
 }

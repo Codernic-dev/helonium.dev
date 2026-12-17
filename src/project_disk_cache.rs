@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::blake3::Blake3Hasher;
 use crate::codegen::Target;
-use crate::jit_disk_cache_auth::{hash_compiler_identity, load_or_create_hmac_key};
+use crate::jit_disk_cache_auth::{disk_cache_disabled, hash_compiler_identity, load_or_create_hmac_key};
 use crate::loader::{BuildMode, LoadedProject, OracleConfig, TestFilter};
 use crate::project_disk_cache_codec::{decode_build, encode_build, FORMAT_VERSION};
 use crate::project_disk_cache_index::{
@@ -135,9 +135,13 @@ pub fn get_by_key_in_dir(dir: &Path, key: &[u8; 32]) -> Option<CachedProjectBuil
     }
 }
 
-pub fn get_by_key(key: &[u8; 32]) -> Option<CachedProjectBuild> { get_by_key_in_dir(&cache_dir(), key) }
+pub fn get_by_key(key: &[u8; 32]) -> Option<CachedProjectBuild> {
+    if disk_cache_disabled() { return None; }
+    get_by_key_in_dir(&cache_dir(), key)
+}
 
 pub fn get_fast(path: &Path, spec: &ProjectCacheSpec) -> Option<CachedProjectBuild> {
+    if disk_cache_disabled() { return None; }
     let dir = cache_dir();
     let hmac_key = load_or_create_hmac_key(&dir).ok()?;
     let idx_path = index_entry_path(&dir, &lookup_key(path, spec));
@@ -181,19 +185,14 @@ fn atomic_write(dir: &Path, final_path: &Path, ext: &str, data: &[u8]) -> io::Re
     Ok(())
 }
 
-pub fn put(
-    path: &Path, spec: &ProjectCacheSpec, project: &LoadedProject,
-    project_key: &[u8; 32], build: &CachedProjectBuild,
-) -> io::Result<()> {
+pub fn put(path: &Path, spec: &ProjectCacheSpec, project: &LoadedProject, project_key: &[u8; 32], build: &CachedProjectBuild) -> io::Result<()> {
+    if disk_cache_disabled() { return Ok(()); }
     let dir = cache_dir();
     let hmac_key = load_or_create_hmac_key(&dir).map_err(io::Error::other)?;
-    let encoded_build = encode_build(build, &hmac_key)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "project payload exceeds u32"))?;
-    atomic_write(&dir, &build_entry_path(&dir, project_key), "pbuild", &encoded_build)?;
+    let enc = encode_build(build, &hmac_key).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "project payload exceeds u32"))?;
+    atomic_write(&dir, &build_entry_path(&dir, project_key), "pbuild", &enc)?;
     if let Some(idx) = build_index_from_loaded(path, spec.mode, project, *project_key) {
-        if let Some(encoded) = encode_index(&idx, &hmac_key) {
-            atomic_write(&dir, &index_entry_path(&dir, &lookup_key(path, spec)), "pidx", &encoded)?;
-        }
+        if let Some(enc_idx) = encode_index(&idx, &hmac_key) { atomic_write(&dir, &index_entry_path(&dir, &lookup_key(path, spec)), "pidx", &enc_idx)?; }
     }
     Ok(())
 }

@@ -105,6 +105,6 @@ The **Helonium** name, `helonium.dev` domain, and official logos remain protecte
 | **`selfhost/`** | Self-hosted Helonium compiler & E2E bootstrap | [`selfhost/`](https://github.com/Codernic-dev/helonium.dev/tree/main/selfhost) |
 | **`packages/`** | Official Helonium packages (`helo-math`, `helo-kernels`, `helo-patterns`, `helo-physics`, `helo-compute`, `helo-agent`, `helo-ui`) | [`packages/`](https://github.com/Codernic-dev/helonium.dev/tree/main/packages) |
 | **`editors/`** | Tree-sitter C11 grammar, TextMate, VS Code LSP, Zed, Neovim, AI skills | [`editors/`](https://github.com/Codernic-dev/helonium.dev/tree/main/editors) |
-| **`examples/`** | End-to-end sample programs (`showcase.hl`, `fullstack_demo.hl`, etc.) | [`examples/`](https://github.com/Codernic-dev/helonium.dev/tree/main/examples) |
+| **`examples/`** | Multi-project proofs (`saas_platform`, `ai_guard_app`, `showcase.hl`) | [`examples/`](https://github.com/Codernic-dev/helonium.dev/tree/main/examples) ([Multi-Project Case Studies](https://helonium.dev/wiki/guide/production-case-studies) · `scripts/verify-projects.sh`) |
 | **`docs/` & `site/`** | Full VitePress Wiki source, `llms.txt`, and `helonium.dev` site | [`docs/`](https://github.com/Codernic-dev/helonium.dev/tree/main/docs) / [`site/`](https://github.com/Codernic-dev/helonium.dev/tree/main/site) |
 | **`scripts/`** | Cross-platform install & release packaging scripts | [`scripts/`](https://github.com/Codernic-dev/helonium.dev/tree/main/scripts) |

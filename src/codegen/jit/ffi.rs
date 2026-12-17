@@ -148,14 +148,14 @@ impl MappedJitModule {
         guard_size: usize, alloc_size: usize, total_size: usize, entry_off: usize,
         blob: &[u8], provenance_hash: [u8; 32],
     ) -> Result<Self, String> {
-        let base = super::pages::alloc_jit_rwx_pages(total_size)?;
+        let (base, hw_guards) = super::pages::alloc_jit_guarded_rwx_pages(guard_size, alloc_size)?;
         let mem = base + guard_size;
         super::pages::jit_write_protect(false);
-        fill_trap_bytes(base, guard_size);
+        if !hw_guards { fill_trap_bytes(base, guard_size); }
         write_blob_and_symbols(mem, alloc_size, blob);
-        fill_trap_bytes(mem + alloc_size, guard_size);
+        if !hw_guards { fill_trap_bytes(mem + alloc_size, guard_size); }
         super::pages::jit_write_protect(true);
-        super::pages::invalidate_jit_icache(base, total_size);
+        super::pages::invalidate_jit_icache(if hw_guards { mem } else { base }, if hw_guards { alloc_size } else { total_size });
         Ok(Self { base_addr: base, total_size, addr: mem, size: alloc_size, entry_off, provenance_hash })
     }
 

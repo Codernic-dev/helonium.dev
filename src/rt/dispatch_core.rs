@@ -2,7 +2,7 @@
 
 use crate::rt::ffi::{read_arg, slice_to_str, write_ret};
 use crate::rt::json::escape_json_string;
-use crate::rt::store::{alloc_rt_str, vecs, VecStore};
+use crate::rt::store::{alloc_new_vec, alloc_rt_boxed, alloc_rt_bytes, alloc_rt_str, vecs, VecStore};
 use crate::rt::RtOp;
 
 fn dispatch_core_conversions(op: u64, args_ptr: usize, rets_ptr: usize) -> Option<u64> {
@@ -11,7 +11,20 @@ fn dispatch_core_conversions(op: u64, args_ptr: usize, rets_ptr: usize) -> Optio
         return Some(s.trim().parse::<i64>().unwrap_or(0) as u64);
     }
     if op == RtOp::IntToStr as u64 {
-        let (p, l) = alloc_rt_str((read_arg(args_ptr, 0) as i64).to_string());
+        let mut n = read_arg(args_ptr, 0) as i64;
+        let mut buf = [0u8; 24];
+        let mut pos = buf.len();
+        let neg = n < 0;
+        let mut v = n.unsigned_abs();
+        loop {
+            pos -= 1;
+            buf[pos] = b'0' + (v % 10) as u8;
+            v /= 10;
+            if v == 0 { break; }
+        }
+        if neg { pos -= 1; buf[pos] = b'-'; }
+        let _ = &mut n;
+        let (p, l) = alloc_rt_bytes(&buf[pos..]);
         write_ret(rets_ptr, 0, p);
         write_ret(rets_ptr, 1, l);
         return Some(0);
@@ -46,10 +59,10 @@ pub fn dispatch_core_strings(op: u64, args_ptr: usize, rets_ptr: usize) -> u64 {
     }
     let s2 = slice_to_str(read_arg(args_ptr, 2), read_arg(args_ptr, 3));
     if op == RtOp::StrConcat as u64 {
-        let mut out = String::with_capacity(s1.len() + s2.len());
-        out.push_str(s1);
-        out.push_str(s2);
-        let (p, l) = alloc_rt_str(out);
+        let mut out = Vec::with_capacity(s1.len() + s2.len());
+        out.extend_from_slice(s1.as_bytes());
+        out.extend_from_slice(s2.as_bytes());
+        let (p, l) = alloc_rt_boxed(out.into_boxed_slice());
         write_ret(rets_ptr, 0, p);
         write_ret(rets_ptr, 1, l);
         return 0;
@@ -98,11 +111,7 @@ fn dispatch_vec_read(op: u64, args_ptr: usize, rets_ptr: usize) -> Option<u64> {
 #[inline(always)]
 fn dispatch_vec_mut(op: u64, args_ptr: usize) -> u64 {
     if op == RtOp::VecNew as u64 {
-        let is_str = read_arg(args_ptr, 0) == 2;
-        let mut g = vecs().lock();
-        let id = g.len() as u64;
-        g.push(if is_str { VecStore::Strings(Vec::new()) } else { VecStore::Scalars(Vec::new()) });
-        return id;
+        return alloc_new_vec(read_arg(args_ptr, 0) == 2);
     }
     let handle = read_arg(args_ptr, 0) as usize;
     let mut g = vecs().lock();

@@ -101,6 +101,13 @@ jobs:
         with:
           path: all-dist
 
+      - name: Resolve revision
+        id: meta
+        shell: bash
+        run: |
+          echo "sha=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "rev=rev.$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Consolidate release assets & SHA256SUMS.txt
         shell: bash
         run: |
@@ -109,16 +116,10 @@ jobs:
           find all-dist -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec cp {} release-assets/ \;
           find all-dist -type f -name "SHA256SUMS.txt" -exec cat {} + >> release-assets/SHA256SUMS.txt
           sort -u -o release-assets/SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          sed -i "1i # Helonium v${{ needs.build.outputs.version }} (${{ steps.meta.outputs.rev }} · commit ${{ github.sha }})" release-assets/SHA256SUMS.txt
           cp scripts/install.sh release-assets/install.sh
           cp scripts/install.ps1 release-assets/install.ps1
           ls -lh release-assets/
-
-      - name: Resolve revision
-        id: meta
-        shell: bash
-        run: |
-          echo "sha=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
-          echo "rev=rev.$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
@@ -126,7 +127,7 @@ jobs:
           tag_name: v${{ needs.build.outputs.version }}
           name: Helonium v${{ needs.build.outputs.version }} (${{ steps.meta.outputs.rev }})
           body: |
-            Helonium v${{ needs.build.outputs.version }} (${{ steps.meta.outputs.rev }} · `${{ steps.meta.outputs.sha }}`) Open-Core Multi-Platform Release (Zero-LLVM pure-`std` Rust compiler, `helo-host`, `helo-migrate`, 7 official packages, Tree-sitter & IDE integrations, unified `SHA256SUMS.txt`, and `install.sh` / `install.ps1`):
+            Helonium v${{ needs.build.outputs.version }} (${{ steps.meta.outputs.rev }} · commit `${{ github.sha }}`) Open-Core Multi-Platform Release (Zero-LLVM pure-`std` Rust compiler, `helo-host`, `helo-migrate`, 7 official packages, Tree-sitter & IDE integrations, unified `SHA256SUMS.txt`, and `install.sh` / `install.ps1`):
 
             - `helonium-${{ needs.build.outputs.version }}-x86_64-unknown-linux-gnu.tar.gz` (Linux x86_64)
             - `helonium-${{ needs.build.outputs.version }}-aarch64-unknown-linux-gnu.tar.gz` (Linux ARM64)
