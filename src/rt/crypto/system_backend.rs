@@ -35,12 +35,10 @@ fn libcrypto() -> Option<&'static DynLib> {
         let cands = &["libcrypto.so.4", "libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so"];
         #[cfg(target_os = "macos")]
         let cands = &[
-            "libcrypto.3.dylib",
-            "libcrypto.4.dylib",
             "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib",
+            "/opt/homebrew/lib/libcrypto.3.dylib",
             "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib",
-            "libcrypto.dylib",
-            "/usr/lib/libcrypto.dylib",
+            "/usr/local/lib/libcrypto.3.dylib",
         ];
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let cands: &[&str] = &[];
