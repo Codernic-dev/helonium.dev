@@ -32,7 +32,9 @@ fn sha256_and_hmac_match_builtin_when_system_backend_enabled() {
 
     with_crypto_backend("system", || {
         assert_eq!(active_backend(), CryptoBackend::SystemOpenSsl);
+        eprintln!("[v59] testing try_sha256");
         let sys_sha = try_sha256(b"helonium-fips-parity");
+        eprintln!("[v59] try_sha256={}", sys_sha.is_some());
         #[cfg(target_os = "linux")]
         assert!(sys_sha.is_some(), "system libcrypto SHA-256 should resolve on Linux");
         if let Some(sys_sha) = sys_sha {
@@ -40,7 +42,9 @@ fn sha256_and_hmac_match_builtin_when_system_backend_enabled() {
             assert_eq!(sha256_bytes(b"helonium-fips-parity"), builtin_sha);
             assert_eq!(sha256_bytes(b""), builtin_empty);
         }
+        eprintln!("[v59] testing try_hmac_sha256");
         let sys_mac = try_hmac_sha256(b"k-secret", b"msg-payload");
+        eprintln!("[v59] try_hmac_sha256={}", sys_mac.is_some());
         #[cfg(target_os = "linux")]
         assert!(sys_mac.is_some(), "system libcrypto HMAC-SHA256 should resolve on Linux");
         if let Some(sys_mac) = sys_mac {

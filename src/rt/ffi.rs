@@ -123,11 +123,12 @@ extern "C" {
     fn dlsym(handle: usize, symbol: usize) -> usize;
 }
 
-#[cfg(target_os = "macos")]
-const RTLD_DEFAULT: usize = -2isize as usize;
+#[cfg(target_os = "macos")] const RTLD_DEFAULT: usize = -2isize as usize;
+#[cfg(not(target_os = "macos"))] const RTLD_DEFAULT: usize = 0;
 
-#[cfg(all(unix, not(target_os = "macos")))]
-const RTLD_DEFAULT: usize = 0;
+std::thread_local! { static DL_HANDLE: std::cell::Cell<usize> = const { std::cell::Cell::new(RTLD_DEFAULT) }; }
+struct DlScope(usize);
+impl Drop for DlScope { fn drop(&mut self) { DL_HANDLE.with(|c| c.set(self.0)); } }
 
 #[cfg(unix)]
 /// # Safety
@@ -136,22 +137,16 @@ pub unsafe fn resolve_symbol(sym_name: &str) -> Result<usize, String> {
     if sym_name.is_empty() || sym_name.as_bytes().contains(&0) {
         return Err(format!("invalid symbol name: {}", sym_name));
     }
-    let mut c_str = Vec::with_capacity(sym_name.len() + 1);
+    let mut c_str = Vec::with_capacity(sym_name.len() + 2);
     c_str.extend_from_slice(sym_name.as_bytes());
     c_str.push(0);
-    let mut ptr = dlsym(RTLD_DEFAULT, c_str.as_ptr() as usize);
+    let scope = DL_HANDLE.with(|c| c.get());
+    let mut ptr = dlsym(scope, c_str.as_ptr() as usize);
     if ptr == 0 && !sym_name.starts_with('_') {
-        let mut alt = Vec::with_capacity(sym_name.len() + 2);
-        alt.push(b'_');
-        alt.extend_from_slice(sym_name.as_bytes());
-        alt.push(0);
-        ptr = dlsym(RTLD_DEFAULT, alt.as_ptr() as usize);
+        c_str.insert(0, b'_');
+        ptr = dlsym(scope, c_str.as_ptr() as usize);
     }
-    if ptr == 0 {
-        Err(format!("symbol not found: {}", sym_name))
-    } else {
-        Ok(ptr)
-    }
+    if ptr == 0 { Err(format!("symbol not found: {sym_name}")) } else { Ok(ptr) }
 }
 
 /// # Safety
@@ -167,7 +162,13 @@ pub unsafe fn resolve_symbol(_sym_name: &str) -> Result<usize, String> {
 #[repr(C)] union Fn3Union { raw: usize, call: extern "C" fn(u64, u64, u64) -> u64 }
 #[repr(C)] union Fn4Union { raw: usize, call: extern "C" fn(u64, u64, u64, u64) -> u64 }
 #[repr(C)] union Fn5Union { raw: usize, call: extern "C" fn(u64, u64, u64, u64, u64) -> u64 }
-#[repr(C)] union Fn7Union { raw: usize, call: extern "C" fn(u64, u64, u64, u64, u64, u64, u64) -> u64 }
+
+pub fn call_extern_c_in_handle(handle: usize, sym_name: &str, args: &[u64]) -> Result<u64, String> {
+    let target = if handle == 0 { RTLD_DEFAULT } else { handle };
+    let prev = DL_HANDLE.with(|c| c.replace(target));
+    let _guard = DlScope(prev);
+    call_extern_c_i64(sym_name, args)
+}
 
 /// # Safety
 /// Invokes a resolved extern "C" function with up to 4 arguments.
@@ -180,7 +181,6 @@ pub fn call_extern_c_i64(sym_name: &str, args: &[u64]) -> Result<u64, String> {
         3 => (Fn3Union { raw: ptr }.call)(args[0], args[1], args[2]),
         4 => (Fn4Union { raw: ptr }.call)(args[0], args[1], args[2], args[3]),
         5 => (Fn5Union { raw: ptr }.call)(args[0], args[1], args[2], args[3], args[4]),
-        7 => (Fn7Union { raw: ptr }.call)(args[0], args[1], args[2], args[3], args[4], args[5], args[6]),
         n => return Err(format!("unsupported FFI argument count ({})", n)),
     }};
     Ok(res)

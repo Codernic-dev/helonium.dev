@@ -2,7 +2,7 @@
 
 #[cfg(unix)]
 use std::ffi::CString;
-use crate::rt::ffi::call_extern_c_i64;
+use crate::rt::ffi::{call_extern_c_i64, call_extern_c_in_handle};
 
 pub struct DynLib {
     handle: u64,
@@ -41,7 +41,7 @@ impl DynLib {
         if self.handle == 0 {
             return Err("closed dynamic library handle".to_string());
         }
-        call_extern_c_i64(sym, args)
+        call_extern_c_in_handle(self.handle as usize, sym, args)
     }
 }
 
