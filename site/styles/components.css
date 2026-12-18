@@ -1,7 +1,10 @@
 .pill {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 8px;
+  max-width: 100%;
   padding: 6px 14px;
   border-radius: 999px;
   border: 1px solid var(--border-accent);
@@ -9,6 +12,8 @@
   color: var(--cyan);
   font-size: 0.82rem;
   font-weight: 600;
+  text-align: center;
+  line-height: 1.35;
 }
 
 .pill-amber {
@@ -54,6 +59,7 @@
   display: inline-flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
   max-width: 100%;
   padding: 10px 14px;
   border-radius: var(--radius-md);
@@ -64,12 +70,16 @@
 }
 
 .install-bar code {
+  min-width: 0;
+  flex: 1 1 auto;
   overflow-x: auto;
   white-space: nowrap;
+  text-align: left;
   color: var(--text);
 }
 
 .copy-btn {
+  flex-shrink: 0;
   padding: 5px 10px;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -81,10 +91,17 @@
 }
 
 .card {
+  min-width: 0;
   padding: 24px;
   border-radius: var(--radius-md);
   background: var(--bg-card);
   border: 1px solid var(--border);
+  overflow-wrap: break-word;
+}
+
+.card code,
+.card a {
+  overflow-wrap: anywhere;
 }
 
 .card h3 {
@@ -154,6 +171,10 @@
   grid-template-columns: 1.2fr 0.8fr;
 }
 
+.demo-body > * {
+  min-width: 0;
+}
+
 .demo-code {
   margin: 0;
   padding: 20px;
@@ -172,6 +193,7 @@
 .demo-oracle pre {
   margin: 12px 0 0;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--amber);
   font-size: 0.8rem;
 }
@@ -184,5 +206,15 @@
   .demo-code {
     border-right: 0;
     border-bottom: 1px solid var(--border);
+  }
+}
+
+@media (max-width: 600px) {
+  .card {
+    padding: 18px;
+  }
+
+  .hero-actions .btn {
+    width: 100%;
   }
 }
