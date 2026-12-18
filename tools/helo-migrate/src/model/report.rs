@@ -18,11 +18,12 @@ pub struct CapabilityFlags {
     pub db: bool,
     pub ffi: bool,
     pub ai: bool,
+    pub sys: bool,
 }
 
 impl CapabilityFlags {
     pub fn is_pure(self) -> bool {
-        !self.fs && !self.net && !self.db && !self.ffi && !self.ai
+        !self.fs && !self.net && !self.db && !self.ffi && !self.ai && !self.sys
     }
 
     pub fn merge(&mut self, other: Self) {
@@ -31,6 +32,7 @@ impl CapabilityFlags {
         self.db |= other.db;
         self.ffi |= other.ffi;
         self.ai |= other.ai;
+        self.sys |= other.sys;
     }
 
     pub fn names(self) -> Vec<&'static str> {
@@ -40,6 +42,7 @@ impl CapabilityFlags {
         if self.db { out.push("db"); }
         if self.ffi { out.push("ffi"); }
         if self.ai { out.push("ai"); }
+        if self.sys { out.push("sys"); }
         out
     }
 }

@@ -123,6 +123,7 @@ fn update_caps_from_body(body: &str, fcaps: &mut CapabilityFlags, rcaps: &mut Ca
     if body.contains("http::") || body.contains("Server::") { fcaps.net = true; }
     if body.contains("Db::") || body.contains(".exec(") || body.contains(".query(") || body.contains(".kv_") { fcaps.db = true; }
     if body.contains("ai::") || body.contains("AiModel::") { fcaps.ai = true; }
+    if body.contains("argon::secret_env(") || body.contains("env::") { fcaps.sys = true; }
     if body.contains("ockham::") && !feats.iter().any(|s| s == "ockham") { feats.push("ockham".into()); }
     rcaps.merge(*fcaps);
 }
