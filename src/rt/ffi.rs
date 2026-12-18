@@ -161,16 +161,13 @@ pub unsafe fn resolve_symbol(_sym_name: &str) -> Result<usize, String> {
     Err("dynamic symbols unsupported on non-unix".to_string())
 }
 
-#[repr(C)]
-union Fn0Union { raw: usize, call: extern "C" fn() -> u64 }
-#[repr(C)]
-union Fn1Union { raw: usize, call: extern "C" fn(u64) -> u64 }
-#[repr(C)]
-union Fn2Union { raw: usize, call: extern "C" fn(u64, u64) -> u64 }
-#[repr(C)]
-union Fn3Union { raw: usize, call: extern "C" fn(u64, u64, u64) -> u64 }
-#[repr(C)]
-union Fn4Union { raw: usize, call: extern "C" fn(u64, u64, u64, u64) -> u64 }
+#[repr(C)] union Fn0Union { raw: usize, call: extern "C" fn() -> u64 }
+#[repr(C)] union Fn1Union { raw: usize, call: extern "C" fn(u64) -> u64 }
+#[repr(C)] union Fn2Union { raw: usize, call: extern "C" fn(u64, u64) -> u64 }
+#[repr(C)] union Fn3Union { raw: usize, call: extern "C" fn(u64, u64, u64) -> u64 }
+#[repr(C)] union Fn4Union { raw: usize, call: extern "C" fn(u64, u64, u64, u64) -> u64 }
+#[repr(C)] union Fn5Union { raw: usize, call: extern "C" fn(u64, u64, u64, u64, u64) -> u64 }
+#[repr(C)] union Fn7Union { raw: usize, call: extern "C" fn(u64, u64, u64, u64, u64, u64, u64) -> u64 }
 
 /// # Safety
 /// Invokes a resolved extern "C" function with up to 4 arguments.
@@ -182,7 +179,9 @@ pub fn call_extern_c_i64(sym_name: &str, args: &[u64]) -> Result<u64, String> {
         2 => (Fn2Union { raw: ptr }.call)(args[0], args[1]),
         3 => (Fn3Union { raw: ptr }.call)(args[0], args[1], args[2]),
         4 => (Fn4Union { raw: ptr }.call)(args[0], args[1], args[2], args[3]),
-        n => return Err(format!("too many FFI arguments ({}, max 4 supported)", n)),
+        5 => (Fn5Union { raw: ptr }.call)(args[0], args[1], args[2], args[3], args[4]),
+        7 => (Fn7Union { raw: ptr }.call)(args[0], args[1], args[2], args[3], args[4], args[5], args[6]),
+        n => return Err(format!("unsupported FFI argument count ({})", n)),
     }};
     Ok(res)
 }

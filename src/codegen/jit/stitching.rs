@@ -8,6 +8,7 @@ pub const SURGICAL_SLOT_CAPACITY: usize = 12 * 1024 * 1024;
 pub const SURGICAL_MAGIC: [u8; 16] = [
     b'H', b'E', b'L', b'O', b'_', b'S', b'L', b'O', b'T', b'_', b'V', b'0', b'2', 0xde, 0xad, 0x42,
 ];
+pub const OVERLAY_MAGIC: [u8; 16] = *b"HELO_OVLY_V01\xde\xad\x42";
 
 pub fn emit_hosted_blob(ir: &IrModule, target: Target) -> Result<Vec<u8>, String> {
     crate::ir::verify::verify_ir_module(ir)?;
@@ -28,26 +29,27 @@ pub fn emit_hosted_blob(ir: &IrModule, target: Target) -> Result<Vec<u8>, String
 }
 
 pub fn stitch_into_host_template(template: &[u8], blob: &[u8]) -> Result<Vec<u8>, String> {
-    if 24 + blob.len() >= SURGICAL_SLOT_CAPACITY {
-        return Err(format!(
-            "compiled module ({} bytes) exceeds surgical host slot capacity ({} bytes)",
-            blob.len(),
-            SURGICAL_SLOT_CAPACITY - 24
-        ));
+    if let Some(slot_pos) = find_magic_offset(template) {
+        if 24 + blob.len() >= SURGICAL_SLOT_CAPACITY {
+            return Err(format!(
+                "compiled module ({} bytes) exceeds surgical host slot capacity ({} bytes)",
+                blob.len(),
+                SURGICAL_SLOT_CAPACITY - 24
+            ));
+        }
+        let mut out = template.to_vec();
+        let mod_start = slot_pos + 16;
+        let mod_end = slot_pos + 24 + blob.len();
+        out[slot_pos + 16..slot_pos + 24].copy_from_slice(&(blob.len() as u64).to_le_bytes());
+        out[slot_pos + 24..mod_end].copy_from_slice(blob);
+        macho::resign_macho_modified_range(&mut out, mod_start, mod_end)?;
+        return Ok(out);
     }
-
-    let slot_pos = find_magic_offset(template).ok_or_else(|| {
-        "invalid `helo-host` binary template: surgical slot marker not found".to_string()
-    })?;
-
-    let mut out = template.to_vec();
-    let mod_start = slot_pos + 16;
-    let mod_end = slot_pos + 24 + blob.len();
-
-    out[slot_pos + 16..slot_pos + 24].copy_from_slice(&(blob.len() as u64).to_le_bytes());
-    out[slot_pos + 24..mod_end].copy_from_slice(blob);
-
-    macho::resign_macho_modified_range(&mut out, mod_start, mod_end)?;
+    let mut out = Vec::with_capacity(template.len() + blob.len() + 24);
+    out.extend_from_slice(template);
+    out.extend_from_slice(blob);
+    out.extend_from_slice(&(blob.len() as u64).to_le_bytes());
+    out.extend_from_slice(&OVERLAY_MAGIC);
     Ok(out)
 }
 

@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# Helonium v2.2.0 GBNF Grammar for llama.cpp / constrained LLM decoding
+
+root ::= ws item+
+
+item ::= attribute* visibility? (fn-def | struct-def | enum-def | port-def | service-def | impl-def | double-def | use-decl | const-def) ws
+
+visibility ::= "pub" ws
+attribute ::= "#[" ws attr-body "]" ws
+attr-body ::= ident ( "(" ws attr-arg ( "," ws attr-arg )* ","? ws ")" )? ws
+attr-arg ::= ident ( ws "=" ws expr )? ws
+
+use-decl ::= "use" ws scoped-ident ";" ws
+const-def ::= "const" ws ident ":" ws type-expr "=" ws expr ";" ws
+
+struct-def ::= "struct" ws ident generic-params? "{" ws field-list? "}" ws
+field-list ::= field-decl ( "," ws field-decl )* ","? ws
+field-decl ::= visibility? ident ":" ws type-expr
+
+enum-def ::= "enum" ws ident generic-params? "{" ws variant-list? "}" ws
+variant-list ::= variant ( "," ws variant )* ","? ws
+variant ::= ident ( "(" ws type-list ")" ws | "{" ws field-list? "}" ws )?
+
+port-def ::= "port" ws ident generic-params? "{" ws port-method* "}" ws
+port-method ::= attribute* visibility? fn-sig ";" ws
+
+service-def ::= "service" ws ident generic-params? "{" ws inject-list? "}" ws
+inject-list ::= inject-field ( "," ws inject-field )* ","? ws
+inject-field ::= visibility? "inject" ws ident ":" ws type-expr
+
+double-kw ::= "m" "ock" ws
+double-def ::= double-kw ident "for" ws ident "{" ws double-method* "}" ws
+double-method ::= attribute* fn-def
+
+impl-def ::= "impl" ws generic-params? type-expr ( "for" ws type-expr )? "{" ws ( attribute* visibility? fn-def )* "}" ws
+
+fn-def ::= fn-sig block
+fn-sig ::= "fn" ws ident generic-params? "(" ws param-list? ")" ws ( "->" ws type-expr )? contract-clause*
+contract-clause ::= ( "requires" | "ensures" ) ws expr
+
+param-list ::= param ( "," ws param )* ","? ws
+param ::= ( "&" "mut"? ws )? "self" ws | "mut"? ws ident ":" ws type-expr
+
+generic-params ::= "<" ws type-param ( "," ws type-param )* ","? ">" ws
+type-param ::= ident ( ":" ws scoped-ident )? ws
+
+type-expr ::= "&" "mut"? ws type-expr | "(" ws ")" ws | scoped-ident ( "<" ws type-list ">" ws )?
+type-list ::= type-expr ( "," ws type-expr )* ","? ws
+
+block ::= "{" ws stmt* expr? "}" ws
+stmt ::= let-stmt | return-stmt | if-stmt | while-stmt | for-stmt | expr ";" ws
+let-stmt ::= "let" ws "mut"? ws ident ( ":" ws type-expr )? "=" ws expr ";" ws
+return-stmt ::= "return" ws expr? ";" ws
+if-stmt ::= "if" ws expr block ( "else" ws ( if-stmt | block ) )?
+while-stmt ::= "while" ws expr block
+for-stmt ::= "for" ws ident "in" ws expr block
+
+expr ::= assign-expr
+assign-expr ::= logic-expr ( ( "=" | "+=" | "-=" | "*=" | "/=" ) ws logic-expr )?
+logic-expr ::= cmp-expr ( ( "||" | "&&" ) ws cmp-expr )*
+cmp-expr ::= add-expr ( ( "==" | "!=" | "<=" | ">=" | "<" | ">" | ".." | "..=" ) ws add-expr )*
+add-expr ::= mul-expr ( ( "+" | "-" ) ws mul-expr )*
+mul-expr ::= unary-expr ( ( "*" | "/" | "%" ) ws unary-expr )*
+unary-expr ::= ( "-" | "!" | "*" | "&" "mut"? ) ws unary-expr | postfix-expr
+postfix-expr ::= primary ( "." ws ident | "(" ws arg-list? ")" ws | "[" ws expr "]" ws | "?" ws | "as" ws type-expr )*
+primary ::= "??" ws | number | string | "true" ws | "false" ws | match-expr | if-expr | struct-init | scoped-ident ( "::" "<" ws type-list ">" ws )? | "(" ws expr ")" ws
+match-expr ::= "match" ws expr "{" ws match-arm ( "," ws match-arm )* ","? ws "}" ws
+match-arm ::= pattern "=>" ws expr
+pattern ::= "_" ws | scoped-ident ( "(" ws ident ( "," ws ident )* ")" ws )? | number | string | "true" ws | "false" ws
+if-expr ::= "if" ws expr block "else" ws block
+struct-init ::= scoped-ident "{" ws field-init ( "," ws field-init )* ","? ws "}" ws
+field-init ::= ident ":" ws expr
+arg-list ::= expr ( "," ws expr )* ","? ws
+
+scoped-ident ::= ident ( "::" ident )* ws
+ident ::= [a-zA-Z_][a-zA-Z0-9_]* ws
+number ::= [0-9]+ ( "." [0-9]+ )? ws
+string ::= "\"" [^"\\]* ( "\\" . [^"\\]* )* "\"" ws
+ws ::= ( [ \t\r\n]+ | "//" [^\n]* "\n" )*

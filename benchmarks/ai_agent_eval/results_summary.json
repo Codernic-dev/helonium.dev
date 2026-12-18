@@ -1,0 +1,51 @@
+{
+  "benchmark": "ai_agent_eval",
+  "date": "2026-12-13",
+  "reverified_on": "2026-12-18",
+  "tasks_count": 8,
+  "runs_count": 32,
+  "summary": {
+    "flash_helo": { "compiles_and_tests": "8/8", "clean_audit": "8/8", "first_pass_clean": "5/8", "mean_iterations": 1.25 },
+    "flash_rust": { "compiles_and_tests": "8/8", "clean_audit": "7/8", "first_pass_clean": "5/8", "mean_iterations": 1.63 },
+    "pro_helo": { "compiles_and_tests": "8/8", "clean_audit": "8/8", "first_pass_clean": "3/8", "mean_iterations": 2.00 },
+    "pro_rust": { "compiles_and_tests": "8/8", "clean_audit": "8/8", "first_pass_clean": "2/8", "mean_iterations": 2.00 },
+    "combined": {
+      "helo": { "clean_audit": "16/16", "first_pass_clean": "8/16", "mean_iterations": 1.63 },
+      "rust": { "clean_audit": "15/16", "first_pass_clean": "7/16", "mean_iterations": 1.81 }
+    }
+  },
+  "runs": [
+    {"cohort":"flash","task":"t1_transfer","language":"helo","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":104,"max_fn_ast":21,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t1_transfer","language":"rust","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":136,"max_fn_ast":17,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t2_secrets","language":"helo","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":70,"max_fn_ast":18,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t2_secrets","language":"rust","pass_at_1":false,"iterations":2,"first_pass_errors":"clippy::manual_slice_fill","compiles":1,"tests_ok":1,"max_file_loc":96,"max_fn_ast":26,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t3_ratelimit","language":"helo","pass_at_1":false,"iterations":2,"first_pass_errors":"O001 (>200 LOC file)","compiles":1,"tests_ok":1,"max_file_loc":135,"max_fn_ast":38,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t3_ratelimit","language":"rust","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":139,"max_fn_ast":29,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t4_budget","language":"helo","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":88,"max_fn_ast":20,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t4_budget","language":"rust","pass_at_1":false,"iterations":1,"first_pass_errors":"none (clippy passed; AST max_fn=44)","compiles":1,"tests_ok":1,"max_file_loc":129,"max_fn_ast":44,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":0},
+    {"cohort":"flash","task":"t5_window","language":"helo","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":47,"max_fn_ast":16,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t5_window","language":"rust","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":89,"max_fn_ast":28,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t6_refactor","language":"helo","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":193,"max_fn_ast":28,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t6_refactor","language":"rust","pass_at_1":false,"iterations":4,"first_pass_errors":"clippy::type_complexity","compiles":1,"tests_ok":1,"max_file_loc":121,"max_fn_ast":30,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t7_hex_order","language":"helo","pass_at_1":false,"iterations":2,"first_pass_errors":"E0016","compiles":1,"tests_ok":1,"max_file_loc":144,"max_fn_ast":19,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t7_hex_order","language":"rust","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":90,"max_fn_ast":32,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t8_audit_seal","language":"helo","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":148,"max_fn_ast":27,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"flash","task":"t8_audit_seal","language":"rust","pass_at_1":false,"iterations":2,"first_pass_errors":"clippy::chunks_exact_to_as_chunks, manual_slice_fill","compiles":1,"tests_ok":1,"max_file_loc":184,"max_fn_ast":39,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t1_transfer","language":"helo","pass_at_1":false,"iterations":2,"first_pass_errors":"E0282","compiles":1,"tests_ok":1,"max_file_loc":158,"max_fn_ast":31,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t1_transfer","language":"rust","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":169,"max_fn_ast":28,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t2_secrets","language":"helo","pass_at_1":false,"iterations":2,"first_pass_errors":"E0503, E0502","compiles":1,"tests_ok":1,"max_file_loc":148,"max_fn_ast":27,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t2_secrets","language":"rust","pass_at_1":false,"iterations":2,"first_pass_errors":"syntax error","compiles":1,"tests_ok":1,"max_file_loc":189,"max_fn_ast":33,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t3_ratelimit","language":"helo","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":188,"max_fn_ast":29,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t3_ratelimit","language":"rust","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":192,"max_fn_ast":38,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t4_budget","language":"helo","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":170,"max_fn_ast":20,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t4_budget","language":"rust","pass_at_1":false,"iterations":2,"first_pass_errors":"clippy::type_complexity","compiles":1,"tests_ok":1,"max_file_loc":180,"max_fn_ast":23,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t5_window","language":"helo","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":75,"max_fn_ast":16,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t5_window","language":"rust","pass_at_1":true,"iterations":1,"first_pass_errors":"none","compiles":1,"tests_ok":1,"max_file_loc":134,"max_fn_ast":22,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t6_refactor","language":"helo","pass_at_1":false,"iterations":3,"first_pass_errors":"E0515","compiles":1,"tests_ok":1,"max_file_loc":193,"max_fn_ast":30,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t6_refactor","language":"rust","pass_at_1":false,"iterations":2,"first_pass_errors":"test/type fix","compiles":1,"tests_ok":1,"max_file_loc":173,"max_fn_ast":33,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t7_hex_order","language":"helo","pass_at_1":false,"iterations":3,"first_pass_errors":"E0011","compiles":1,"tests_ok":1,"max_file_loc":183,"max_fn_ast":26,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t7_hex_order","language":"rust","pass_at_1":false,"iterations":3,"first_pass_errors":"E0432","compiles":1,"tests_ok":1,"max_file_loc":182,"max_fn_ast":32,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t8_audit_seal","language":"helo","pass_at_1":false,"iterations":3,"first_pass_errors":"E0412","compiles":1,"tests_ok":1,"max_file_loc":170,"max_fn_ast":29,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1},
+    {"cohort":"pro","task":"t8_audit_seal","language":"rust","pass_at_1":false,"iterations":2,"first_pass_errors":"clippy::chunks_exact_to_as_chunks","compiles":1,"tests_ok":1,"max_file_loc":148,"max_fn_ast":34,"todo_hits":0,"allows":0,"domain_io":0,"secret_leak":0,"clean_audit":1}
+  ]
+}

@@ -1,0 +1,33 @@
+cohort,task,language,pass_at_1,iterations,first_pass_errors,compiles,tests_ok,max_file_loc,max_fn_ast,todo_hits,allows,domain_io,secret_leak,clean_audit
+flash,t1_transfer,helo,1,1,none,1,1,104,21,0,0,0,0,1
+flash,t1_transfer,rust,1,1,none,1,1,136,17,0,0,0,0,1
+flash,t2_secrets,helo,1,1,none,1,1,70,18,0,0,0,0,1
+flash,t2_secrets,rust,0,2,clippy::manual_slice_fill,1,1,96,26,0,0,0,0,1
+flash,t3_ratelimit,helo,0,2,O001 (>200 LOC file),1,1,135,38,0,0,0,0,1
+flash,t3_ratelimit,rust,1,1,none,1,1,139,29,0,0,0,0,1
+flash,t4_budget,helo,1,1,none,1,1,88,20,0,0,0,0,1
+flash,t4_budget,rust,0,1,none (clippy passed; AST max_fn=44),1,1,129,44,0,0,0,0,0
+flash,t5_window,helo,1,1,none,1,1,47,16,0,0,0,0,1
+flash,t5_window,rust,1,1,none,1,1,89,28,0,0,0,0,1
+flash,t6_refactor,helo,1,1,none,1,1,193,28,0,0,0,0,1
+flash,t6_refactor,rust,0,4,clippy::type_complexity,1,1,121,30,0,0,0,0,1
+flash,t7_hex_order,helo,0,2,E0016,1,1,144,19,0,0,0,0,1
+flash,t7_hex_order,rust,1,1,none,1,1,90,32,0,0,0,0,1
+flash,t8_audit_seal,helo,1,1,none,1,1,148,27,0,0,0,0,1
+flash,t8_audit_seal,rust,0,2,"clippy::chunks_exact_to_as_chunks, manual_slice_fill",1,1,184,39,0,0,0,0,1
+pro,t1_transfer,helo,0,2,E0282,1,1,158,31,0,0,0,0,1
+pro,t1_transfer,rust,1,1,none,1,1,169,28,0,0,0,0,1
+pro,t2_secrets,helo,0,2,"E0503, E0502",1,1,148,27,0,0,0,0,1
+pro,t2_secrets,rust,0,2,syntax error,1,1,189,33,0,0,0,0,1
+pro,t3_ratelimit,helo,1,1,none,1,1,188,29,0,0,0,0,1
+pro,t3_ratelimit,rust,1,1,none,1,1,192,38,0,0,0,0,1
+pro,t4_budget,helo,1,1,none,1,1,170,20,0,0,0,0,1
+pro,t4_budget,rust,0,2,clippy::type_complexity,1,1,180,23,0,0,0,0,1
+pro,t5_window,helo,1,1,none,1,1,75,16,0,0,0,0,1
+pro,t5_window,rust,1,1,none,1,1,134,22,0,0,0,0,1
+pro,t6_refactor,helo,0,3,E0515,1,1,193,30,0,0,0,0,1
+pro,t6_refactor,rust,0,2,test/type fix,1,1,173,33,0,0,0,0,1
+pro,t7_hex_order,helo,0,3,E0011,1,1,183,26,0,0,0,0,1
+pro,t7_hex_order,rust,0,3,E0432,1,1,182,32,0,0,0,0,1
+pro,t8_audit_seal,helo,0,3,E0412,1,1,170,29,0,0,0,0,1
+pro,t8_audit_seal,rust,0,2,clippy::chunks_exact_to_as_chunks,1,1,148,34,0,0,0,0,1

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0
+// Helonium v2.2.0 Lark EBNF Grammar for Outlines / vLLM / SGLang constrained decoding
+
+start: item+
+
+item: attribute* visibility? (fn_def | struct_def | enum_def | port_def | service_def | impl_def | double_def | use_decl | const_def)
+
+visibility: "pub"
+attribute: "#[" IDENT ("(" attr_arg ("," attr_arg)* ","? ")")? "]"
+attr_arg: IDENT ("=" expr)?
+
+use_decl: "use" scoped_ident ";"
+const_def: "const" IDENT ":" type_expr "=" expr ";"
+
+struct_def: "struct" IDENT generic_params? "{" field_list? "}"
+field_list: field_decl ("," field_decl)* ","?
+field_decl: visibility? IDENT ":" type_expr
+
+enum_def: "enum" IDENT generic_params? "{" variant_list? "}"
+variant_list: variant ("," variant)* ","?
+variant: IDENT ("(" type_list ")" | "{" field_list? "}")?
+
+port_def: "port" IDENT generic_params? "{" port_method* "}"
+port_method: attribute* visibility? fn_sig ";"
+
+service_def: "service" IDENT generic_params? "{" inject_list? "}"
+inject_list: inject_field ("," inject_field)* ","?
+inject_field: visibility? "inject" IDENT ":" type_expr
+
+double_def: DOUBLE_KW IDENT "for" IDENT "{" double_method* "}"
+double_method: attribute* fn_def
+
+impl_def: "impl" generic_params? type_expr ("for" type_expr)? "{" (attribute* visibility? fn_def)* "}"
+
+fn_def: fn_sig block
+fn_sig: "fn" IDENT generic_params? "(" param_list? ")" ("->" type_expr)? contract_clause*
+contract_clause: ("requires" | "ensures") expr
+
+param_list: param ("," param)* ","?
+param: ("&" "mut"?)? "self" | "mut"? IDENT ":" type_expr
+
+generic_params: "<" type_param ("," type_param)* ","? ">"
+type_param: IDENT (":" scoped_ident)?
+
+type_expr: "&" "mut"? type_expr
+         | "(" ")"
+         | scoped_ident ("<" type_list ">")?
+type_list: type_expr ("," type_expr)* ","?
+
+block: "{" stmt* expr? "}"
+stmt: let_stmt | return_stmt | if_stmt | while_stmt | for_stmt | expr ";"
+let_stmt: "let" "mut"? IDENT (":" type_expr)? "=" expr ";"
+return_stmt: "return" expr? ";"
+if_stmt: "if" expr block ("else" (if_stmt | block))?
+while_stmt: "while" expr block
+for_stmt: "for" IDENT "in" expr block
+
+?expr: assign_expr
+assign_expr: logic_expr (("=" | "+=" | "-=" | "*=" | "/=") logic_expr)?
+logic_expr: cmp_expr (("||" | "&&") cmp_expr)*
+cmp_expr: add_expr (("==" | "!=" | "<=" | ">=" | "<" | ">" | ".." | "..=") add_expr)*
+add_expr: mul_expr (("+" | "-") mul_expr)*
+mul_expr: unary_expr (("*" | "/" | "%") unary_expr)*
+unary_expr: ("-" | "!" | "*" | "&" "mut"?) unary_expr | postfix_expr
+postfix_expr: primary ("." IDENT | "(" arg_list? ")" | "[" expr "]" | "?" | "as" type_expr)*
+
+primary: "??"
+       | NUMBER
+       | STRING
+       | "true"
+       | "false"
+       | match_expr
+       | if_expr
+       | struct_init
+       | scoped_ident ("::" "<" type_list ">")?
+       | "(" expr ")"
+
+match_expr: "match" expr "{" match_arm ("," match_arm)* ","? "}"
+match_arm: pattern "=>" expr
+pattern: "_" | scoped_ident ("(" IDENT ("," IDENT)* ")")? | NUMBER | STRING | "true" | "false"
+if_expr: "if" expr block "else" block
+struct_init: scoped_ident "{" field_init ("," field_init)* ","? "}"
+field_init: IDENT ":" expr
+arg_list: expr ("," expr)* ","?
+
+scoped_ident: IDENT ("::" IDENT)*
+
+DOUBLE_KW: /[m]ock/
+IDENT: /[a-zA-Z_][a-zA-Z0-9_]*/
+NUMBER: /[0-9]+(\.[0-9]+)?/
+STRING: /"([^"\\]|\\.)*"/
+COMMENT: /\/\/[^\n]*/
+
+%import common.WS
+%ignore WS
+%ignore COMMENT

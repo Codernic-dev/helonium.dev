@@ -2,15 +2,15 @@
 
 Helonium is built on a transparent **Open Core** model: **everything in this public repository (`Codernic-dev/helonium.dev`) is 100% open source under Apache License 2.0**, auditable, and buildable from source.
 
-## 1. Open Source Scope (Apache License 2.0 — Included Here)
+## 1. Open Source Scope (Perpetual Apache License 2.0 — Core Guarantee)
 
-Everything present in [`Codernic-dev/helonium.dev`](https://github.com/Codernic-dev/helonium.dev) is licensed under [Apache License 2.0](LICENSE):
+Everything present in [`Codernic-dev/helonium.dev`](https://github.com/Codernic-dev/helonium.dev) is licensed permanently under [Apache License 2.0](LICENSE) with **zero proprietary runtime lock-in**:
 
-- **Full Compiler & Runtime (`Cargo.toml`, `src/`, `selfhost/`)**: Lexer, parser, ownership/NLL borrow checker, static capabilities, Design-by-Contract (`requires` / `ensures`), typed holes (`??`), structural/architectural oracles (`O001`–`O708`), native codegen (`x86_64`, `ARM64`, `WASM32`, GPU IR), W^X JIT, CLI (`helo`), LSP (`helo lsp`), formatter (`helo fmt`), test runner (`helo test`), benchmarks (`helo bench`), and SDK generator (`helo sdk`).
-- **Companion Migration Tool (`tools/helo-migrate/`)**: Rust/Go/TS-to-Helonium analyzer, slicer, and FFI bridge generator.
-- **Official Packages (`packages/helo-*`)**: `helo-math`, `helo-kernels`, `helo-patterns`, `helo-physics`, `helo-compute`, `helo-agent`, and `helo-ui`.
-- **Editor & Language Integrations (`editors/`)**: Tree-sitter grammar & C11 parser, TextMate grammar, VS Code LSP extension, Zed, Neovim, and AI assistant definitions.
-- **Website, Technical Wiki & Release Scripts (`site/`, `docs/`, `scripts/`)**.
+- **Tier-1 Core Toolchain (`Cargo.toml`, `src/`, `selfhost/`)**: Lexer, parser, ownership/NLL borrow checker, static 11-bit capabilities, Design-by-Contract (`requires` / `ensures`), typed holes (`??`), structural/architectural oracles (`O001`–`O708`), native Tier-1 targets (`x86_64`, `ARM64`, `WASM32`), W^X JIT, CLI (`helo`), LSP (`helo lsp`), formatter (`helo fmt`), test/mutation runner (`helo test`), MCP agent gateway (`helo mcp`), benchmarks (`helo bench`), and SDK generator (`helo sdk`).
+- **Closed-Source `.hplug` / Native SDK Output**: Users keep 100% commercial ownership of native libraries (`.so`/`.dylib`/`.dll`) and `.hplug` capsules compiled with Apache-2.0 `helo sdk` / `helo build`—no royalties or commercial license required to ship closed-source user binaries.
+- **Companion Migration & Grammar Assets (`tools/helo-migrate/`, `editors/`)**: Rust/Go/TS-to-Helonium analyzer, Tree-sitter C11, GBNF (`helonium.gbnf`), Lark (`helonium.lark`), TextMate, VS Code, Zed, and Neovim integrations.
+- **Tier-2 Modular Packages & Optional Backends (`packages/helo-*`, GPU IR, Helonium UI)**: `helo-math`, `helo-kernels`, `helo-patterns`, `helo-physics`, `helo-compute`, `helo-agent`, `helo-ui`, and optional GPU/UI backends (`rt-fs`, `rt-db`, `rt-http`, `rt-ai`, `rt-ockham`, `rt-plugin`).
+- **Website, Technical Wiki & Verification Scripts (`site/`, `docs/`, `scripts/`)**.
 
 ## 2. Commercial / Enterprise Offerings (Separate Services & Add-Ons)
 

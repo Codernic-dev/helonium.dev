@@ -69,6 +69,9 @@ fn init_gcm(key: &[u8], nonce: &[u8]) -> Option<GcmInit> {
 }
 
 pub fn aes_256_gcm_seal(key: &[u8], nonce: &[u8], plain: &[u8], aad: &[u8]) -> Vec<u8> {
+    if let Some(sealed) = super::system_backend::try_aes_256_gcm_seal(key, nonce, plain, aad) {
+        return sealed;
+    }
     let Some((aes, mut h, mut j0, icb)) = init_gcm(key, nonce) else { return Vec::new(); };
     let cipher = gctr(&aes, &icb, plain);
     let s = compute_ghash(&h, aad, &cipher);
@@ -82,6 +85,9 @@ pub fn aes_256_gcm_seal(key: &[u8], nonce: &[u8], plain: &[u8], aad: &[u8]) -> V
 }
 
 pub fn aes_256_gcm_open(key: &[u8], nonce: &[u8], cipher_tag: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
+    if let Some(opened) = super::system_backend::try_aes_256_gcm_open(key, nonce, cipher_tag, aad) {
+        return opened;
+    }
     if cipher_tag.len() < 16 { return None; }
     let (aes, mut h, mut j0, icb) = init_gcm(key, nonce)?;
     let cipher_len = cipher_tag.len() - 16;

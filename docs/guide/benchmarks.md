@@ -85,25 +85,25 @@ Beyond microbenchmarks, [`benchmarks/scale/run_scale_benchmarks.sh`](https://git
 
 | Benchmark | Phase | Median (15×) | p95 | Peak RSS | Binary Size |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `saas_backend_292loc` (hexagonal project) | `cli_check` | `2.918 ms` | `3.626 ms` | `11,860 KB` | — |
-| `saas_backend_292loc` (hexagonal project) | `cli_build` | `42.478 ms` | `63.110 ms` | `69,140 KB` | `16,674,040 B` |
-| `project_100mod_14951loc` (105 `.hl` files) | `cli_check` | `25.903 ms` | `27.559 ms` | `25,868 KB` | — |
-| `project_100mod_14951loc` (105 `.hl` files) | `cli_build` | `2.103 ms` | `33.430 ms` | `11,704 KB` | `244,006 B` |
-| `alloc_arena` (`200k` `Vec` + `str` churn) | `cli_build` | `42.828 ms` | `48.067 ms` | — | `16,674,040 B` |
-| `alloc_arena` (`200k` `Vec` + `str` churn) | `runtime_exec` | `32.446 ms` | `33.237 ms` | `26,296 KB` | `16,674,040 B` |
-| `db_kv_10k` (`10k` sets + `10k` gets) | `cli_build` | `43.102 ms` | `49.405 ms` | — | `16,674,040 B` |
-| `db_kv_10k` (`10k` sets + `10k` gets) | `runtime_exec` | `3.668 ms` | `4.266 ms` | `12,000 KB` | `16,674,040 B` |
-| `http_loopback` (`1,000` TCP JSON roundtrips) | `cli_build` | `42.810 ms` | `48.369 ms` | — | `16,674,040 B` |
-| `http_loopback` (`1,000` TCP JSON roundtrips) | `runtime_exec` | `14.470 ms` | `15.358 ms` | `11,640 KB` | `16,674,040 B` |
+| `saas_backend_292loc` (hexagonal project) | `cli_check` | `2.987 ms` | `3.204 ms` | `11,592 KB` | — |
+| `saas_backend_292loc` (hexagonal project) | `cli_build` | `12.416 ms` | `17.550 ms` | `20,740 KB` | `4,102,455 B` |
+| `project_100mod_14951loc` (105 `.hl` files) | `cli_check` | `28.299 ms` | `30.895 ms` | `24,244 KB` | — |
+| `project_100mod_14951loc` (105 `.hl` files) | `cli_build` | `2.198 ms` | `35.140 ms` | `11,748 KB` | `244,006 B` |
+| `alloc_arena` (`200k` `Vec` + `str` churn) | `cli_build` | `12.404 ms` | `14.489 ms` | — | `4,083,044 B` |
+| `alloc_arena` (`200k` `Vec` + `str` churn) | `runtime_exec` | `33.494 ms` | `34.358 ms` | `26,156 KB` | `4,083,044 B` |
+| `db_kv_10k` (`10k` sets + `10k` gets) | `cli_build` | `11.916 ms` | `14.121 ms` | — | `4,083,221 B` |
+| `db_kv_10k` (`10k` sets + `10k` gets) | `runtime_exec` | `4.136 ms` | `4.589 ms` | `12,096 KB` | `4,083,221 B` |
+| `http_loopback` (`1,000` TCP JSON roundtrips) | `cli_build` | `12.256 ms` | `14.942 ms` | — | `4,083,509 B` |
+| `http_loopback` (`1,000` TCP JSON roundtrips) | `runtime_exec` | `15.410 ms` | `16.018 ms` | `11,512 KB` | `4,083,509 B` |
 
 ---
 
 ## 2. Binary Sizes: Pure Standalone vs. Full Runtime
 
 - **Pure / Minimal Stdlib Binary (`examples/showcase.hl`)**:
-  `helo build examples/showcase.hl --release` compiles in **`0.56 ms`** to a **`4,643-byte` (`4.5 KB`)** standalone Linux `x86_64` ELF executable (`kept 6/6 fns`).
-- **Full-Runtime Binary (`benchmarks/comp/*.hl`)**:
-  When a program invokes heavy static runtime modules (such as `time::monotonic_ns` or `simd::`), `helo` statically links the self-contained runtime archive (**`15.7 MB`**) rather than relying on external shared libraries.
+  `helo build examples/showcase.hl --release` compiles in **`0.96 ms`** to a **`1,491-byte` (`1.5 KB`)** standalone sectionless Linux `x86_64` ELF executable (`kept 6/6 fns`, `rt: []`).
+- **Hosted-Runtime Binary (`benchmarks/scale/*.hl`)**:
+  When a program links runtime services (`db::`, `http::`, `crypto::`, etc.), `helo` stitches the compact module via an EOF overlay into `helo-host` (**`3.9 MB`**, down from `15.7 MB` after removing the static `12 MiB` zero-padded slot on Linux ELF/Windows PE). Runtime modules (`rt-fs`, `rt-db`, `rt-http`, `rt-ai`, `rt-ockham`, `rt-plugin`) can also be toggled via Cargo features in `Cargo.toml`.
 
 ---
 

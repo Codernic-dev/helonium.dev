@@ -30,12 +30,13 @@ jobs:
         run: cargo test --manifest-path tools/helo-migrate/Cargo.toml --no-fail-fast
       - name: Security, Ed25519, Sandbox & Proofs Conformance Gate
         run: |
-          cargo test --test v04_sovereign_tests --test v095_cap_sys_tests --test v16_p1_plugin_hardening_tests --test v17_s4_security_ed25519_sandbox_tests --test v20_relational_proofs_tests --test v26_mcp_gateway_tests --no-fail-fast
+          cargo test --test v04_sovereign_tests --test v095_cap_sys_tests --test v16_p1_plugin_hardening_tests --test v17_s4_security_ed25519_sandbox_tests --test v20_relational_proofs_tests --test v26_mcp_gateway_tests --test v59_system_crypto_backend_tests --no-fail-fast
       - name: Verify showcase, MCP gateway, SaaS fullstack & helo-agent
         run: |
           cargo build --release --bin helo --bin helo-host
           ./target/release/helo version --json
           HELO_BIN="$PWD/target/release/helo" bash scripts/verify-projects.sh
+          HELO_BIN="$PWD/target/release/helo" bash scripts/verify-sft-dataset.sh
           printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n' | ./target/release/helo mcp --read-only | grep -q '"readOnly":true'
 
   cross-os-runtime:
@@ -56,7 +57,7 @@ jobs:
         run: cargo test --lib --no-fail-fast
       - name: Core runtime, borrow, JIT & sandbox conformance tests
         run: |
-          cargo test --test v01_basics_tests --test v16_p1_plugin_hardening_tests --test v17_s4_security_ed25519_sandbox_tests --test v28_jit_concurrency_tests --test v29_borrow_soundness_tests --test v29_jit_chaos_reentrancy_tests --test v29_plugin_hostile_sandbox_tests --test v29_worker_ipc_tests --test v30_borrow_differential_tests --test v33_sandbox_provenance_tests --test v53_jit_sandbox_parity_tests --test v57_ir_soundness_and_jit_fuzz_tests --test v58_compiler_fuzz_and_ir_equiv_tests --no-fail-fast
+          cargo test --test v01_basics_tests --test v16_p1_plugin_hardening_tests --test v17_s4_security_ed25519_sandbox_tests --test v28_jit_concurrency_tests --test v29_borrow_soundness_tests --test v29_jit_chaos_reentrancy_tests --test v29_plugin_hostile_sandbox_tests --test v29_worker_ipc_tests --test v30_borrow_differential_tests --test v33_sandbox_provenance_tests --test v53_jit_sandbox_parity_tests --test v57_ir_soundness_and_jit_fuzz_tests --test v58_compiler_fuzz_and_ir_equiv_tests --test v59_system_crypto_backend_tests --no-fail-fast
 
   wiki-and-editors:
     name: VitePress Wiki & Tree-sitter C11

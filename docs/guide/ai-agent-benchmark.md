@@ -79,6 +79,12 @@ To test this empirically across both model tiers and harder multi-file tasks, we
 2. **Convergence effort is comparable on multi-file tasks**: Both `pro` cohorts averaged exactly **2.00 iterations** across the 8 tasks; unfamiliar Helonium borrow/lifetime diagnostics (`E0515`, `E0011`, `E0412`) caused `3` iterations on `t6`–`t8`, which directly motivated shipping the native [`helo mcp`](/tooling/agent-gateway-mcp) Agent Gateway.
 3. **Methodology caveat**: All `Domain IO = 0`, `Todo = 0`, `Allows = 0`, and `Secret Leak = 0` checks passed across all 32 runs. While `n = 8` tasks × `2` models (`32` runs) is substantially broader than the initial 5-task pilot, large multi-thousand-line legacy repositories remain future work.
 
+## Raw Machine-Readable Exports & LLM Decoding Assets
+
+- **Raw 32-run dataset**: [`benchmarks/ai_agent_eval/results_summary.csv`](https://github.com/Codernic-dev/helonium.dev/blob/main/benchmarks/ai_agent_eval/results_summary.csv) · [`benchmarks/ai_agent_eval/results_summary.json`](https://github.com/Codernic-dev/helonium.dev/blob/main/benchmarks/ai_agent_eval/results_summary.json)
+- **Constrained Decoding Grammars**: [`editors/grammars/helonium.gbnf`](https://github.com/Codernic-dev/helonium.dev/blob/main/editors/grammars/helonium.gbnf) (llama.cpp) · [`editors/grammars/helonium.lark`](https://github.com/Codernic-dev/helonium.dev/blob/main/editors/grammars/helonium.lark) (Outlines / vLLM / SGLang)
+- **Compiler-Verified SFT Micro-Dataset**: [`benchmarks/ai_agent_eval/helonium_sft_micro_dataset.jsonl`](https://github.com/Codernic-dev/helonium.dev/blob/main/benchmarks/ai_agent_eval/helonium_sft_micro_dataset.jsonl) (`10` curated instruction-to-`.hl` examples checked via `bash scripts/verify-sft-dataset.sh`)
+
 ## Reproduce Locally
 
 ```bash
@@ -86,4 +92,5 @@ git clone https://github.com/Codernic-dev/helonium.dev.git
 cd helonium.dev
 ./benchmarks/ai_agent_eval/verify_eval.sh benchmarks/ai_agent_eval/runs/flash
 ./benchmarks/ai_agent_eval/verify_eval.sh benchmarks/ai_agent_eval/runs/pro
+bash scripts/verify-sft-dataset.sh
 ```

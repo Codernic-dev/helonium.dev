@@ -10,7 +10,8 @@ use std::sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 pub use ffi::{MappedJitModule, JIT_GUARD_PAGE};
 pub use stitching::{
-    emit_hosted_blob, stitch_into_host_template, SURGICAL_MAGIC, SURGICAL_SLOT_CAPACITY,
+    emit_hosted_blob, stitch_into_host_template, OVERLAY_MAGIC, SURGICAL_MAGIC,
+    SURGICAL_SLOT_CAPACITY,
 };
 
 static HOST_ARENA_RWLOCK: OnceLock<RwLock<()>> = OnceLock::new();

@@ -12,6 +12,7 @@ pub mod jwt;
 pub mod sha256_hmac;
 pub mod sha512;
 pub mod sign_passwd;
+pub mod system_backend;
 pub mod zeroize;
 
 use crate::rt::bytes_store::{alloc_bytes_buf, read_bytes_buf, with_bytes_buf, with_bytes_buf_mut};
