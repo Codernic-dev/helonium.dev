@@ -1,9 +1,9 @@
 # Download & Install Helonium v2.2
 
-Helonium v2.2.0 distributes **zero-dependency, stripped compiler bundles** containing `helo`, `helo-host`, `helo-migrate`, all 7 official packages, and editor integrations (Tree-sitter, VS Code, Zed, Neovim, AI skills).
+Helonium v2.2.1 distributes **zero-dependency, stripped compiler bundles** containing `helo`, `helo-host`, `helo-migrate`, all 7 official packages, and editor integrations (Tree-sitter, VS Code, Zed, Neovim, AI skills).
 
-> **Prebuilt Multi-OS Availability (`v2.2.0`)**
-> Prebuilt archives + unified `SHA256SUMS.txt` are published on [GitHub Releases v2.2.0](https://github.com/Codernic-dev/helonium.dev/releases/tag/v2.2.0) (`v2.0.0` / `v2.1.0` preserved for history) for all 5 targets:
+> **Prebuilt Multi-OS Availability (`v2.2.1`)**
+> Prebuilt archives + unified `SHA256SUMS.txt` are published on [GitHub Releases v2.2.1](https://github.com/Codernic-dev/helonium.dev/releases/tag/v2.2.1) (`v2.0.0` / `v2.1.0` preserved for history) for all 5 targets:
 > - **Linux**: `x86_64-unknown-linux-gnu` & `aarch64-unknown-linux-gnu`
 > - **macOS**: `aarch64-apple-darwin` (Apple Silicon) & `x86_64-apple-darwin` (Intel)
 > - **Windows**: `x86_64-pc-windows-msvc` (`.zip`)
@@ -47,7 +47,7 @@ cd helonium.dev
 ./scripts/install.sh --from-source --modify-path
 
 # Or build a local release tarball + SHA256SUMS.txt in dist/
-./scripts/package-release.sh --version 2.2.0
+./scripts/package-release.sh --version 2.2.1
 ```
 
 ```powershell [Windows (PowerShell)]
@@ -55,7 +55,7 @@ git clone https://github.com/Codernic-dev/helonium.dev
 cd helonium.dev
 
 # Package helo.exe, helo-host.exe, and helo-migrate.exe into dist\
-.\scripts\package-release.ps1 -Version 2.2.0
+.\scripts\package-release.ps1 -Version 2.2.1
 ```
 :::
 
@@ -63,11 +63,11 @@ cd helonium.dev
 
 ::: code-group
 ```bash [macOS / Linux]
-./scripts/install.sh --from-local dist/helonium-2.2.0-<target>.tar.gz --modify-path
+./scripts/install.sh --from-local dist/helonium-2.2.1-<target>.tar.gz --modify-path
 ```
 
 ```powershell [Windows (PowerShell)]
-.\scripts\install.ps1 -FromLocal .\dist\helonium-2.2.0-x86_64-pc-windows-msvc.zip
+.\scripts\install.ps1 -FromLocal .\dist\helonium-2.2.1-x86_64-pc-windows-msvc.zip
 ```
 :::
 

@@ -1,12 +1,12 @@
-# Reproducible Benchmarks (v2.2.0)
+# Reproducible Benchmarks (v2.2.1)
 
-Every performance figure on this page was executed directly on real hardware using [`benchmarks/comp/`](https://github.com/Codernic-dev/helonium.dev/tree/main/benchmarks/comp) and [`benchmarks/scale/`](https://github.com/Codernic-dev/helonium.dev/tree/main/benchmarks/scale) with `helo v2.2.0` (accumulator TCO + `n <= 1` base-case peeling, Granlund-Montgomery constant div/rem, call-aware regalloc, and epoch-reclaimed `RwLock` host JIT). Both strengths and trade-offs vs. LLVM, GCC, and Go are reported transparently.
+Every performance figure on this page was executed directly on real hardware using [`benchmarks/comp/`](https://github.com/Codernic-dev/helonium.dev/tree/main/benchmarks/comp) and [`benchmarks/scale/`](https://github.com/Codernic-dev/helonium.dev/tree/main/benchmarks/scale) with `helo v2.2.1` (accumulator TCO + `n <= 1` base-case peeling, Granlund-Montgomery constant div/rem, call-aware regalloc, and epoch-reclaimed `RwLock` host JIT). Both strengths and trade-offs vs. LLVM, GCC, and Go are reported transparently.
 
 ## Test Environment
 
 - **CPU**: AMD Ryzen 9 9950X3D (16-core / 32-thread `x86_64`)
 - **Compilers**:
-  - `helo v2.2.0` (`rev.58 · 169f821df622`, `--release`, zero external dependencies, zero LLVM)
+  - `helo v2.2.1` (`rev.58 · 169f821df622`, `--release`, zero external dependencies, zero LLVM)
   - `rustc 1.99.0-nightly` (`-C opt-level=3 -C target-cpu=native`, LLVM backend)
   - `gcc 16.2.1` (`-O3 -march=native`)
   - `go 1.27.5` (`-ldflags="-s -w"`)
@@ -58,7 +58,7 @@ Comparing 2-bit packed ternary matrix-vector multiplication (`matvec.hl` vs. LUT
 - On deep recursion (`fib42`), accumulator tail-call optimization, proven `n <= 1` base-case peeling (`tco_peel.rs`), and push/pop lean frames bring Helonium AOT to **`526.932 ms`** (beating Go `749.950 ms` by `30%`), while LLVM/GCC retain a `~1.26×` edge.
 - On packed 2-bit ternary weights (`matvec`), Helonium's dedicated SIMD kernel sustains **3.1×** speedup over `rustc -O3` LUT auto-vectorization and **5.6×** over `gcc -O3`.
 
-*\*Note: `fib42` and `loop200m` runtime timings above were captured on `helo v2.2.0` (`rev.58 · 169f821df622`) when hosted overlays included the `12 MiB` zero-padded slot (`15,790,360 B`); `main` now ships the padding-free `3.9 MB` (`4,083,044 B`) hosted binary measured in Section 1c below.*
+*\*Note: `fib42` and `loop200m` runtime timings above were captured on `helo v2.2.1` (`rev.58 · 169f821df622`) when hosted overlays included the `12 MiB` zero-padded slot (`15,790,360 B`); `main` now ships the padding-free `3.9 MB` (`4,083,044 B`) hosted binary measured in Section 1c below.*
 
 ---
 

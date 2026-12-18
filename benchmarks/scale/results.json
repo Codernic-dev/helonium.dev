@@ -2,7 +2,7 @@
   "generated_at": "2026-12-18T04:43:52Z",
   "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor",
   "kernel": "Linux 7.3.8-arch1-1",
-  "helo_version": "Helonium (helo) v2.2.0 (rev.67 · b00121c1b892)",
+  "helo_version": "Helonium (helo) v2.2.1 (rev.67 · b00121c1b892)",
   "iters": 15,
   "saas_backend_loc": 292,
   "project_100mod_loc": 14951,
