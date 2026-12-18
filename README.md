@@ -35,9 +35,9 @@ Published multi-OS release archives + mandatory unified `SHA256SUMS.txt` are hos
 
 ```bash
 # Linux (x86_64 / ARM64) & macOS (Apple Silicon / Intel):
-curl -fsSL https://helonium.dev/install.sh | sh -s -- --modify-path
+curl -fsSL https://helonium.dev/install.sh | bash -s -- --modify-path
 # Or directly from GitHub Releases:
-curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.sh | sh -s -- --modify-path
+curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.sh | bash -s -- --modify-path
 ```
 
 ```powershell

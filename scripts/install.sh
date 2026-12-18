@@ -83,7 +83,7 @@ verify_checksum_mandatory() {
     echo "SHA-256 mismatch for $base (expected $expected, got $actual)" >&2
     exit 1
   fi
-  echo "Verified SHA-256: $actual"
+  echo "Verified SHA-256: $actual" >&2
 }
 
 download_release_bundle() {
@@ -127,7 +127,7 @@ download_release_bundle() {
   local dest_archive="${workdir}/${archive_name}"
   sums_path="${workdir}/SHA256SUMS.txt"
 
-  echo "Downloading ${archive_name} (${ver})..."
+  echo "Downloading ${archive_name} (${ver})..." >&2
   if [[ -n "$TOKEN" ]]; then
     [[ -n "${release_json:-}" ]] || release_json="$(curl -fsSL -H "Accept: application/vnd.github+json" "${auth_args[@]}" "https://api.github.com/repos/${REPO}/releases/tags/${ver}")"
     local asset_url sums_url

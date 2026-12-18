@@ -1,0 +1,151 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CIDD — Contract- &amp; Invariant-Driven Development · Helonium</title>
+  <meta name="description" content="CIDD (Contract- & Invariant-Driven Development) replaces prompt-only AI workflows with machine-checkable contracts, AST bounds, capability confinement, and empirical compiler gates.">
+  <link rel="icon" type="image/svg+xml" href="./assets/helonium-logo.svg">
+  <link rel="stylesheet" href="./styles/tokens.css">
+  <link rel="stylesheet" href="./styles/layout.css">
+  <link rel="stylesheet" href="./styles/components.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="./index.html">
+        <img src="./assets/helonium-logo.svg" alt="Helonium logo">
+        <span>Helonium</span>
+      </a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="./index.html">Home</a>
+        <a href="#pillars">6 Pillars</a>
+        <a href="#comparison">vs AIDD &amp; BMAD</a>
+        <a href="#cidd-demo">Loop in Action</a>
+        <a href="./ui.html">Helonium UI</a>
+        <a href="./wiki/guide/cidd">CIDD Spec</a>
+        <a href="./wiki/">Wiki</a>
+        <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <span class="pill pill-amber">Methodology · Contract- &amp; Invariant-Driven Development</span>
+        <h1>Prompts suggest.<br>Contracts &amp; invariants enforce.</h1>
+        <p class="hero-sub">
+          <strong>CIDD</strong> moves AI-assisted engineering beyond vibe coding and markdown checklists.
+          Humans specify contracts, capability boundaries, and AST invariants; compiler oracles and empirical test gates verify every agent step before it ships.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="./wiki/guide/cidd">Read the Full CIDD Spec</a>
+          <a class="btn btn-secondary" href="#cidd-demo">Inspect the Loop</a>
+          <a class="btn btn-secondary" href="./index.html#download">Install Helonium</a>
+        </div>
+        <div class="install-bar">
+          <code id="cidd-cmd">helo check src/ --json &amp;&amp; helo test --all &amp;&amp; helo oracle src/ --json</code>
+          <button class="copy-btn" type="button" data-copy-target="cidd-cmd">Copy</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="pillars" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill">The 6 Pillars of CIDD</span>
+          <h2>Deterministic governance across the entire agent loop.</h2>
+          <p>Every rule is anchored to a verifiable artifact or binary pass/fail gate rather than trusting LLM memory.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <span class="pain-tag" style="color: var(--cyan);">Pillar 01 · Routing</span>
+            <h3>Tiered Supervision</h3>
+            <p>Architects define specs, contracts, and review gates; fast execution agents write code and iterate against structured JSON compiler diagnostics.</p>
+          </article>
+          <article class="card">
+            <span class="pain-tag" style="color: var(--cyan);">Pillar 02 · Specification</span>
+            <h3>Contract-First Design</h3>
+            <p>Define <code>port</code> interfaces, <code>requires</code>/<code>ensures</code> clauses, and boundary invariants before generating implementation code (<code>O402</code>/<code>O403</code>).</p>
+          </article>
+          <article class="card">
+            <span class="pain-tag" style="color: var(--cyan);">Pillar 03 · AST Hygiene</span>
+            <h3>Mechanical Size &amp; Anti-Placeholder Bounds</h3>
+            <p>Enforce <code>&lt;= 200</code> LOC/file, <code>&lt;= 40</code> LOC/fn, shallow nesting (<code>O001</code>–<code>O004</code>), zero suppressions (<code>O101</code>), and typed holes (<code>??</code>) over hollow placeholders (<code>O201</code>).</p>
+          </article>
+          <article class="card">
+            <span class="pain-tag" style="color: var(--cyan);">Pillar 04 · Isolation</span>
+            <h3>Hexagonal &amp; Capability Purity</h3>
+            <p>Keep <code>domain/</code> free of raw I/O (<code>O304</code>), gate side effects via 11-bit <code>#[capabilities(...)]</code> (<code>O502</code>), and seal <code>Secret&lt;str&gt;</code> (<code>O503</code>).</p>
+          </article>
+          <article class="card">
+            <span class="pain-tag" style="color: var(--cyan);">Pillar 05 · Continuity</span>
+            <h3>Externalized State &amp; Rotation</h3>
+            <p>Counter context rot with external state files, persisted engineering learnings, and compact session handoffs pointing to exact verified files.</p>
+          </article>
+          <article class="card">
+            <span class="pain-tag" style="color: var(--cyan);">Pillar 06 · Proof</span>
+            <h3>Empirical Certification</h3>
+            <p>Zero claims without command proof: zero-warning builds, hermetic unit vs. live-boundary E2E tiers (<code>O307</code>/<code>O308</code>), mutation scores, and BLAKE3 seals.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="comparison" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill pill-amber">Methodology Landscape</span>
+          <h2>How CIDD compares to AIDD, BMAD &amp; SDD.</h2>
+          <p>CIDD keeps spec-first discipline and context isolation—then closes the enforcement gap at compile time.</p>
+        </div>
+        <div class="grid-2">
+          <article class="card">
+            <h3>Prompt- &amp; Process-Driven (AIDD · BMAD · SDD)</h3>
+            <p><strong>AIDD</strong> centers on <code>vision.md</code> + TDD; <strong>BMAD</strong> coordinates agile persona agents over sharded PRD/story files; <strong>SDD</strong> elevates specs to source of truth. All three still rely on the model respecting markdown rules until humans or tests catch drift.</p>
+          </article>
+          <article class="card">
+            <h3>Compiler- &amp; Oracle-Enforced (CIDD)</h3>
+            <p><strong>CIDD</strong> makes architectural hygiene, capability confinement, and contract bounds non-negotiable binary gates. An agent cannot bypass <code>O001</code>–<code>O708</code> or ship incomplete shortcuts—the toolchain rejects invalid output automatically.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="cidd-demo" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill">CIDD Workflow in Helonium</span>
+          <h2>Specify → Generate → Verify → Seal.</h2>
+          <p>Inspect how each stage of CIDD maps directly to deterministic compiler and CLI primitives.</p>
+        </div>
+        <div class="demo-shell">
+          <div class="demo-tabs" role="tablist">
+            <button class="cidd-tab-btn tab-btn active" type="button" data-cidd-tab="contract">1. Contract &amp; Purity</button>
+            <button class="cidd-tab-btn tab-btn" type="button" data-cidd-tab="ast_gate">2. AST &amp; Typed Holes</button>
+            <button class="cidd-tab-btn tab-btn" type="button" data-cidd-tab="verify_seal">3. Empirical Verify Gate</button>
+          </div>
+          <div class="demo-body">
+            <pre class="demo-code"><code id="cidd-demo-code"></code></pre>
+            <div class="demo-oracle">
+              <span id="cidd-demo-badge" class="pill pill-amber"></span>
+              <pre id="cidd-demo-output"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>CIDD · Contract- &amp; Invariant-Driven Development · Hosted on Helonium</span>
+      <span><a href="./index.html">Home</a> · <a href="./ui.html">Helonium UI</a> · <a href="./wiki/guide/cidd">CIDD Spec</a> · <a href="./wiki/guide/oracles-reference">Oracles</a> · <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer">GitHub</a></span>
+    </div>
+  </footer>
+
+  <script src="./scripts/cidd.js"></script>
+</body>
+</html>

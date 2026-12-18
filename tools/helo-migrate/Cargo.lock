@@ -16,7 +16,7 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
 name = "helo-migrate"
-version = "2.0.0"
+version = "2.2.0"
 dependencies = [
  "helonium",
  "proc-macro2",
@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "helonium"
-version = "2.1.0"
+version = "2.2.0"
 
 [[package]]
 name = "indexmap"

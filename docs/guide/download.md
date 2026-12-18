@@ -14,7 +14,7 @@ Helonium v2.2.0 distributes **zero-dependency, stripped compiler bundles** conta
 
 ::: code-group
 ```bash [Linux & macOS (x86_64 / ARM64)]
-curl -fsSL https://helonium.dev/install.sh | sh -s -- --modify-path
+curl -fsSL https://helonium.dev/install.sh | bash -s -- --modify-path
 ```
 
 ```powershell [Windows (PowerShell)]
@@ -25,7 +25,7 @@ irm https://helonium.dev/install.ps1 | iex
 Or pull directly from GitHub Releases:
 
 ```bash
-curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.sh | sh -s -- --modify-path
+curl -fsSL https://github.com/Codernic-dev/helonium.dev/releases/latest/download/install.sh | bash -s -- --modify-path
 ```
 
 This auto-detects your OS/architecture (`x86_64` or `aarch64`), verifies the archive's SHA-256 checksum against `SHA256SUMS.txt`, extracts binaries into `~/.helonium/bin`, and installs editor integrations. Verify your installed version and embedded Git revision with `helo --version` or `helo version --json`.
