@@ -90,26 +90,28 @@ pub fn try_sha256(data: &[u8]) -> Option<[u8; 32]> {
 }
 
 pub fn try_hmac_sha256(key: &[u8], msg: &[u8]) -> Option<[u8; 32]> {
-    let lib = require_lib()?;
-    if key.len() > i32::MAX as usize { return None; }
-    let md = lib.call("EVP_sha256", &[]).ok().filter(|&p| p != 0)?;
-    let mut out = [0u8; 32];
-    let mut out_len = 0u32;
-    let dummy = [0u8; 1];
-    let res = lib.call("HMAC", &[
-        md,
-        slice_ptr(key, &dummy),
-        key.len() as u32 as u64,
-        slice_ptr(msg, &dummy),
-        msg.len() as u64,
-        out.as_mut_ptr() as u64,
-        from_mut(&mut out_len) as u64,
-    ]);
-    if res.ok().filter(|&p| p != 0).is_some() && out_len == 32 {
-        Some(out)
-    } else if is_fips_strict() {
-        panic!("HELO_CRYPTO_FIPS_STRICT=1: system HMAC-SHA256 failed")
-    } else { None }
+    let mut key_buf = [0u8; 64];
+    if key.len() > 64 {
+        let digest = try_sha256(key)?;
+        key_buf[..32].copy_from_slice(&digest);
+    } else {
+        let _ = require_lib()?;
+        key_buf[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= key_buf[i];
+        opad[i] ^= key_buf[i];
+    }
+    let mut inner = Vec::with_capacity(64 + msg.len());
+    inner.extend_from_slice(&ipad);
+    inner.extend_from_slice(msg);
+    let inner_hash = try_sha256(&inner)?;
+    let mut outer = [0u8; 96];
+    outer[..64].copy_from_slice(&opad);
+    outer[64..].copy_from_slice(&inner_hash);
+    try_sha256(&outer)
 }
 
 pub fn try_aes_256_gcm_seal(key: &[u8], nonce: &[u8], plain: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
