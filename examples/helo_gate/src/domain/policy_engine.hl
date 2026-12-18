@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::audit_port::AuditPort;
+
+pub struct ToolCall {
+    pub agent_id: str,
+    pub tool_name: str,
+    pub payload: str,
+    pub cost_tokens: i64,
+}
+
+#[pure]
+#[budget(tokens = 4096, fuel = 64, max_depth = 4)]
+pub fn is_tool_allowed(tool_name: str) -> bool
+    requires tool_name.len() > 0
+{
+    if tool_name == "helo_check" || tool_name == "helo_oracle" || tool_name == "helo_test" {
+        return true;
+    }
+    if tool_name == "helo_inspect" || tool_name == "helo_ui_verify" {
+        return true;
+    }
+    false
+}
+
+#[pure]
+pub fn contains_secret_leak(payload: str, api_secret: &Secret<str>) -> bool {
+    let raw = api_secret.expose_for_auth();
+    if raw.len() > 0 && payload.contains(raw) {
+        return true;
+    }
+    payload.contains("sk_live_") || payload.contains("ghp_") || payload.contains("AKIA")
+}
+
+#[pure]
+pub fn redact_summary(tool_name: str, allowed: bool) -> str {
+    if allowed { "ALLOW:" + tool_name } else { "DENY:" + tool_name }
+}
+
+pub service GateService {
+    inject audit: &mut AuditPort,
+}
+
+impl GateService {
+    pub fn evaluate(
+        &mut self,
+        call: ToolCall,
+        api_secret: &Secret<str>,
+        max_tokens: i64,
+    ) -> Result<str, str>
+        requires call.agent_id.len() > 0 && call.tool_name.len() > 0 && max_tokens > 0
+    {
+        if call.cost_tokens < 0 || call.cost_tokens > max_tokens {
+            let _ = self.audit.append_event(call.tool_name, "DENY_BUDGET", "budget_exceeded");
+            return Result::Err("blocked: token budget exceeded");
+        }
+        if contains_secret_leak(call.payload, api_secret) {
+            let _ = self.audit.append_event(call.tool_name, "DENY_SECRET", "secret_redacted");
+            return Result::Err("blocked: potential secret exfiltration");
+        }
+        if !is_tool_allowed(call.tool_name) {
+            let _ = self.audit.append_event(call.tool_name, "DENY_TOOL", "disallowed_tool");
+            return Result::Err("blocked: tool not in allowlist");
+        }
+        let receipt = self.audit.append_event(call.tool_name, "ALLOW", "verified");
+        Result::Ok(redact_summary(call.tool_name, true) + "#" + receipt)
+    }
+
+    pub fn audited_events(&self) -> i64 {
+        self.audit.event_count()
+    }
+
+    pub fn last_receipt(&self) -> str {
+        self.audit.head_hash()
+    }
+}

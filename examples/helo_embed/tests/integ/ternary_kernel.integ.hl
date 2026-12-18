@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::ternary_index::BitnetIndex;
+use domain::ternary_search::EmbedSearchService;
+use domain::ternary_search::slice_sum_i32;
+
+#[test]
+fn integ_bitnet_simd_ternary_search() {
+    let mut index = BitnetIndex::new();
+    let mut svc = EmbedSearchService::wire(&mut index);
+
+    assert_eq(svc.index_vec("a", 1, 1, 1, 1).is_ok(), true);
+    assert_eq(svc.index_vec("b", -1, -1, -1, -1).is_ok(), true);
+    assert_eq(svc.index_vec("c", 1, 0, -1, 1).is_ok(), true);
+
+    let hit_pos = match svc.best_match(1, 1, 1, 1) {
+        Option::Some(h) => h.doc_id + ":" + to_str(h.score),
+        Option::None => "",
+    };
+    assert_eq(hit_pos, "a:4");
+
+    let hit_neg = match svc.best_match(-1, -1, -1, -1) {
+        Option::Some(h) => h.doc_id + ":" + to_str(h.score),
+        Option::None => "",
+    };
+    assert_eq(hit_neg, "b:4");
+
+    let mut scores = Bytes::with_capacity(8);
+    let mut i = 0;
+    while i < 8 {
+        scores.push(0);
+        i += 1;
+    }
+    let s = scores.as_mut_i32_slice();
+    s.set(0, (4).to_i32());
+    s.set(1, (-1).to_i32());
+    assert_eq(slice_sum_i32(scores.as_i32_slice()), 3);
+}

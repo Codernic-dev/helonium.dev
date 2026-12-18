@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::hmac_adapter::HmacSigner;
+use adapters::hmac_adapter::MemReplayStore;
+use domain::webhook_verifier::WebhookDelivery;
+use domain::webhook_verifier::WebhookService;
+use domain::webhook_verifier::build_signed_payload;
+use ports::webhook_ports::SignerPort;
+
+#[test]
+fn integ_hmac_sha256_webhook_signature() {
+    let mut replay = MemReplayStore::new();
+    let signer = HmacSigner {};
+    let secret = Secret::seal("whsec_integ_abc123");
+    let wrong_secret = Secret::seal("whsec_wrong_000");
+
+    let msg = build_signed_payload("1700000500", "{\"amount\":4200}");
+    let sig = signer.sign_payload(&secret, msg);
+
+    let mut svc = WebhookService::wire(&mut replay, &signer);
+    let tampered = WebhookDelivery {
+        event_id: "evt_tamper",
+        ts_str: "1700000500",
+        event_ts: 1700000500,
+        body: "{\"amount\":9999}",
+        sig_hex: sig,
+    };
+    assert_eq(svc.verify_and_accept(tampered, &secret, 1700000510, 300).is_err(), true);
+
+    let authentic_sig = signer.sign_payload(&secret, "1700000500.{\"amount\":4200}");
+    let wrong_key_evt = WebhookDelivery {
+        event_id: "evt_ok",
+        ts_str: "1700000500",
+        event_ts: 1700000500,
+        body: "{\"amount\":4200}",
+        sig_hex: authentic_sig,
+    };
+    assert_eq(svc.verify_and_accept(wrong_key_evt, &wrong_secret, 1700000510, 300).is_err(), true);
+
+    let valid_sig = signer.sign_payload(&secret, "1700000500.{\"amount\":4200}");
+    let ok_evt = WebhookDelivery {
+        event_id: "evt_ok",
+        ts_str: "1700000500",
+        event_ts: 1700000500,
+        body: "{\"amount\":4200}",
+        sig_hex: valid_sig,
+    };
+    assert_eq(svc.verify_and_accept(ok_evt, &secret, 1700000510, 300).is_ok(), true);
+}

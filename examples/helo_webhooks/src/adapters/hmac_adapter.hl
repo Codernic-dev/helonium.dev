@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::webhook_ports::ReplayPort;
+use ports::webhook_ports::SignerPort;
+
+pub struct HmacSigner {}
+
+impl SignerPort for HmacSigner {
+    fn sign_payload(&self, secret: &Secret<str>, signed_msg: str) -> str {
+        let key_bytes = Bytes::from_str(secret.expose_for_auth());
+        let msg_bytes = Bytes::from_str(signed_msg);
+        let mac = crypto::hmac_sha256(&key_bytes, &msg_bytes);
+        mac.to_hex()
+    }
+
+    fn verify_sig(&self, secret: &Secret<str>, signed_msg: str, sig_hex: str) -> bool {
+        let expected = self.sign_payload(secret, signed_msg);
+        let expected_bytes = Bytes::from_str(expected);
+        let provided_bytes = Bytes::from_str(sig_hex);
+        crypto::constant_time_eq(&expected_bytes, &provided_bytes)
+    }
+}
+
+pub struct MemReplayStore {
+    seen: Map<str, i64>,
+    retries: i64,
+}
+
+impl MemReplayStore {
+    pub fn new() -> MemReplayStore {
+        MemReplayStore { seen: Map::new(), retries: 0 }
+    }
+}
+
+impl ReplayPort for MemReplayStore {
+    fn seen_event(&self, event_id: str) -> bool {
+        match self.seen.get(event_id) {
+            Option::Some(_) => true,
+            Option::None => false,
+        }
+    }
+
+    fn record_event(&mut self, event_id: str, ts: i64) {
+        self.seen.insert(event_id, ts);
+    }
+
+    fn queued_retries(&self) -> i64 {
+        self.retries
+    }
+
+    fn enqueue_retry(&mut self, _event_id: str, _attempt: i64) {
+        self.retries += 1;
+    }
+}

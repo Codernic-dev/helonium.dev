@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::ternary_search::EmbedSearchService;
+use domain::ternary_search::clamp_trit;
+use domain::ternary_search::encode_trit;
+use domain::ternary_search::pack_4_trits;
+use ports::index_port::IndexPort;
+
+struct MemVecIndex {
+    ids: Vec<str>,
+    packed: Vec<i64>,
+    count: i64,
+}
+
+impl IndexPort for MemVecIndex {
+    fn doc_count(&self) -> i64 {
+        self.count
+    }
+
+    fn add_doc(&mut self, doc_id: str, packed_byte: i64) {
+        self.ids.push(doc_id);
+        self.packed.push(packed_byte);
+        self.count += 1;
+    }
+
+    fn score_doc(&self, idx: i64, _q0: i64, _q1: i64, _q2: i64, _q3: i64) -> i64 {
+        self.packed.get(idx)
+    }
+
+    fn doc_id_at(&self, idx: i64) -> str {
+        self.ids.get(idx)
+    }
+}
+
+#[test]
+fn test_trit_packing_contracts() {
+    assert_eq(clamp_trit(99), 1);
+    assert_eq(clamp_trit(-42), -1);
+    assert_eq(clamp_trit(0), 0);
+    assert_eq(encode_trit(0), 0);
+    assert_eq(encode_trit(1), 1);
+    assert_eq(encode_trit(-1), 2);
+    assert_eq(pack_4_trits(1, 1, 1, 1), 85);
+}
+
+#[test]
+fn test_embed_service_empty_and_ranking() {
+    let mut mem = MemVecIndex { ids: Vec::<str>::new(), packed: Vec::<i64>::new(), count: 0 };
+    let mut svc = EmbedSearchService::wire(&mut mem);
+    assert_eq(svc.best_match(1, 1, 1, 1).is_none(), true);
+
+    assert_eq(svc.index_vec("low", 0, 0, 0, 0).is_ok(), true);
+    assert_eq(svc.index_vec("high", 1, 1, 1, 1).is_ok(), true);
+    let top = match svc.best_match(1, 1, 1, 1) {
+        Option::Some(h) => h.doc_id,
+        Option::None => "",
+    };
+    assert_eq(top, "high");
+}

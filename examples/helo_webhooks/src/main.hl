@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::hmac_adapter::HmacSigner;
+use adapters::hmac_adapter::MemReplayStore;
+use domain::webhook_verifier::WebhookDelivery;
+use domain::webhook_verifier::WebhookService;
+use domain::webhook_verifier::build_signed_payload;
+use ports::webhook_ports::SignerPort;
+
+#[capabilities(stdio)]
+fn main() -> i64 {
+    let mut replay = MemReplayStore::new();
+    let signer = HmacSigner {};
+    let secret = Secret::seal("whsec_live_rotation_91");
+    let msg = build_signed_payload("1700000100", "{\"event\":\"invoice.paid\"}");
+    let sig = signer.sign_payload(&secret, msg);
+
+    let mut svc = WebhookService::wire(&mut replay, &signer);
+    let evt = WebhookDelivery {
+        event_id: "evt_001",
+        ts_str: "1700000100",
+        event_ts: 1700000100,
+        body: "{\"event\":\"invoice.paid\"}",
+        sig_hex: sig,
+    };
+    if svc.verify_and_accept(evt, &secret, 1700000110, 300).is_err() {
+        return 1;
+    }
+    if svc.schedule_retry("evt_002", 0, 3).is_err() {
+        return 2;
+    }
+    println("helo-webhooks verified");
+    0
+}

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port IndexPort {
+    fn doc_count(&self) -> i64;
+    fn add_doc(&mut self, doc_id: str, packed_byte: i64);
+    fn score_doc(&self, idx: i64, q0: i64, q1: i64, q2: i64, q3: i64) -> i64;
+    fn doc_id_at(&self, idx: i64) -> str;
+}

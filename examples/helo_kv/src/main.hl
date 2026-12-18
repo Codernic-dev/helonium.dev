@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::mem_kv_adapter::MemKvStore;
+use adapters::mem_kv_adapter::SysClock;
+use domain::kv_engine::KvService;
+
+#[capabilities(stdio, time)]
+fn main() -> i64 {
+    let mut store = MemKvStore::new();
+    let clock = SysClock { base_epoch: 1700000000 };
+    let mut kv = KvService::wire(&mut store, &clock);
+
+    if kv.put("session:42", "active", 60, 128).is_err() {
+        return 1;
+    }
+    let hit = match kv.get("session:42") {
+        Option::Some(v) => v,
+        Option::None => "",
+    };
+    if hit != "active" || kv.len() != 1 {
+        return 3;
+    }
+    println("helo-kv verified");
+    0
+}

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::aes_gcm_cipher::AesGcmCipher;
+use domain::vault_service::VaultService;
+
+#[capabilities(stdio)]
+fn main() -> i64 {
+    let mut cipher = AesGcmCipher { label: "aes256-gcm" };
+    let vault = VaultService::wire(&mut cipher);
+    let master = Secret::seal("vault_master_passphrase_v2");
+    let db_pass = Secret::seal("pg_live_credential_abc");
+    let nonce = "000102030405060708090a0b";
+
+    let sealed_res = vault.seal_secret("prod", "DB_PASS", &master, &db_pass, nonce);
+    assert_eq(sealed_res.is_ok(), true);
+    let cipher_hex = match sealed_res {
+        Result::Ok(h) => h,
+        Result::Err(_) => "",
+    };
+    let opened = vault.open_secret("prod", "DB_PASS", &master, nonce, cipher_hex);
+    assert_eq(opened.is_ok(), true);
+    let unwrapped = match opened {
+        Result::Ok(s) => s,
+        Result::Err(_) => Secret::seal(""),
+    };
+    assert_eq(unwrapped.expose_for_auth(), "pg_live_credential_abc");
+    assert_eq(vault.open_secret("staging", "DB_PASS", &master, nonce, cipher_hex).is_err(), true);
+    println("helo-vault verified");
+    0
+}

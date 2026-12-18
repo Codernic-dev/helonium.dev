@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::ternary_index::BitnetIndex;
+use domain::ternary_search::EmbedSearchService;
+use domain::ternary_search::slice_sum_i32;
+
+#[capabilities(stdio)]
+fn main() -> i64 {
+    let mut index = BitnetIndex::new();
+    let mut svc = EmbedSearchService::wire(&mut index);
+
+    if svc.index_vec("doc:compiler", 1, 0, 1, -1).is_err() {
+        return 1;
+    }
+    if svc.index_vec("doc:security", 1, 1, 1, 1).is_err() {
+        return 2;
+    }
+    if svc.index_vec("doc:noise", -1, -1, 0, 1).is_err() {
+        return 3;
+    }
+
+    let top = match svc.best_match(1, 1, 1, 1) {
+        Option::Some(h) => h.doc_id,
+        Option::None => "",
+    };
+    if top != "doc:security" {
+        return 4;
+    }
+
+    let mut scores = Bytes::with_capacity(8);
+    let mut k = 0;
+    while k < 8 {
+        scores.push(0);
+        k += 1;
+    }
+    let sc = scores.as_mut_i32_slice();
+    sc.set(0, (4).to_i32());
+    sc.set(1, (1).to_i32());
+    if slice_sum_i32(scores.as_i32_slice()) != 5 {
+        return 5;
+    }
+
+    println("helo-embed verified");
+    0
+}

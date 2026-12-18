@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::aes_gcm_cipher::AesGcmCipher;
+use domain::vault_service::VaultService;
+
+#[test]
+fn test_vault_aes_gcm_roundtrip_and_tamper_rejection() {
+    let mut cipher = AesGcmCipher { label: "aes-gcm-integ" };
+    let vault = VaultService::wire(&mut cipher);
+    let master = Secret::seal("integ_master_secret_2026");
+    let wrong_master = Secret::seal("wrong_master_secret_2026");
+    let secret = Secret::seal("api_token_value_9988");
+    let nonce = "a1b2c3d4e5f60718293a4b5c";
+
+    let res = vault.seal_secret("prod", "API_KEY", &master, &secret, nonce);
+    let cipher_hex = match res {
+        Result::Ok(h) => h,
+        Result::Err(_) => "",
+    };
+    assert_eq(cipher_hex.len() > 32, true);
+
+    let ok_open = vault.open_secret("prod", "API_KEY", &master, nonce, cipher_hex);
+    assert_eq(ok_open.is_ok(), true);
+    assert_eq(vault.open_secret("dev", "API_KEY", &master, nonce, cipher_hex).is_err(), true);
+    assert_eq(vault.open_secret("prod", "API_KEY", &wrong_master, nonce, cipher_hex).is_err(), true);
+}

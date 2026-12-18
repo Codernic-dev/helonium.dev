@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::audit_port::AuditPort;
+
+pub struct Blake3AuditLog {
+    pub count: i64,
+    pub chain_hex: str,
+}
+
+impl Blake3AuditLog {
+    pub fn new() -> Blake3AuditLog {
+        Blake3AuditLog {
+            count: 0,
+            chain_hex: "0000000000000000000000000000000000000000000000000000000000000000",
+        }
+    }
+}
+
+impl AuditPort for Blake3AuditLog {
+    fn append_event(&mut self, tool_name: str, verdict: str, payload_hash: str) -> str {
+        self.count += 1;
+        let line = self.chain_hex + "|" + tool_name + "|" + verdict + "|" + payload_hash;
+        let line_bytes = Bytes::from_str(line);
+        let digest = crypto::blake3(&line_bytes);
+        self.chain_hex = digest.to_hex();
+        self.chain_hex
+    }
+
+    fn event_count(&self) -> i64 {
+        self.count
+    }
+
+    fn head_hash(&self) -> str {
+        self.chain_hex
+    }
+}

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::cipher_port::CipherPort;
+
+#[pure]
+pub fn format_aad(env_name: str, key_name: str) -> str
+    requires env_name.len() > 0 && key_name.len() > 0
+{
+    "helo_vault_v1|" + env_name + "|" + key_name
+}
+
+#[pure]
+pub fn is_valid_hex_nonce(nonce_hex: str) -> bool {
+    nonce_hex.len() == 24
+}
+
+pub service VaultService {
+    inject cipher: &mut CipherPort,
+}
+
+impl VaultService {
+    pub fn seal_secret(
+        &self,
+        env_name: str,
+        key_name: str,
+        master: &Secret<str>,
+        secret_val: &Secret<str>,
+        nonce_hex: str,
+    ) -> Result<str, str>
+        requires env_name.len() > 0 && key_name.len() > 0
+    {
+        if !is_valid_hex_nonce(nonce_hex) {
+            return Result::Err("invalid nonce: expected 24 hex chars (12 bytes)");
+        }
+        let aad = format_aad(env_name, key_name);
+        let raw_val = secret_val.expose_for_auth();
+        if raw_val.len() == 0 {
+            return Result::Err("refusing empty secret value");
+        }
+        self.cipher.seal_hex(master, nonce_hex, aad, raw_val)
+    }
+
+    pub fn open_secret(
+        &self,
+        env_name: str,
+        key_name: str,
+        master: &Secret<str>,
+        nonce_hex: str,
+        cipher_hex: str,
+    ) -> Result<Secret<str>, str>
+        requires env_name.len() > 0 && key_name.len() > 0 && cipher_hex.len() > 0
+    {
+        if !is_valid_hex_nonce(nonce_hex) {
+            return Result::Err("invalid nonce: expected 24 hex chars (12 bytes)");
+        }
+        let aad = format_aad(env_name, key_name);
+        let plain = self.cipher.open_hex(master, nonce_hex, aad, cipher_hex)?;
+        Result::Ok(Secret::seal(plain))
+    }
+}

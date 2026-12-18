@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::hmac_adapter::MemReplayStore;
+use domain::webhook_verifier::WebhookDelivery;
+use domain::webhook_verifier::WebhookService;
+use ports::webhook_ports::SignerPort;
+
+struct StaticSigner {}
+
+impl SignerPort for StaticSigner {
+    fn sign_payload(&self, _secret: &Secret<str>, signed_msg: str) -> str {
+        "sig:" + signed_msg
+    }
+
+    fn verify_sig(&self, secret: &Secret<str>, signed_msg: str, sig_hex: str) -> bool {
+        self.sign_payload(secret, signed_msg) == sig_hex
+    }
+}
+
+#[test]
+fn test_webhook_replay_and_skew_guards() {
+    let mut replay = MemReplayStore::new();
+    let signer = StaticSigner {};
+    let secret = Secret::seal("unit_secret");
+    let mut svc = WebhookService::wire(&mut replay, &signer);
+
+    let stale = WebhookDelivery {
+        event_id: "e1",
+        ts_str: "100",
+        event_ts: 100,
+        body: "ping",
+        sig_hex: "sig:100.ping",
+    };
+    assert_eq(svc.verify_and_accept(stale, &secret, 1000, 300).is_err(), true);
+
+    let valid = WebhookDelivery {
+        event_id: "e2",
+        ts_str: "950",
+        event_ts: 950,
+        body: "ping",
+        sig_hex: "sig:950.ping",
+    };
+    assert_eq(svc.verify_and_accept(valid, &secret, 1000, 300).is_ok(), true);
+
+    let dup = WebhookDelivery {
+        event_id: "e2",
+        ts_str: "950",
+        event_ts: 950,
+        body: "ping",
+        sig_hex: "sig:950.ping",
+    };
+    assert_eq(svc.verify_and_accept(dup, &secret, 1005, 300).is_err(), true);
+}
+
+#[test]
+fn test_webhook_retry_bounds() {
+    let mut replay = MemReplayStore::new();
+    let signer = StaticSigner {};
+    let mut svc = WebhookService::wire(&mut replay, &signer);
+
+    assert_eq(svc.schedule_retry("e3", 0, 3).is_ok(), true);
+    assert_eq(svc.schedule_retry("e3", 1, 3).is_ok(), true);
+    assert_eq(svc.schedule_retry("e3", 3, 3).is_err(), true);
+    assert_eq(svc.retry_count(), 2);
+}

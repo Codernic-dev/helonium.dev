@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::cipher_port::CipherPort;
+
+pub struct AesGcmCipher {
+    pub label: str,
+}
+
+fn derive_key32(master: &Secret<str>) -> Bytes {
+    let raw = Bytes::from_str(master.expose_for_auth());
+    crypto::sha256(&raw)
+}
+
+impl CipherPort for AesGcmCipher {
+    fn seal_hex(&self, master: &Secret<str>, nonce_hex: str, aad: str, plain: str) -> Result<str, str> {
+        let key = derive_key32(master);
+        let nonce = Bytes::from_hex(nonce_hex);
+        let pt = Bytes::from_str(plain);
+        let aad_b = Bytes::from_str(aad);
+        let sealed = crypto::aes_256_gcm_seal(&key, &nonce, &pt, &aad_b);
+        if sealed.len() < 16 {
+            return Result::Err("aes-256-gcm seal failed");
+        }
+        Result::Ok(sealed.to_hex())
+    }
+
+    fn open_hex(&self, master: &Secret<str>, nonce_hex: str, aad: str, cipher_hex: str) -> Result<str, str> {
+        let key = derive_key32(master);
+        let nonce = Bytes::from_hex(nonce_hex);
+        let ct = Bytes::from_hex(cipher_hex);
+        let aad_b = Bytes::from_str(aad);
+        let res = crypto::aes_256_gcm_open(&key, &nonce, &ct, &aad_b);
+        match res {
+            Option::Some(plain_bytes) => Result::<str, str>::Ok(plain_bytes.to_utf8()),
+            Option::None => Result::<str, str>::Err("aes-256-gcm authentication failed"),
+        }
+    }
+}

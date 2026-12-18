@@ -137,4 +137,12 @@ fn v04_argon_security_capabilities_and_ockham_engine() {
 
     let s_dlp = "fn main() { println(Secret::seal(\"x\")); }\n";
     assert!(to_diags(check_source_with_opts(s_dlp, &[], 0x1F)).iter().any(|d| d.code == "O503"));
+
+    let s_seal_pure = "#[capabilities(pure)]\nfn main() { let _s = Secret::seal(\"x\"); }\n";
+    assert!(check_source_with_opts(s_seal_pure, &[], 0).is_ok(), "Secret::seal must be allowed in pure scope");
+    let s_env_pure = "#[capabilities(pure)]\nfn main() { let _s = argon::secret_env(\"AWS_KEY\"); }\n";
+    assert!(
+        to_diags(check_source_with_opts(s_env_pure, &[], 0)).iter().any(|d| d.code == "O502"),
+        "argon::secret_env must require `sys` under O502"
+    );
 }

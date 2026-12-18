@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port ClockPort {
+    fn now_sec(&self) -> i64;
+}
+
+pub port KvStorePort {
+    fn get_val(&self, key: str) -> str;
+    fn get_exp(&self, key: str) -> i64;
+    fn count(&self) -> i64;
+    fn set_entry(&mut self, key: str, val: str, exp: i64);
+    fn del_entry(&mut self, key: str) -> bool;
+}

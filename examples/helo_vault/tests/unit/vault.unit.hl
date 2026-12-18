@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::vault_service::VaultService;
+use ports::cipher_port::CipherPort;
+
+struct PrefixCipher {
+    tag: str,
+}
+
+impl CipherPort for PrefixCipher {
+    fn seal_hex(&self, _master: &Secret<str>, _nonce_hex: str, aad: str, plain: str) -> Result<str, str> {
+        Result::Ok(self.tag + "|" + aad + "|" + plain)
+    }
+
+    fn open_hex(&self, _master: &Secret<str>, _nonce_hex: str, aad: str, cipher_hex: str) -> Result<str, str> {
+        if !cipher_hex.contains("|" + aad + "|") {
+            return Result::Err("aad mismatch");
+        }
+        Result::Ok("decoded_ok")
+    }
+}
+
+#[test]
+fn test_vault_rejects_bad_nonce_and_empty_secret() {
+    let mut c = PrefixCipher { tag: "unit" };
+    let svc = VaultService::wire(&mut c);
+    let master = Secret::seal("master");
+    let val = Secret::seal("secret_val");
+    let empty = Secret::seal("");
+
+    assert_eq(svc.seal_secret("prod", "K1", &master, &val, "short").is_err(), true);
+    assert_eq(svc.seal_secret("prod", "K1", &master, &empty, "000102030405060708090a0b").is_err(), true);
+    let sealed = svc.seal_secret("prod", "K1", &master, &val, "000102030405060708090a0b");
+    assert_eq(sealed.is_ok(), true);
+}

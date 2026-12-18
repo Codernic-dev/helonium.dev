@@ -1,0 +1,3 @@
+name = "helo-webhooks"
+max_file_lines = 200
+max_fn_lines = 40

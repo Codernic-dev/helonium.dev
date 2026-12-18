@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port ReplayPort {
+    fn seen_event(&self, event_id: str) -> bool;
+    fn record_event(&mut self, event_id: str, ts: i64);
+    fn queued_retries(&self) -> i64;
+    fn enqueue_retry(&mut self, event_id: str, attempt: i64);
+}
+
+pub port SignerPort {
+    fn sign_payload(&self, secret: &Secret<str>, signed_msg: str) -> str;
+    fn verify_sig(&self, secret: &Secret<str>, signed_msg: str, sig_hex: str) -> bool;
+}

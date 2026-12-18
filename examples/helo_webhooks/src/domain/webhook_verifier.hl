@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::webhook_ports::ReplayPort;
+use ports::webhook_ports::SignerPort;
+
+pub struct WebhookDelivery {
+    pub event_id: str,
+    pub ts_str: str,
+    pub event_ts: i64,
+    pub body: str,
+    pub sig_hex: str,
+}
+
+#[pure]
+pub fn build_signed_payload(ts_str: str, body: str) -> str {
+    ts_str + "." + body
+}
+
+#[pure]
+pub fn is_timestamp_fresh(event_ts: i64, now_ts: i64, max_skew: i64) -> bool
+    requires now_ts >= 0 && max_skew > 0
+{
+    let diff = if now_ts >= event_ts { now_ts - event_ts } else { event_ts - now_ts };
+    diff <= max_skew
+}
+
+#[pure]
+pub fn retry_backoff_sec(attempt: i64) -> i64
+    requires attempt >= 0 && attempt <= 5
+    ensures result >= 5
+{
+    5 * (attempt + 1)
+}
+
+pub service WebhookService {
+    inject replay: &mut ReplayPort,
+    inject signer: &SignerPort,
+}
+
+impl WebhookService {
+    pub fn verify_and_accept(
+        &mut self,
+        delivery: WebhookDelivery,
+        secret: &Secret<str>,
+        now_ts: i64,
+        max_skew: i64,
+    ) -> Result<str, str>
+        requires delivery.event_id.len() > 0 && now_ts >= 0 && max_skew > 0
+    {
+        if !is_timestamp_fresh(delivery.event_ts, now_ts, max_skew) {
+            return Result::Err("webhook: timestamp outside skew window");
+        }
+        if self.replay.seen_event(delivery.event_id) {
+            return Result::Err("webhook: duplicate replay detected");
+        }
+        let msg = build_signed_payload(delivery.ts_str, delivery.body);
+        if !self.signer.verify_sig(secret, msg, delivery.sig_hex) {
+            return Result::Err("webhook: invalid signature");
+        }
+        self.replay.record_event(delivery.event_id, now_ts);
+        Result::Ok("ACCEPTED:" + delivery.event_id)
+    }
+
+    pub fn schedule_retry(&mut self, event_id: str, attempt: i64, max_retries: i64) -> Result<i64, str>
+        requires event_id.len() > 0 && attempt >= 0 && max_retries > 0 && max_retries <= 5
+    {
+        if attempt >= max_retries {
+            return Result::Err("webhook: max retries exhausted");
+        }
+        self.replay.enqueue_retry(event_id, attempt + 1);
+        Result::Ok(retry_backoff_sec(attempt))
+    }
+
+    pub fn retry_count(&self) -> i64 {
+        self.replay.queued_retries()
+    }
+}

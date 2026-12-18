@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port CipherPort {
+    fn seal_hex(&self, master: &Secret<str>, nonce_hex: str, aad: str, plain: str) -> Result<str, str>;
+    fn open_hex(&self, master: &Secret<str>, nonce_hex: str, aad: str, cipher_hex: str) -> Result<str, str>;
+}

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::policy_engine::GateService;
+use domain::policy_engine::ToolCall;
+use ports::audit_port::AuditPort;
+
+struct MemAudit {
+    total: i64,
+    last_verdict: str,
+}
+
+impl AuditPort for MemAudit {
+    fn append_event(&mut self, tool_name: str, verdict: str, _payload_hash: str) -> str {
+        self.total += 1;
+        self.last_verdict = verdict + ":" + tool_name;
+        "mem_receipt"
+    }
+
+    fn event_count(&self) -> i64 {
+        self.total
+    }
+
+    fn head_hash(&self) -> str {
+        self.last_verdict
+    }
+}
+
+#[test]
+fn test_gate_allows_valid_tool_call() {
+    let mut mem = MemAudit { total: 0, last_verdict: "" };
+    let mut gate = GateService::wire(&mut mem);
+    let sec = Secret::seal("secret_token_abc");
+    let call = ToolCall { agent_id: "a1", tool_name: "helo_oracle", payload: "src/", cost_tokens: 80 };
+    let res = gate.evaluate(call, &sec, 500);
+    assert_eq(res.is_ok(), true);
+    assert_eq(mem.last_verdict, "ALLOW:helo_oracle");
+}
+
+#[test]
+fn test_gate_blocks_secret_leak_and_bad_tool_and_budget() {
+    let mut mem = MemAudit { total: 0, last_verdict: "" };
+    let mut gate = GateService::wire(&mut mem);
+    let sec = Secret::seal("top_secret_42");
+    let leak = ToolCall { agent_id: "a1", tool_name: "helo_check", payload: "hdr=top_secret_42", cost_tokens: 10 };
+    assert_eq(gate.evaluate(leak, &sec, 500).is_err(), true);
+    assert_eq(gate.last_receipt(), "DENY_SECRET:helo_check");
+
+    let denied = ToolCall { agent_id: "a1", tool_name: "raw_bash", payload: "id", cost_tokens: 10 };
+    assert_eq(gate.evaluate(denied, &sec, 500).is_err(), true);
+    assert_eq(gate.last_receipt(), "DENY_TOOL:raw_bash");
+
+    let over = ToolCall { agent_id: "a1", tool_name: "helo_test", payload: "ok", cost_tokens: 900 };
+    assert_eq(gate.evaluate(over, &sec, 500).is_err(), true);
+    assert_eq(gate.last_receipt(), "DENY_BUDGET:helo_test");
+    assert_eq(gate.audited_events(), 3);
+    assert_eq(mem.total, 3);
+}

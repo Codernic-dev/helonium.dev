@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::kv_ports::ClockPort;
+use ports::kv_ports::KvStorePort;
+
+pub struct SysClock {
+    pub base_epoch: i64,
+}
+
+impl ClockPort for SysClock {
+    #[capabilities(time)]
+    fn now_sec(&self) -> i64 {
+        let ns = time::monotonic_ns();
+        self.base_epoch + (ns / 1000000000)
+    }
+}
+
+pub struct MemKvStore {
+    vals: Map<str, str>,
+    exps: Map<str, i64>,
+    active_count: i64,
+}
+
+impl MemKvStore {
+    pub fn new() -> MemKvStore {
+        MemKvStore { vals: Map::new(), exps: Map::new(), active_count: 0 }
+    }
+}
+
+impl KvStorePort for MemKvStore {
+    fn get_val(&self, key: str) -> str {
+        match self.vals.get(key) {
+            Option::Some(v) => v,
+            Option::None => "",
+        }
+    }
+
+    fn get_exp(&self, key: str) -> i64 {
+        match self.exps.get(key) {
+            Option::Some(e) => e,
+            Option::None => 0,
+        }
+    }
+
+    fn count(&self) -> i64 {
+        self.active_count
+    }
+
+    fn set_entry(&mut self, key: str, val: str, exp: i64) {
+        let prev = self.get_val(key);
+        if prev.len() == 0 {
+            self.active_count += 1;
+        }
+        self.vals.insert(key, val);
+        self.exps.insert(key, exp);
+    }
+
+    fn del_entry(&mut self, key: str) -> bool {
+        let prev = self.get_val(key);
+        if prev.len() == 0 {
+            return false;
+        }
+        self.vals.insert(key, "");
+        self.exps.insert(key, 0);
+        self.active_count -= 1;
+        true
+    }
+}

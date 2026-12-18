@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub port AuditPort {
+    fn append_event(&mut self, tool_name: str, verdict: str, payload_hash: str) -> str;
+    fn event_count(&self) -> i64;
+    fn head_hash(&self) -> str;
+}

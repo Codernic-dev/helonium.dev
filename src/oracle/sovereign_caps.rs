@@ -8,7 +8,7 @@ use crate::span::Diagnostic;
 
 fn op_requires_cap(op: u32) -> Option<(u32, &'static str)> {
     match op {
-        24 | 102 | 150 | 270..=279 | 379..=383 | 420..=423 | 490 => Some((crate::coc::CAP_SYS, "sys")),
+        24 | 102 | 151 | 270..=279 | 379..=383 | 420..=423 | 490 => Some((crate::coc::CAP_SYS, "sys")),
         25 | 26 | 368..=370 => Some((crate::coc::CAP_STDIO, "stdio")),
         27 | 30..=39 | 260..=261 | 376..=378 => Some((CAP_FS, "fs")),
         60..=79 | 340..=344 | 347..=349 | 352..=355 | 542..=545 | 596..=601 | 605 => Some((CAP_DB, "db")),

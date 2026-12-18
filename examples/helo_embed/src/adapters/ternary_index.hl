@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::ternary_search::bitnet_dot_batch;
+use ports::index_port::IndexPort;
+
+pub struct BitnetIndex {
+    ids: Vec<str>,
+    weights: Vec<i64>,
+    count: i64,
+}
+
+impl BitnetIndex {
+    pub fn new() -> BitnetIndex {
+        BitnetIndex {
+            ids: Vec::<str>::new(),
+            weights: Vec::<i64>::new(),
+            count: 0,
+        }
+    }
+}
+
+impl IndexPort for BitnetIndex {
+    fn doc_count(&self) -> i64 {
+        self.count
+    }
+
+    fn add_doc(&mut self, doc_id: str, packed_byte: i64) {
+        self.ids.push(doc_id);
+        self.weights.push(packed_byte);
+        self.count += 1;
+    }
+
+    fn score_doc(&self, idx: i64, q0: i64, q1: i64, q2: i64, q3: i64) -> i64 {
+        if idx < 0 || idx >= self.count {
+            return -999999;
+        }
+        let mut wb = Bytes::with_capacity(4);
+        wb.push(self.weights.get(idx));
+        let mut xb = Bytes::with_capacity(4);
+        xb.push(q0);
+        xb.push(q1);
+        xb.push(q2);
+        xb.push(q3);
+        let mut ob = Bytes::with_capacity(4);
+        ob.push(0);
+        ob.push(0);
+        ob.push(0);
+        ob.push(0);
+        bitnet_dot_batch(wb.as_slice(), xb.as_i8_slice(), ob.as_mut_i32_slice(), 1, 4);
+        ob.as_i32_slice().get(0).to_i64()
+    }
+
+    fn doc_id_at(&self, idx: i64) -> str {
+        if idx < 0 || idx >= self.count {
+            return "";
+        }
+        self.ids.get(idx)
+    }
+}

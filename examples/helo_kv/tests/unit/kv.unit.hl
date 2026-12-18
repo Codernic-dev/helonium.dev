@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::mem_kv_adapter::MemKvStore;
+use domain::kv_engine::KvService;
+use ports::kv_ports::ClockPort;
+
+struct ManualClock {
+    now: i64,
+}
+
+impl ClockPort for ManualClock {
+    fn now_sec(&self) -> i64 {
+        self.now
+    }
+}
+
+#[test]
+fn test_kv_ttl_expiry_and_eviction() {
+    let mut store = MemKvStore::new();
+    let clock_t0 = ManualClock { now: 100 };
+    let mut kv = KvService::wire(&mut store, &clock_t0);
+
+    assert_eq(kv.put("k1", "v1", 10, 2).is_ok(), true);
+    assert_eq(kv.len(), 1);
+    let got = match kv.get("k1") {
+        Option::Some(v) => v,
+        Option::None => "",
+    };
+    assert_eq(got, "v1");
+
+    let clock_t1 = ManualClock { now: 110 };
+    let mut kv_expired = KvService::wire(&mut store, &clock_t1);
+    assert_eq(kv_expired.get("k1").is_none(), true);
+    assert_eq(kv_expired.len(), 0);
+}
+
+#[test]
+fn test_kv_capacity_limit_enforced() {
+    let mut store = MemKvStore::new();
+    let clock = ManualClock { now: 50 };
+    let mut kv = KvService::wire(&mut store, &clock);
+
+    assert_eq(kv.put("a", "1", 0, 2).is_ok(), true);
+    assert_eq(kv.put("b", "2", 0, 2).is_ok(), true);
+    assert_eq(kv.put("c", "3", 0, 2).is_err(), true);
+    assert_eq(kv.put("a", "updated", 0, 2).is_ok(), true);
+    assert_eq(kv.del("b"), true);
+    assert_eq(kv.put("c", "3", 0, 2).is_ok(), true);
+    assert_eq(kv.len(), 2);
+}

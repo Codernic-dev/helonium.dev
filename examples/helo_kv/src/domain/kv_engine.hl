@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::kv_ports::ClockPort;
+use ports::kv_ports::KvStorePort;
+
+#[pure]
+#[budget(tokens = 2048, fuel = 32, max_depth = 3)]
+pub fn is_expired(exp_sec: i64, now_sec: i64) -> bool {
+    exp_sec > 0 && now_sec >= exp_sec
+}
+
+#[pure]
+pub fn compute_expiry(now_sec: i64, ttl_sec: i64) -> i64
+    requires now_sec >= 0 && ttl_sec >= 0
+    ensures result >= 0
+{
+    if ttl_sec == 0 { 0 } else { now_sec + ttl_sec }
+}
+
+pub service KvService {
+    inject store: &mut KvStorePort,
+    inject clock: &ClockPort,
+}
+
+impl KvService {
+    pub fn put(
+        &mut self,
+        key: str,
+        val: str,
+        ttl_sec: i64,
+        max_entries: i64,
+    ) -> Result<str, str>
+        requires key.len() > 0 && val.len() > 0 && ttl_sec >= 0 && max_entries > 0
+    {
+        let existing = self.store.get_val(key);
+        if existing.len() == 0 && self.store.count() >= max_entries {
+            return Result::Err("kv: capacity limit reached");
+        }
+        let now = self.clock.now_sec();
+        if now < 0 {
+            return Result::Err("kv: invalid clock");
+        }
+        let exp = compute_expiry(now, ttl_sec);
+        self.store.set_entry(key, val, exp);
+        Result::Ok("OK")
+    }
+
+    pub fn get(&mut self, key: str) -> Option<str>
+        requires key.len() > 0
+    {
+        let val = self.store.get_val(key);
+        if val.len() == 0 {
+            return Option::None;
+        }
+        let exp = self.store.get_exp(key);
+        let now = self.clock.now_sec();
+        if is_expired(exp, now) {
+            let _ = self.store.del_entry(key);
+            return Option::None;
+        }
+        Option::Some(val)
+    }
+
+    pub fn del(&mut self, key: str) -> bool
+        requires key.len() > 0
+    {
+        self.store.del_entry(key)
+    }
+
+    pub fn len(&self) -> i64 {
+        self.store.count()
+    }
+}

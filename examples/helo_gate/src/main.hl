@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::blake3_audit::Blake3AuditLog;
+use domain::policy_engine::GateService;
+use domain::policy_engine::ToolCall;
+
+#[capabilities(stdio)]
+fn main() -> i64 {
+    let mut audit = Blake3AuditLog::new();
+    let mut gate = GateService::wire(&mut audit);
+    let tok = Secret::seal("helo_gate_prod_token_99");
+
+    let ok_call = ToolCall {
+        agent_id: "agent-alpha",
+        tool_name: "helo_check",
+        payload: "{\"target\":\"src/main.hl\"}",
+        cost_tokens: 120,
+    };
+    let r1 = gate.evaluate(ok_call, &tok, 1000);
+    assert_eq(r1.is_ok(), true);
+
+    let leak_call = ToolCall {
+        agent_id: "agent-alpha",
+        tool_name: "helo_check",
+        payload: "leaked=helo_gate_prod_token_99",
+        cost_tokens: 50,
+    };
+    let r2 = gate.evaluate(leak_call, &tok, 1000);
+    assert_eq(r2.is_err(), true);
+
+    let bad_tool = ToolCall {
+        agent_id: "agent-alpha",
+        tool_name: "shell_exec",
+        payload: "rm -rf /",
+        cost_tokens: 10,
+    };
+    assert_eq(gate.evaluate(bad_tool, &tok, 1000).is_err(), true);
+    assert_eq(gate.audited_events(), 3);
+    assert_eq(audit.chain_hex.len(), 64);
+    println("helo-gate verified");
+    0
+}

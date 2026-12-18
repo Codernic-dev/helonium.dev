@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use ports::index_port::IndexPort;
+
+pub struct SearchHit {
+    pub doc_id: str,
+    pub score: i64,
+}
+
+#[pure]
+pub fn clamp_trit(v: i64) -> i64
+    ensures result >= -1 && result <= 1
+{
+    if v > 0 {
+        return 1;
+    }
+    if v < 0 {
+        return -1;
+    }
+    0
+}
+
+#[pure]
+pub fn encode_trit(t: i64) -> i64
+    requires t >= -1 && t <= 1
+    ensures result >= 0 && result <= 2
+{
+    if t == 1 {
+        return 1;
+    }
+    if t == -1 {
+        return 2;
+    }
+    0
+}
+
+#[pure]
+pub fn pack_4_trits(t0: i64, t1: i64, t2: i64, t3: i64) -> i64 {
+    let e0 = encode_trit(clamp_trit(t0));
+    let e1 = encode_trit(clamp_trit(t1));
+    let e2 = encode_trit(clamp_trit(t2));
+    let e3 = encode_trit(clamp_trit(t3));
+    e0 + (e1 * 4) + (e2 * 16) + (e3 * 64)
+}
+
+#[kernel]
+#[capabilities(pure)]
+pub fn bitnet_dot_batch(w: &[u8], x: &[i8], out: &mut [i32], rows: i64, cols: i64) {
+    simd::ternary_matvec(w, x, out, rows, cols);
+}
+
+#[kernel]
+#[capabilities(pure)]
+pub fn slice_sum_i32(scores: &[i32]) -> i64 {
+    let mut acc = 0;
+    let mut i = 0;
+    while i < scores.len() {
+        acc += scores.get(i).to_i64();
+        i += 1;
+    }
+    acc
+}
+
+pub service EmbedSearchService {
+    inject index: &mut IndexPort,
+}
+
+impl EmbedSearchService {
+    pub fn index_vec(
+        &mut self,
+        doc_id: str,
+        t0: i64,
+        t1: i64,
+        t2: i64,
+        t3: i64,
+    ) -> Result<i64, str>
+        requires doc_id.len() > 0
+    {
+        let packed = pack_4_trits(t0, t1, t2, t3);
+        self.index.add_doc(doc_id, packed);
+        Result::Ok(self.index.doc_count())
+    }
+
+    pub fn best_match(&self, q0: i64, q1: i64, q2: i64, q3: i64) -> Option<SearchHit> {
+        let total = self.index.doc_count();
+        if total <= 0 {
+            return Option::None;
+        }
+        let c0 = clamp_trit(q0);
+        let c1 = clamp_trit(q1);
+        let c2 = clamp_trit(q2);
+        let c3 = clamp_trit(q3);
+        let mut best_idx = 0;
+        let mut best_score = self.index.score_doc(0, c0, c1, c2, c3);
+        let mut i = 1;
+        while i < total {
+            let s = self.index.score_doc(i, c0, c1, c2, c3);
+            if s > best_score {
+                best_score = s;
+                best_idx = i;
+            }
+            i += 1;
+        }
+        Option::Some(SearchHit { doc_id: self.index.doc_id_at(best_idx), score: best_score })
+    }
+}
