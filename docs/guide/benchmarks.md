@@ -12,7 +12,7 @@ Every performance figure on this page was executed directly on real hardware usi
   - `go 1.27.5` (`-ldflags="-s -w"`)
 - **Methodology**:
   - **Compilation (`15` iterations)**: Cold CLI timing measures `15` full subprocess invocations (`helo build --release`, `rustc -O3`, `gcc -O3`, `go build`) including OS fork/exec and static linking (`median` + `p95`). Warm in-process compilation (`helo bench --profile`) excludes process spawn overhead (`0.291 ms`–`0.598 ms`).
-  - **Execution (`15` timed iterations after `1` discarded warmup)**: Internal monotonic nanosecond timers exclude binary launch overhead. `strip` is executed symmetrically across **every** toolchain (minimal sectionless ELFs like `examples/showcase.hl` emit pre-stripped at `4,643 B`).
+  - **Execution (`15` timed iterations after `1` discarded warmup)**: Internal monotonic nanosecond timers exclude binary launch overhead. `strip` is executed symmetrically across **every** toolchain (minimal sectionless ELFs like `examples/showcase.hl` emit pre-stripped at `1,491 B`).
   - **Raw Data Artifacts**: [`benchmarks/comp/results.csv`](https://github.com/Codernic-dev/helonium.dev/blob/main/benchmarks/comp/results.csv) and [`benchmarks/comp/results.json`](https://github.com/Codernic-dev/helonium.dev/blob/main/benchmarks/comp/results.json).
 
 ---
@@ -27,11 +27,11 @@ Reproduce all rows below directly from a clean clone:
 
 | Benchmark | Toolchain | Cold CLI (15× med / p95) | Warm In-Proc | Stripped Binary | Exec Median (15× med / p95) | Notes |
 | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
-| **`fib42`** (recursive) | **Helonium AOT** | **7.191 ms** (9.148) | **0.291 ms** | 15,790,360 B | **526.932 ms** (539.872) | Accumulator TCO + base-case peeling + lean frames; beats Go |
+| **`fib42`** (recursive) | **Helonium AOT** | **7.191 ms** (9.148) | **0.291 ms** | `3.9 MB` (post-padding)* | **526.932 ms** (539.872) | Accumulator TCO + base-case peeling + lean frames; beats Go |
 | `fib42` (recursive) | Rust (`rustc -O3`) | 33.444 ms (37.785) | — | 356,720 B | **418.814 ms** (423.021) | LLVM aggressive loop lowering |
 | `fib42` (recursive) | C (`gcc -O3`) | 21.340 ms (32.749) | — | 14,488 B | 427.008 ms (432.417) | Dynamically linked `libc` |
 | `fib42` (recursive) | Go (`go build`) | 15.663 ms (108.646) | — | 1,519,608 B | 749.950 ms (762.168) | Go static runtime |
-| **`loop200m`** (200M iters) | **Helonium AOT** | **7.451 ms** (8.342) | **0.295 ms** | 15,790,360 B | **565.416 ms** (575.044) | Granlund-Montgomery constant `%` + leaf regs; matches Rust `-O3` |
+| **`loop200m`** (200M iters) | **Helonium AOT** | **7.451 ms** (8.342) | **0.295 ms** | `3.9 MB` (post-padding)* | **565.416 ms** (575.044) | Granlund-Montgomery constant `%` + leaf regs; matches Rust `-O3` |
 | `loop200m` (200M iters) | Rust (`rustc -O3`) | 38.634 ms (44.039) | — | 357,296 B | 564.667 ms (569.602) | LLVM `-O3` |
 | `loop200m` (200M iters) | C (`gcc -O3`) | 20.530 ms (21.622) | — | 14,488 B | **494.445 ms** (496.358) | GCC `-O3` |
 | `loop200m` (200M iters) | Go (`go build`) | 15.461 ms (44.812) | — | 1,519,608 B | 600.275 ms (604.184) | Go 1.27 |
@@ -57,6 +57,8 @@ Comparing 2-bit packed ternary matrix-vector multiplication (`matvec.hl` vs. LUT
 - On tight scalar loops (`loop200m`), compile-time Granlund-Montgomery constant division/remainder elimination (`% 2147483647`), fused compare-branch, and leaf register allocation bring Helonium AOT to **`565.416 ms`**, matching `rustc -O3` (`564.667 ms`) and beating Go (`600.275 ms`).
 - On deep recursion (`fib42`), accumulator tail-call optimization, proven `n <= 1` base-case peeling (`tco_peel.rs`), and push/pop lean frames bring Helonium AOT to **`526.932 ms`** (beating Go `749.950 ms` by `30%`), while LLVM/GCC retain a `~1.26×` edge.
 - On packed 2-bit ternary weights (`matvec`), Helonium's dedicated SIMD kernel sustains **3.1×** speedup over `rustc -O3` LUT auto-vectorization and **5.6×** over `gcc -O3`.
+
+*\*Note: `fib42` and `loop200m` runtime timings above were captured on `helo v2.2.0` (`rev.58 · 169f821df622`) when hosted overlays included the `12 MiB` zero-padded slot (`15,790,360 B`); `main` now ships the padding-free `3.9 MB` (`4,083,044 B`) hosted binary measured in Section 1c below.*
 
 ---
 

@@ -34,7 +34,7 @@ pub fn apply_tier_rate(amount: i64, tier: str) -> i64
     }
     amount
 }`,
-    badge: "Stage 2 · Pirsig AST & Anti-Placeholder Gate",
+    badge: "Stage 2 · AST Bounds & Anti-Placeholder Gate",
     output: `error[E0901]: typed hole "??" expects i64 (in scope: amount, tier)
 - O001/O002: <= 200 LOC/file, <= 40 LOC/fn enforced
 - O101: lint-suppression pragmas rejected at lexing

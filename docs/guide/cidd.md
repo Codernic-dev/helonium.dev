@@ -26,7 +26,7 @@ Define verifiable behavioral and access contracts before writing implementation 
 - Explicit domain interfaces (`port`, `service`, `inject`) and access/display/interaction rights.
 - Pre- and post-conditions (`requires` / `ensures`) verified across port boundaries (`O402`) and proven via interval & `QF_UFLIA` SMT analysis (`O403`).
 
-### 3. Mechanical AST Bounds (Pirsig & Ockham)
+### 3. Mechanical AST Bounds
 Maintainability is enforced by the parser and semantic pass rather than code-review willpower:
 - **Size & Complexity (`O001`–`O004`)**: Default `<= 200` lines/file, `<= 40` lines/function, bounded nesting depth, and bounded cyclomatic complexity (configurable only within strict ceilings in `helo.toml`).
 - **Zero Suppressions (`O101`)**: Pragmas that silence diagnostics or skip tests are rejected.

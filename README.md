@@ -50,7 +50,7 @@ irm https://helonium.dev/install.ps1 | iex
 ## Core Guarantees (v2.2.0)
 
 - **Hard Compiler Oracles (`O001`–`O708`)**: Non-negotiable security & anti-cheat checks (`O101`, `O201`–`O203`, `O403`, `O501`–`O504`), plus project-configurable budgets (`O001`–`O004` via `helo.toml`), recursive `#[budget]` governance (`O601`–`O602`), and Helonium UI rules (`O701`–`O708`).
-- **Deterministic RAII & IR Optimizer**: Zero-LLVM native ARM64, x86_64, WASM32, Metal 3, CUDA PTX, WGSL, and SPIR-V codegen (`345,271 lines/s` in `helo bench loc`; `4,643 bytes` minimal ELF on `examples/showcase.hl`; see [Comparative AOT Benchmarks](https://helonium.dev/wiki/guide/benchmarks)).
+- **Deterministic RAII & IR Optimizer**: Zero-LLVM native ARM64, x86_64, WASM32, Metal 3, CUDA PTX, WGSL, and SPIR-V codegen (`345,271 lines/s` in `helo bench loc`; `1,491 bytes` minimal ELF on `examples/showcase.hl`; see [Comparative AOT Benchmarks](https://helonium.dev/wiki/guide/benchmarks)).
 - **Helonium Agent Gateway (`helo mcp`)**: Native MCP server (`--read-only`, preview-first `helo_fix`, subprocess-isolated `helo_test`, BLAKE3-sealed `helo_attestation`) for Claude Code, Cursor, Codex, and Antigravity.
 - **Hexagonal IoC, Contracts & Fullstack SaaS Reference**: First-class `port`, `service`, `inject`, `mock`, `requires`/`ensures`, `O403` interval & `QF_UFLIA` collection SMT proofs, and end-to-end [`examples/saas_platform`](examples/saas_platform).
 - **Compliance Attestations**: `helo oracle --compliance=eu-ai-act,iso42001,nist --json` with BLAKE3 compliance seals.
