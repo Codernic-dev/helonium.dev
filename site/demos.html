@@ -1,0 +1,147 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live Demos — Helonium v2.2.1 in Action</title>
+  <meta name="description" content="Try 6 live Helonium v2.2.1 applications running natively on K3s: AI Agent Firewall, AES-256-GCM Vault, TTL KV Store, HMAC Webhook Verifier, BitNet SIMD Search, and Hexagonal RBAC SaaS.">
+  <link rel="icon" type="image/svg+xml" href="./assets/helonium-logo.svg">
+  <link rel="stylesheet" href="./styles/tokens.css">
+  <link rel="stylesheet" href="./styles/layout.css">
+  <link rel="stylesheet" href="./styles/components.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="./index.html">
+        <img src="./assets/helonium-logo.svg" alt="Helonium logo">
+        <span>Helonium</span>
+      </a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="./index.html">Home</a>
+        <a href="./demos.html">Live Demos</a>
+        <a href="./ui.html">Helonium UI</a>
+        <a href="./cidd.html">CIDD</a>
+        <a href="./index.html#download">Download</a>
+        <a href="./wiki/">Wiki</a>
+        <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <span id="demos-health-pill" class="pill pill-amber">Live K3s Distroless · Helonium v2.2.1 native</span>
+        <h1>Helonium apps,<br>running live on K3s.</h1>
+        <p class="hero-sub">
+          Every button below calls a real <strong>4.2 MB static-pie Helonium v2.2.1 native HTTP server</strong> (<code>examples/helo_demos_server</code>) compiled with zero LLVM and running inside a non-root distroless container.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#playground">Try the Live Endpoints</a>
+          <a class="btn btn-secondary" href="./api/demos/health" target="_blank" rel="noreferrer">Open /api/demos/health</a>
+          <a class="btn btn-secondary" href="./wiki/guide/production-case-studies">11-Project Proof Matrix</a>
+          <a class="btn btn-secondary" href="https://github.com/Codernic-dev/helonium.dev/tree/main/examples" target="_blank" rel="noreferrer">Browse Source on GitHub</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="playground" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill">Interactive Playground · /api/demos/*</span>
+          <h2>Test 6 compiled Helonium services directly.</h2>
+          <p>Select an application, edit the JSON payload or use a preset, and send a live request to the cluster.</p>
+        </div>
+        <div class="demo-shell">
+          <div class="demo-tabs" role="tablist" aria-label="Live Helonium demos">
+            <button class="tab-btn active" type="button" data-live-demo="gate">helo_gate (Firewall)</button>
+            <button class="tab-btn" type="button" data-live-demo="vault">helo_vault (AES-GCM)</button>
+            <button class="tab-btn" type="button" data-live-demo="kv">helo_kv (TTL Store)</button>
+            <button class="tab-btn" type="button" data-live-demo="webhooks">helo_webhooks (HMAC)</button>
+            <button class="tab-btn" type="button" data-live-demo="embed">helo_embed (BitNet SIMD)</button>
+            <button class="tab-btn" type="button" data-live-demo="saas">saas_platform (RBAC)</button>
+          </div>
+          <div class="demo-body">
+            <div style="display:flex; flex-direction:column; gap:12px; min-width:0;">
+              <div>
+                <h3 id="live-demo-title" style="margin:0 0 6px; font-size:1.1rem;"></h3>
+                <p id="live-demo-desc" style="margin:0; color:var(--text-muted); font-size:0.9rem;"></p>
+              </div>
+              <div id="live-demo-presets" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
+              <label for="live-demo-payload" style="font-size:0.8rem; color:var(--text-muted); font-weight:600;">Request JSON (<code id="live-demo-endpoint"></code>)</label>
+              <textarea id="live-demo-payload" rows="7" style="width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid var(--border); background:var(--bg-code); color:var(--text); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:0.84rem; resize:vertical;"></textarea>
+              <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                <button id="live-demo-send" class="btn btn-primary" type="button" style="padding:10px 18px;">Copy Live curl Command</button>
+                <a id="live-demo-source" class="btn btn-secondary" href="https://github.com/Codernic-dev/helonium.dev/tree/main/examples" target="_blank" rel="noreferrer" style="padding:10px 18px;">View Source</a>
+              </div>
+            </div>
+            <div class="demo-oracle">
+              <span id="live-demo-badge" class="pill pill-amber">Ready</span>
+              <pre id="live-demo-output" style="white-space:pre-wrap; word-break:break-word;">Click "Send Live Request" to invoke the native Helonium service.</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="catalog" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="pill pill-amber">11 CI-Verified Projects</span>
+          <h2>Explore every example in the repository.</h2>
+          <p>All examples are checked, oracle-audited, tested, and compiled on every push via <code>scripts/verify-projects.sh</code>.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <span class="pain-tag" style="color:var(--cyan);">Live API · Security</span>
+            <h3>helo_gate</h3>
+            <p>Zero-Trust AI Agent / MCP firewall with tool allowlist, token budget, <code>Secret&lt;str&gt;</code> exfiltration check, and BLAKE3 audit receipts.</p>
+            <p class="fix-line"><a href="https://github.com/Codernic-dev/helonium.dev/tree/main/examples/helo_gate" target="_blank" rel="noreferrer">examples/helo_gate &rarr;</a></p>
+          </article>
+          <article class="card">
+            <span class="pain-tag" style="color:var(--cyan);">Live API · Crypto</span>
+            <h3>helo_vault</h3>
+            <p>AES-256-GCM secret vault with SHA-256 key derivation, pure nonce contracts, and optional OpenSSL system backend.</p>
+            <p class="fix-line"><a href="https://github.com/Codernic-dev/helonium.dev/tree/main/examples/helo_vault" target="_blank" rel="noreferrer">examples/helo_vault &rarr;</a></p>
+          </article>
+          <article class="card">
+            <span class="pain-tag" style="color:var(--cyan);">Live API · Storage</span>
+            <h3>helo_kv</h3>
+            <p>Contract-checked in-memory TTL key-value engine with injected clock port, capacity bounds, and lazy eviction.</p>
+            <p class="fix-line"><a href="https://github.com/Codernic-dev/helonium.dev/tree/main/examples/helo_kv" target="_blank" rel="noreferrer">examples/helo_kv &rarr;</a></p>
+          </article>
+          <article class="card">
+            <span class="pain-tag" style="color:var(--cyan);">Live API · Security</span>
+            <h3>helo_webhooks</h3>
+            <p>HMAC-SHA256 webhook verifier using constant-time equality, 300s timestamp skew guard, and anti-replay tracking.</p>
+            <p class="fix-line"><a href="https://github.com/Codernic-dev/helonium.dev/tree/main/examples/helo_webhooks" target="_blank" rel="noreferrer">examples/helo_webhooks &rarr;</a></p>
+          </article>
+          <article class="card">
+            <span class="pain-tag" style="color:var(--cyan);">Live API · AI / SIMD</span>
+            <h3>helo_embed</h3>
+            <p>BitNet b1.58 ternary <code>{-1, 0, +1}</code> vector similarity search compiled with portable <code>#[kernel]</code> <code>simd::ternary_matvec</code>.</p>
+            <p class="fix-line"><a href="https://github.com/Codernic-dev/helonium.dev/tree/main/examples/helo_embed" target="_blank" rel="noreferrer">examples/helo_embed &rarr;</a></p>
+          </article>
+          <article class="card">
+            <span class="pain-tag" style="color:var(--cyan);">Live API · Fullstack</span>
+            <h3>saas_platform</h3>
+            <p>Hexagonal SaaS RBAC backend paired with a brick-first Helonium UI frontend verified against <code>O701</code>–<code>O708</code>.</p>
+            <p class="fix-line"><a href="https://github.com/Codernic-dev/helonium.dev/tree/main/examples/saas_platform" target="_blank" rel="noreferrer">examples/saas_platform &rarr;</a></p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Helonium v2.2.1 · Live Demos on K3s Distroless · Apache-2.0</span>
+      <span><a href="./index.html">Home</a> · <a href="./demos.html">Live Demos</a> · <a href="./ui.html">Helonium UI</a> · <a href="./cidd.html">CIDD</a> · <a href="./wiki/">Wiki</a> · <a href="https://github.com/Codernic-dev/helonium.dev" target="_blank" rel="noreferrer">GitHub</a></span>
+    </div>
+  </footer>
+
+  <script src="./scripts/demos.js"></script>
+</body>
+</html>

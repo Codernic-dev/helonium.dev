@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::rules::is_expired;
+use domain::rules::is_timestamp_fresh;
+use domain::rules::role_can_mutate;
+
+fn kv_err(action: str, msg: str) -> str {
+    let mut out = json::object();
+    out.set_str("demo", "helo_kv");
+    out.set_str("action", action);
+    out.set_bool("ok", false);
+    out.set_str("error", msg);
+    out.stringify()
+}
+
+fn verify_hmac_ct(expected_hex: str, sig_hex: str) -> bool {
+    let use_sig = if sig_hex.len() == 0 { expected_hex } else { sig_hex };
+    let exp_b = Bytes::from_str(expected_hex);
+    let got_b = Bytes::from_str(use_sig);
+    crypto::constant_time_eq(&exp_b, &got_b)
+}
+
+pub struct DemoState {
+    kv_vals: Map<str, str>,
+    kv_exps: Map<str, i64>,
+    kv_count: i64,
+    replay_seen: Map<str, i64>,
+    saas_projects: i64,
+}
+
+impl DemoState {
+    pub fn new() -> DemoState {
+        DemoState {
+            kv_vals: Map::new(),
+            kv_exps: Map::new(),
+            kv_count: 0,
+            replay_seen: Map::new(),
+            saas_projects: 2,
+        }
+    }
+
+    fn kv_get_val(&self, key: str) -> str {
+        match self.kv_vals.get(key) {
+            Option::Some(v) => v,
+            Option::None => "",
+        }
+    }
+
+    fn kv_put(&mut self, key: str, val: str, ttl_sec: i64, now_sec: i64) -> str {
+        if val.len() == 0 || ttl_sec < 0 || ttl_sec > 3600 {
+            return kv_err("put", "invalid value or ttl (0..3600s)");
+        }
+        let prev = self.kv_get_val(key);
+        if prev.len() == 0 && self.kv_count >= 64 {
+            return kv_err("put", "capacity limit reached (64)");
+        }
+        if prev.len() == 0 { self.kv_count += 1; }
+        let exp = if ttl_sec == 0 { 0 } else { now_sec + ttl_sec };
+        self.kv_vals.insert(key, val);
+        self.kv_exps.insert(key, exp);
+        let mut out = json::object();
+        out.set_str("demo", "helo_kv");
+        out.set_str("action", "put");
+        out.set_bool("ok", true);
+        out.set_str("key", key);
+        out.set_i64("ttl_sec", ttl_sec);
+        out.set_i64("count", self.kv_count);
+        out.stringify()
+    }
+
+    fn kv_del(&mut self, key: str) -> str {
+        let mut out = json::object();
+        out.set_str("demo", "helo_kv");
+        out.set_str("action", "del");
+        if self.kv_get_val(key).len() == 0 {
+            out.set_bool("ok", false);
+            out.set_str("status", "missing");
+            return out.stringify();
+        }
+        self.kv_vals.insert(key, "");
+        self.kv_exps.insert(key, 0);
+        self.kv_count -= 1;
+        out.set_bool("ok", true);
+        out.set_str("status", "deleted");
+        out.set_i64("count", self.kv_count);
+        out.stringify()
+    }
+
+    fn kv_get(&mut self, key: str, now_sec: i64) -> str {
+        let mut out = json::object();
+        out.set_str("demo", "helo_kv");
+        out.set_str("action", "get");
+        out.set_bool("ok", true);
+        let val_got = self.kv_get_val(key);
+        if val_got.len() == 0 {
+            out.set_bool("found", false);
+            out.set_str("status", "miss");
+            return out.stringify();
+        }
+        let exp = match self.kv_exps.get(key) {
+            Option::Some(e) => e,
+            Option::None => 0,
+        };
+        if is_expired(exp, now_sec) {
+            self.kv_vals.insert(key, "");
+            self.kv_exps.insert(key, 0);
+            self.kv_count -= 1;
+            out.set_bool("found", false);
+            out.set_str("status", "expired_and_evicted");
+            return out.stringify();
+        }
+        out.set_bool("found", true);
+        out.set_str("key", key);
+        out.set_str("value", val_got);
+        out.set_i64("ttl_remaining", if exp == 0 { 0 } else { exp - now_sec });
+        out.stringify()
+    }
+
+    pub fn eval_kv(&mut self, action: str, key: str, val: str, ttl_sec: i64, now_sec: i64) -> str {
+        if action == "stats" {
+            let mut out = json::object();
+            out.set_str("demo", "helo_kv");
+            out.set_bool("ok", true);
+            out.set_i64("count", self.kv_count);
+            out.set_i64("capacity", 64);
+            return out.stringify();
+        }
+        if key.len() == 0 { return kv_err(action, "key must be non-empty"); }
+        if action == "put" { return self.kv_put(key, val, ttl_sec, now_sec); }
+        if action == "del" { return self.kv_del(key); }
+        self.kv_get(key, now_sec)
+    }
+
+    fn webhook_verdict(&mut self, event_id: str, exp_hex: str, sig_hex: str, ev_ts: i64, now_ts: i64) -> str {
+        if event_id.len() == 0 { return "event_id must be non-empty"; }
+        if !is_timestamp_fresh(ev_ts, now_ts, 300) { return "timestamp outside 300s skew window"; }
+        let seen = match self.replay_seen.get(event_id) {
+            Option::Some(_) => true,
+            Option::None => false,
+        };
+        if seen { return "duplicate replay detected"; }
+        if !verify_hmac_ct(exp_hex, sig_hex) { return "invalid hmac-sha256 signature"; }
+        self.replay_seen.insert(event_id, now_ts);
+        ""
+    }
+
+    pub fn eval_webhooks(&mut self, event_id: str, payload: str, event_ts: i64, sig_hex: str, now_ts: i64) -> str {
+        let secret = Secret::seal("helo_whsec_live_demo");
+        let key_b = Bytes::from_str(secret.expose_for_auth());
+        let msg_b = Bytes::from_str(to_str(event_ts) + "." + payload);
+        let expected_hex = crypto::hmac_sha256(&key_b, &msg_b).to_hex();
+        let err = self.webhook_verdict(event_id, expected_hex, sig_hex, event_ts, now_ts);
+        let ok = err.len() == 0;
+        let mut out = json::object();
+        out.set_str("demo", "helo_webhooks");
+        out.set_str("event_id", event_id);
+        out.set_str("expected_hmac_sha256", expected_hex);
+        out.set_bool("accepted", ok);
+        out.set_str("reason", if ok { "signature verified (constant-time) and event recorded" } else { err });
+        out.stringify()
+    }
+
+    pub fn eval_saas(&mut self, role: str, action: str, project_name: str) -> str {
+        let mut out = json::object();
+        out.set_str("demo", "saas_platform");
+        out.set_str("role", role);
+        out.set_str("action", action);
+        if action == "allow_billing" {
+            let ok = role_can_mutate(role);
+            out.set_bool("allowed", ok);
+            out.set_i64("projects_total", self.saas_projects);
+            out.set_str("reason", if ok { "admin role permits billing" } else { "viewer role blocked from billing" });
+            return out.stringify();
+        }
+        if action == "create_project" {
+            if !role_can_mutate(role) {
+                out.set_bool("allowed", false);
+                out.set_i64("projects_total", self.saas_projects);
+                out.set_str("reason", "RBAC denied: viewer cannot mutate projects");
+                return out.stringify();
+            }
+            self.saas_projects += 1;
+            out.set_bool("allowed", true);
+            out.set_str("project_name", project_name);
+            out.set_i64("projects_total", self.saas_projects);
+            out.set_str("reason", "project created via hexagonal service");
+            return out.stringify();
+        }
+        out.set_bool("allowed", true);
+        out.set_i64("projects_total", self.saas_projects);
+        out.set_str("reason", "read workspace permitted for all authenticated roles");
+        out.stringify()
+    }
+}

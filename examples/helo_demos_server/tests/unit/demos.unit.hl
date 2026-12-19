@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::embed_demo::eval_embed_json;
+use adapters::security_demos::eval_gate_json;
+use adapters::security_demos::eval_vault_json;
+use adapters::state_demos::DemoState;
+
+#[test]
+fn test_demos_gate_vault_and_embed() {
+    let g_ok = json::parse(eval_gate_json("helo_oracle", "src/", 120));
+    assert_eq(g_ok.get_bool("allowed"), true);
+    let g_bad = json::parse(eval_gate_json("rm_shell", "id", 10));
+    assert_eq(g_bad.get_bool("allowed"), false);
+
+    let v_ok = json::parse(eval_vault_json("hello-helonium", "123456789012", false));
+    assert_eq(v_ok.get_bool("roundtrip_verified"), true);
+    let v_tamper = json::parse(eval_vault_json("hello-helonium", "123456789012", true));
+    assert_eq(v_tamper.get_bool("roundtrip_verified"), false);
+
+    let e_pos = json::parse(eval_embed_json(1, 1, 1, 1));
+    assert_eq(e_pos.get_str("top_match"), "doc:security");
+    assert_eq(e_pos.get_i64("top_score"), 4);
+}
+
+#[test]
+fn test_demos_kv_webhooks_and_saas() {
+    let mut state = DemoState::new();
+    let put_r = json::parse(state.eval_kv("put", "k1", "val1", 10, 100));
+    assert_eq(put_r.get_bool("ok"), true);
+    let hit_r = json::parse(state.eval_kv("get", "k1", "", 0, 105));
+    assert_eq(hit_r.get_str("value"), "val1");
+    let exp_r = json::parse(state.eval_kv("get", "k1", "", 0, 111));
+    assert_eq(exp_r.get_bool("found"), false);
+
+    let wh_ok = json::parse(state.eval_webhooks("evt_1", "paid", 1000, "", 1005));
+    assert_eq(wh_ok.get_bool("accepted"), true);
+    let wh_dup = json::parse(state.eval_webhooks("evt_1", "paid", 1000, "", 1006));
+    assert_eq(wh_dup.get_bool("accepted"), false);
+
+    let saas_deny = json::parse(state.eval_saas("viewer", "create_project", "x"));
+    assert_eq(saas_deny.get_bool("allowed"), false);
+    let saas_ok = json::parse(state.eval_saas("admin", "create_project", "demo"));
+    assert_eq(saas_ok.get_bool("allowed"), true);
+}

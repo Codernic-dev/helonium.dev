@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::rules::bitnet_dot_batch;
+use domain::rules::clamp_trit;
+use domain::rules::pack_4_trits;
+
+fn build_demo_weights() -> Bytes {
+    let mut wb = Bytes::with_capacity(4);
+    wb.push(pack_4_trits(1, 1, 1, 1));
+    wb.push(pack_4_trits(1, 0, 1, -1));
+    wb.push(pack_4_trits(0, 1, 1, 0));
+    wb.push(pack_4_trits(-1, -1, 0, 1));
+    wb
+}
+
+fn format_embed_scores(s0: i64, s1: i64, s2: i64, s3: i64, packed_q: i64) -> str {
+    let mut best = "doc:security";
+    let mut best_score = s0;
+    if s1 > best_score { best = "doc:compiler"; best_score = s1; }
+    if s2 > best_score { best = "doc:runtime"; best_score = s2; }
+    if s3 > best_score { best = "doc:noise"; best_score = s3; }
+    let mut out = json::object();
+    out.set_str("demo", "helo_embed");
+    out.set_str("kernel", "simd::ternary_matvec (BitNet b1.58)");
+    out.set_str("top_match", best);
+    out.set_i64("top_score", best_score);
+    out.set_i64("score_security", s0);
+    out.set_i64("score_compiler", s1);
+    out.set_i64("score_runtime", s2);
+    out.set_i64("score_noise", s3);
+    out.set_i64("packed_query_byte", packed_q);
+    out.stringify()
+}
+
+pub fn eval_embed_json(t0: i64, t1: i64, t2: i64, t3: i64) -> str {
+    let q0 = clamp_trit(t0);
+    let q1 = clamp_trit(t1);
+    let q2 = clamp_trit(t2);
+    let q3 = clamp_trit(t3);
+    let wb = build_demo_weights();
+    let mut xb = Bytes::with_capacity(4);
+    xb.push(q0);
+    xb.push(q1);
+    xb.push(q2);
+    xb.push(q3);
+    let mut ob = Bytes::with_capacity(16);
+    let mut k = 0;
+    while k < 16 { ob.push(0); k += 1; }
+    bitnet_dot_batch(wb.as_slice(), xb.as_i8_slice(), ob.as_mut_i32_slice(), 4, 4);
+    let sc = ob.as_i32_slice();
+    format_embed_scores(
+        sc.get(0).to_i64(),
+        sc.get(1).to_i64(),
+        sc.get(2).to_i64(),
+        sc.get(3).to_i64(),
+        pack_4_trits(q0, q1, q2, q3),
+    )
+}

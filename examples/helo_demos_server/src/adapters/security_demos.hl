@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::rules::has_secret_pattern;
+use domain::rules::is_tool_allowed;
+
+pub fn eval_gate_json(tool: str, payload: str, cost_tokens: i64) -> str {
+    let secret = Secret::seal("helo_demo_internal_token");
+    let mut out = json::object();
+    out.set_str("demo", "helo_gate");
+    out.set_str("tool", tool);
+    out.set_i64("budget_max", 500);
+    out.set_i64("cost_tokens", cost_tokens);
+
+    let mut verdict = "ALLOW";
+    let mut reason = "passed allowlist, budget, and Secret<str> exfiltration guards";
+    let mut allowed = true;
+    if tool.len() == 0 {
+        verdict = "DENY_EMPTY";
+        reason = "tool name must be non-empty";
+        allowed = false;
+    } else if cost_tokens < 0 || cost_tokens > 500 {
+        verdict = "DENY_BUDGET";
+        reason = "token budget exceeded (max 500)";
+        allowed = false;
+    } else if has_secret_pattern(payload, &secret) {
+        verdict = "DENY_SECRET";
+        reason = "blocked potential secret exfiltration";
+        allowed = false;
+    } else if !is_tool_allowed(tool) {
+        verdict = "DENY_TOOL";
+        reason = "tool not in allowlist";
+        allowed = false;
+    }
+
+    let raw_bytes = Bytes::from_str(verdict + ":" + tool + ":" + to_str(cost_tokens));
+    let digest = crypto::blake3(&raw_bytes);
+    out.set_bool("allowed", allowed);
+    out.set_str("verdict", verdict);
+    out.set_str("reason", reason);
+    out.set_str("blake3_receipt", digest.to_hex());
+    out.stringify()
+}
+
+pub fn eval_vault_json(plaintext: str, nonce_str: str, tamper: bool) -> str {
+    let mut out = json::object();
+    out.set_str("demo", "helo_vault");
+    if plaintext.len() == 0 {
+        out.set_bool("ok", false);
+        out.set_str("error", "plaintext must be non-empty");
+        return out.stringify();
+    }
+    let nonce_use = if nonce_str.len() == 12 { nonce_str } else { "nonce_12byte" };
+    let key_seed = Bytes::from_str("helo_vault_demo_key_material");
+    let key = crypto::sha256(&key_seed);
+    let nonce = Bytes::from_str(nonce_use);
+    let pt = Bytes::from_str(plaintext);
+    let aad = Bytes::from_str("helo-demos-v1");
+    let ct = crypto::aes_256_gcm_seal(&key, &nonce, &pt, &aad);
+    let check_aad = if tamper { Bytes::from_str("tampered-aad") } else { Bytes::from_str("helo-demos-v1") };
+    let opened = crypto::aes_256_gcm_open(&key, &nonce, &ct, &check_aad);
+    let verified = match opened {
+        Option::Some(b) => b.to_utf8() == plaintext,
+        Option::None => false,
+    };
+    out.set_bool("ok", true);
+    out.set_str("cipher", "AES-256-GCM");
+    out.set_str("nonce", nonce_use);
+    out.set_str("ciphertext_hex", ct.to_hex());
+    out.set_bool("tamper_simulated", tamper);
+    out.set_bool("roundtrip_verified", verified);
+    out.set_str("status", if verified { "decrypted_match" } else { "rejected_auth_tag" });
+    out.stringify()
+}

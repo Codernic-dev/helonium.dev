@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[pure]
+pub fn is_tool_allowed(tool_name: str) -> bool {
+    if tool_name == "helo_check" || tool_name == "helo_oracle" || tool_name == "helo_test" {
+        return true;
+    }
+    if tool_name == "helo_inspect" || tool_name == "helo_ui_verify" {
+        return true;
+    }
+    false
+}
+
+#[pure]
+pub fn has_secret_pattern(payload: str, secret: &Secret<str>) -> bool {
+    let raw = secret.expose_for_auth();
+    if raw.len() > 0 && payload.contains(raw) {
+        return true;
+    }
+    payload.contains("sk_live_") || payload.contains("ghp_") || payload.contains("AKIA")
+}
+
+#[pure]
+pub fn is_expired(exp_sec: i64, now_sec: i64) -> bool {
+    exp_sec > 0 && now_sec >= exp_sec
+}
+
+#[pure]
+pub fn is_timestamp_fresh(event_ts: i64, now_ts: i64, max_skew: i64) -> bool
+    requires max_skew > 0
+{
+    let diff = if now_ts >= event_ts { now_ts - event_ts } else { event_ts - now_ts };
+    diff <= max_skew
+}
+
+#[pure]
+pub fn clamp_trit(v: i64) -> i64
+    ensures result >= -1 && result <= 1
+{
+    if v > 0 { return 1; }
+    if v < 0 { return -1; }
+    0
+}
+
+#[pure]
+pub fn encode_trit(t: i64) -> i64
+    requires t >= -1 && t <= 1
+    ensures result >= 0 && result <= 2
+{
+    if t == 1 { return 1; }
+    if t == -1 { return 2; }
+    0
+}
+
+#[pure]
+pub fn pack_4_trits(t0: i64, t1: i64, t2: i64, t3: i64) -> i64 {
+    let e0 = encode_trit(clamp_trit(t0));
+    let e1 = encode_trit(clamp_trit(t1));
+    let e2 = encode_trit(clamp_trit(t2));
+    let e3 = encode_trit(clamp_trit(t3));
+    e0 + (e1 * 4) + (e2 * 16) + (e3 * 64)
+}
+
+#[pure]
+pub fn role_can_mutate(role: str) -> bool {
+    role == "admin" || role == "owner"
+}
+
+#[kernel]
+#[capabilities(pure)]
+pub fn bitnet_dot_batch(w: &[u8], x: &[i8], out: &mut [i32], rows: i64, cols: i64) {
+    simd::ternary_matvec(w, x, out, rows, cols);
+}

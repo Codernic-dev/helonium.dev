@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::embed_demo::eval_embed_json;
+use adapters::security_demos::eval_gate_json;
+use adapters::security_demos::eval_vault_json;
+use adapters::state_demos::DemoState;
+
+fn dispatch_route(state: &mut DemoState, method: str, path: str, body: str, now_sec: i64) -> str {
+    if path == "/health" || path == "/healthz" || path == "/api/demos/health" {
+        let mut h = json::object();
+        h.set_bool("ok", true);
+        h.set_str("service", "helo-demos");
+        h.set_str("runtime", "Helonium v2.2.1 native");
+        h.set_i64("uptime_sec", now_sec);
+        return h.stringify();
+    }
+    if method == "POST" && body.len() > 8192 {
+        return "{\"ok\":false,\"error\":\"payload too large (max 8192 bytes)\"}";
+    }
+    let j = if body.len() > 0 { json::parse(body) } else { json::object() };
+    if path == "/api/demos/gate" {
+        return eval_gate_json(j.get_str("tool_name"), j.get_str("payload"), j.get_i64("cost_tokens"));
+    }
+    if path == "/api/demos/vault" {
+        return eval_vault_json(j.get_str("plaintext"), j.get_str("nonce"), j.get_bool("tamper"));
+    }
+    if path == "/api/demos/kv" {
+        return state.eval_kv(j.get_str("action"), j.get_str("key"), j.get_str("value"), j.get_i64("ttl_sec"), now_sec);
+    }
+    if path == "/api/demos/webhooks" {
+        let ts = if j.get_i64("event_ts") > 0 { j.get_i64("event_ts") } else { now_sec };
+        return state.eval_webhooks(j.get_str("event_id"), j.get_str("payload"), ts, j.get_str("sig_hex"), now_sec);
+    }
+    if path == "/api/demos/embed" {
+        return eval_embed_json(j.get_i64("t0"), j.get_i64("t1"), j.get_i64("t2"), j.get_i64("t3"));
+    }
+    if path == "/api/demos/saas" {
+        return state.eval_saas(j.get_str("role"), j.get_str("action"), j.get_str("project_name"));
+    }
+    "{\"ok\":false,\"error\":\"not_found\"}"
+}
+
+#[capabilities(stdio, net, time)]
+fn main() -> i64 {
+    let mut state = DemoState::new();
+    let srv = Server::bind("0.0.0.0:8081");
+    println("helo-demos listening on 0.0.0.0:8081");
+    while true {
+        let req = srv.accept();
+        let now_sec = time::monotonic_ns() / 1000000000;
+        let resp = dispatch_route(&mut state, req.method(), req.path(), req.body(), now_sec);
+        let code = if resp == "{\"ok\":false,\"error\":\"not_found\"}" { 404 } else { 200 };
+        req.respond_json(code, resp);
+    }
+    0
+}
