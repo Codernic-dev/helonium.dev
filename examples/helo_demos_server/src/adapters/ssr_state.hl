@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::sql_store::SqlStore;
+use domain::html::badge;
+use domain::html::bar_row;
+use domain::html::esc_html;
+use domain::html::layout_page;
+use domain::rules::role_can_mutate;
+
+fn render_project_rows(store: &SqlStore) -> str {
+    let rows = store.list_projects();
+    let mut out = "<table><tr><th>ID</th><th>Project Name</th><th>Created By Role</th></tr>";
+    let mut i = 0;
+    while i < rows.len() {
+        out = out + "<tr><td>" + to_str(rows.get_i64(i, "id")) + "</td><td><b>" +
+            esc_html(rows.get_str(i, "name")) + "</b></td><td>" +
+            badge("ok", rows.get_str(i, "owner_role")) + "</td></tr>";
+        i += 1;
+    }
+    out + "</table>"
+}
+
+pub fn render_saas_page(store: &mut SqlStore, role: str, action: str, proj: str, render_us: i64) -> str {
+    let r_use = if role.len() > 0 { role } else { "viewer" };
+    let mut notice = badge("ok", "READ ALLOWED") + "<span style=\"margin-left:8px;color:#cbd5e1\">Select role &amp; submit to test RBAC + real SQL INSERT.</span>";
+    if action == "create" && proj.len() > 0 {
+        if role_can_mutate(r_use) {
+            let pid = store.add_project(proj, r_use);
+            notice = badge("ok", "SQL INSERT #" + to_str(pid)) + "<span style=\"margin-left:8px;color:#cbd5e1\">Inserted via parameterized <code>db.exec_params</code>.</span>";
+        } else {
+            notice = badge("err", "RBAC DENIED") + "<span style=\"margin-left:8px;color:#fca5a5\">Role <code>" + esc_html(r_use) + "</code> cannot mutate SQL projects.</span>";
+        }
+    }
+    let rows = store.list_projects();
+    let form = "<div class=\"card\"><h2>Create Project (RBAC + SQL)</h2>" +
+        "<form method=\"GET\" action=\"/app/\">" +
+        "<input type=\"hidden\" name=\"action\" value=\"create\">" +
+        "<label>Role</label><select name=\"role\"><option value=\"viewer\">viewer (read-only)</option><option value=\"admin\">admin (can write SQL)</option></select>" +
+        "<label>Project Name</label><input name=\"project\" placeholder=\"e.g. Payments Core\" value=\"" + esc_html(proj) + "\">" +
+        "<button class=\"btn\" type=\"submit\">Submit to Helonium SQL DB</button></form>" +
+        "<div class=\"presets\">" +
+        "<a class=\"chip\" href=\"/app/?action=create&role=viewer&project=BlockedDemo\">Test Viewer (Denied)</a>" +
+        "<a class=\"chip\" href=\"/app/?action=create&role=admin&project=LiveAdminProj\">Test Admin (INSERT)</a>" +
+        "</div></div>";
+    let state_card = "<div class=\"card\"><h2>Embedded SQL State (" + to_str(rows.len()) + " rows)</h2>" +
+        "<div style=\"margin-bottom:8px\">" + notice + "</div>" + render_project_rows(store) + "</div>";
+    layout_page(
+        "saas",
+        "Embedded SQL & RBAC SaaS",
+        "Native Fullstack SSR + Embedded SQL + Hexagonal RBAC",
+        "Every HTML byte on this page is rendered by a compiled Helonium binary (0 client JS). Submissions run through role checks into parameterized Db::exec_params in memory.",
+        "<div class=\"grid\">" + form + state_card + "</div>",
+        render_us,
+    )
+}
+
+pub struct KvView {
+    pub count: i64,
+    pub action: str,
+    pub key: str,
+    pub status_kind: str,
+    pub status_msg: str,
+    pub val_out: str,
+    pub ttl_rem: i64,
+}
+
+pub fn render_kv_page(view: KvView, render_us: i64) -> str {
+    let pct = (view.count * 100) / 64;
+    let k_def = if view.key.len() > 0 { view.key } else { "session:demo" };
+    let form = "<div class=\"card\"><h2>TTL Key-Value Operations</h2>" +
+        "<form method=\"GET\" action=\"/app/kv\">" +
+        "<label>Action</label><select name=\"action\"><option value=\"put\">put (write with TTL)</option><option value=\"get\">get (check live TTL)</option><option value=\"del\">del (evict key)</option></select>" +
+        "<label>Key</label><input name=\"key\" value=\"" + esc_html(k_def) + "\">" +
+        "<label>Value (for put)</label><input name=\"val\" value=\"active-node\">" +
+        "<label>TTL Seconds (0..3600)</label><input name=\"ttl\" type=\"number\" value=\"45\">" +
+        "<button class=\"btn\" type=\"submit\">Execute KV Command</button></form>" +
+        "<div class=\"presets\">" +
+        "<a class=\"chip\" href=\"/app/kv?action=put&key=session:demo&val=hello&ttl=30\">Put 30s TTL</a>" +
+        "<a class=\"chip\" href=\"/app/kv?action=get&key=session:demo\">Read / Refresh TTL</a>" +
+        "<a class=\"chip\" href=\"/app/kv?action=del&key=session:demo\">Delete</a></div></div>";
+    let res = "<div class=\"card\"><h2>Live Store State</h2>" +
+        bar_row("Capacity", to_str(view.count) + "/64", pct, "#22d3ee") +
+        "<div style=\"margin:12px 0\">" + badge(view.status_kind, view.action) + " <span style=\"color:#cbd5e1\">" + esc_html(view.status_msg) + "</span></div>" +
+        "<div class=\"mono\">key: " + esc_html(k_def) + " | value: " + esc_html(view.val_out) + " | ttl_remaining: " + to_str(view.ttl_rem) + "s</div></div>";
+    layout_page(
+        "kv",
+        "TTL Key-Value Store",
+        "Design-by-Contract (O401–O403) & Monotonic Time Capability",
+        "Demonstrates pure TTL expiry rules, capacity limits (64 entries), and real monotonic clock eviction gated behind #[capabilities(time)]. Refresh Read to watch TTL tick down live.",
+        "<div class=\"grid\">" + form + res + "</div>",
+        render_us,
+    )
+}

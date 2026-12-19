@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[pure]
+pub fn esc_html(raw: str) -> str {
+    let b = Bytes::from_str(raw);
+    let sl = b.as_slice();
+    let mut out = Bytes::with_capacity(b.len() + 16);
+    let mut i = 0;
+    while i < sl.len() {
+        let ch = sl.get(i).to_i64();
+        if ch == 60 {
+            out.push(38); out.push(108); out.push(116); out.push(59);
+        } else if ch == 62 {
+            out.push(38); out.push(103); out.push(116); out.push(59);
+        } else if ch == 38 {
+            out.push(38); out.push(97); out.push(109); out.push(112); out.push(59);
+        } else if ch == 34 {
+            out.push(38); out.push(113); out.push(117); out.push(111); out.push(116); out.push(59);
+        } else {
+            out.push(ch);
+        }
+        i += 1;
+    }
+    out.to_utf8()
+}
+
+#[pure]
+pub fn badge(kind: str, label: str) -> str {
+    "<span class=\"badge b-" + kind + "\">" + esc_html(label) + "</span>"
+}
+
+#[pure]
+pub fn bar_row(label: str, score_text: str, pct: i64, color: str) -> str {
+    let w = if pct < 0 { 0 } else if pct > 100 { 100 } else { pct };
+    "<div class=\"bar-row\"><span class=\"bar-lbl\">" + esc_html(label) +
+    "</span><div class=\"bar-track\"><div class=\"bar-fill\" style=\"width:" + to_str(w) +
+    "%;background:" + color + "\"></div></div><span class=\"bar-val\">" + esc_html(score_text) + "</span></div>"
+}
+
+#[pure]
+pub fn css_theme() -> str {
+    let a = "*{box-sizing:border-box}body{margin:0;background:#070b14;color:#e6eef8;font-family:Inter,system-ui,sans-serif;line-height:1.5}";
+    let b = ".wrap{max-width:1040px;margin:0 auto;padding:20px 16px}.hdr{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding-bottom:14px;border-bottom:1px solid #1e293b;margin-bottom:18px}";
+    let c = ".brand{font-weight:800;font-size:1.08rem;color:#22d3ee;text-decoration:none}.nav{display:flex;flex-wrap:wrap;gap:8px}.tab{padding:7px 12px;border-radius:8px;text-decoration:none;font-size:.86rem;font-weight:600;color:#cbd5e1;background:#0f172a;border:1px solid #1e293b}.tab.on{background:#083344;border-color:#22d3ee;color:#67e8f9}";
+    let d = ".proof{background:#0c1a2e;border:1px solid #0e7490;border-left:4px solid #22d3ee;border-radius:10px;padding:12px 16px;margin-bottom:18px}.proof b{color:#67e8f9;font-size:.82rem;text-transform:uppercase;letter-spacing:.05em}.proof p{margin:4px 0 0;color:#dbeafe;font-size:.92rem}";
+    let e = ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}.card{background:#0f172a;border:1px solid #1e293b;border-radius:12px;padding:18px;min-width:0}.card h2{margin:0 0 10px;font-size:1.04rem}";
+    let f = "label{display:block;font-size:.8rem;color:#94a3b8;margin:10px 0 4px;font-weight:600}input,select{width:100%;padding:9px 10px;border-radius:8px;border:1px solid #334155;background:#020617;color:#f1f5f9;font-size:.9rem}";
+    let g = ".btn{margin-top:12px;padding:9px 16px;border-radius:8px;border:0;background:#22d3ee;color:#04111d;font-weight:700;cursor:pointer;font-size:.9rem}.presets{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0}.chip{padding:5px 10px;border-radius:999px;font-size:.78rem;text-decoration:none;background:#1e293b;color:#e2e8f0;border:1px solid #334155}";
+    let h = ".badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:.78rem;font-weight:700}.b-ok{background:#052e16;color:#4ade80;border:1px solid #166534}.b-err{background:#450a0a;color:#f87171;border:1px solid #991b1b}.b-warn{background:#422006;color:#fbbf24;border:1px solid #92400e}";
+    let i = ".mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem;background:#020617;border:1px solid #1e293b;border-radius:8px;padding:10px;overflow-wrap:anywhere;margin-top:8px}.bar-row{display:flex;align-items:center;gap:10px;margin:8px 0}.bar-lbl{width:110px;font-size:.84rem;color:#cbd5e1}.bar-track{flex:1;height:14px;background:#1e293b;border-radius:999px;overflow:hidden}.bar-fill{height:100%;border-radius:999px}.bar-val{width:54px;text-align:right;font-size:.82rem;font-family:monospace}";
+    let j = "table{width:100%;border-collapse:collapse;font-size:.84rem;margin-top:10px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #1e293b;word-break:break-word}th{color:#94a3b8;font-size:.75rem;text-transform:uppercase}.ftr{margin-top:22px;padding-top:12px;border-top:1px solid #1e293b;color:#94a3b8;font-size:.8rem;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between}.ftr a{color:#67e8f9;text-decoration:none}";
+    a + b + c + d + e + f + g + h + i + j
+}
+
+fn nav_link(active: str, key: str, href: str, label: str) -> str {
+    let cls = if active == key { "tab on" } else { "tab" };
+    "<a class=\"" + cls + "\" href=\"" + href + "\">" + label + "</a>"
+}
+
+pub fn layout_page(
+    active: str,
+    title: str,
+    proof_title: str,
+    proof_body: str,
+    content: str,
+    render_us: i64,
+) -> str {
+    let nav = nav_link(active, "saas", "/app/", "1. SQL + RBAC") +
+        nav_link(active, "gate", "/app/gate", "2. AI Firewall") +
+        nav_link(active, "vault", "/app/vault", "3. AES-GCM Vault") +
+        nav_link(active, "kv", "/app/kv", "4. TTL KV") +
+        nav_link(active, "webhooks", "/app/webhooks", "5. HMAC Replay") +
+        nav_link(active, "embed", "/app/embed", "6. BitNet SIMD") +
+        nav_link(active, "rules", "/app/rules", "7. Custom Rules");
+    let proof = "<div class=\"proof\"><b>What this proves · " + esc_html(proof_title) +
+        "</b><p>" + esc_html(proof_body) + "</p></div>";
+    let ftr = "<div class=\"ftr\"><span>Rendered server-side by <b>Helonium v2.2.1</b> (4.2 MB static-pie ELF) · <b>0 bytes client JS</b> · " +
+        to_str(render_us) + " &mu;s</span><span><a href=\"/demos.html\">Overview</a> · <a href=\"/api/demos/health\">JSON API</a> · <a href=\"/\">helonium.dev</a></span></div>";
+    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" +
+    esc_html(title) + " · Helonium Live SSR</title><style>" + css_theme() +
+    "</style></head><body><div class=\"wrap\"><header class=\"hdr\"><a class=\"brand\" href=\"/app/\">Helonium Live SSR (Zero JS)</a><nav class=\"nav\">" +
+    nav + "</nav></header>" + proof + content + ftr + "</div></body></html>"
+}

@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::sql_store::SqlStore;
+use domain::html::badge;
+use domain::html::bar_row;
+use domain::html::esc_html;
+use domain::html::layout_page;
+use domain::rules::has_secret_pattern;
+use domain::rules::is_tool_allowed;
+
+fn render_audit_rows(store: &SqlStore) -> str {
+    let rows = store.list_audit();
+    let mut out = "<table><tr><th>#</th><th>Tool</th><th>Verdict</th><th>BLAKE3 Receipt</th></tr>";
+    let mut i = 0;
+    let max_n = if rows.len() < 8 { rows.len() } else { 8 };
+    while i < max_n {
+        let v = rows.get_str(i, "verdict");
+        let bkind = if v == "ALLOW" { "ok" } else if v == "DENY_BUDGET" { "warn" } else { "err" };
+        out = out + "<tr><td>" + to_str(rows.get_i64(i, "id")) + "</td><td>" +
+            esc_html(rows.get_str(i, "tool")) + "</td><td>" + badge(bkind, v) +
+            "</td><td class=\"mono\" style=\"padding:4px 6px\">" + esc_html(rows.get_str(i, "receipt")) + "</td></tr>";
+        i += 1;
+    }
+    out + "</table>"
+}
+
+fn gate_verdict_card(tool: str, payload: str, cost: i64, receipt: str) -> str {
+    let secret = Secret::seal("helo_demo_internal_token");
+    let mut v = "ALLOW";
+    let mut bkind = "ok";
+    let mut msg = "Passed tool allowlist, 500-token budget, and Secret<str> leak checks.";
+    if cost < 0 || cost > 500 {
+        v = "DENY_BUDGET"; bkind = "warn"; msg = "Blocked: token budget exceeded (max 500).";
+    } else if has_secret_pattern(payload, &secret) {
+        v = "DENY_SECRET"; bkind = "err"; msg = "Blocked: Secret<str> / credential exfiltration pattern detected.";
+    } else if !is_tool_allowed(tool) {
+        v = "DENY_TOOL"; bkind = "err"; msg = "Blocked: tool is not in the static allowlist.";
+    }
+    let pct = (cost * 100) / 500;
+    let col = if cost > 500 { "#f59e0b" } else { "#22d3ee" };
+    badge(bkind, v) + "<p style=\"margin:8px 0;color:#cbd5e1\">" + esc_html(msg) + "</p>" +
+        bar_row("Token Budget", to_str(cost) + "/500", pct, col) +
+        "<div class=\"mono\">blake3: " + esc_html(receipt) + "</div>"
+}
+
+pub fn render_gate_page(store: &mut SqlStore, tool: str, payload: str, cost_str: str, render_us: i64) -> str {
+    let t_use = if tool.len() > 0 { tool } else { "helo_oracle" };
+    let p_use = if payload.len() > 0 { payload } else { "src/domain/" };
+    let cost = if cost_str.len() > 0 { cost_str.parse_i64() } else { 120 };
+    let secret = Secret::seal("helo_demo_internal_token");
+    let mut v = "ALLOW";
+    if cost < 0 || cost > 500 { v = "DENY_BUDGET"; }
+    else if has_secret_pattern(p_use, &secret) { v = "DENY_SECRET"; }
+    else if !is_tool_allowed(t_use) { v = "DENY_TOOL"; }
+    let rb = Bytes::from_str(v + ":" + t_use + ":" + to_str(cost));
+    let receipt = crypto::blake3(&rb).to_hex();
+    if tool.len() > 0 { store.log_audit(t_use, v, receipt); }
+
+    let form = "<div class=\"card\"><h2>Evaluate AI Agent Tool Call</h2>" +
+        "<form method=\"GET\" action=\"/app/gate\">" +
+        "<label>Tool Name</label><select name=\"tool\"><option value=\"helo_oracle\">helo_oracle (allowed)</option><option value=\"helo_check\">helo_check (allowed)</option><option value=\"helo_test\">helo_test (allowed)</option><option value=\"raw_bash\">raw_bash (blocked)</option></select>" +
+        "<label>Payload</label><input name=\"payload\" value=\"" + esc_html(p_use) + "\">" +
+        "<label>Token Cost (max 500)</label><input name=\"cost\" type=\"number\" value=\"" + to_str(cost) + "\">" +
+        "<button class=\"btn\" type=\"submit\">Run Policy Check (SSR)</button></form>" +
+        "<div class=\"presets\">" +
+        "<a class=\"chip\" href=\"/app/gate?tool=helo_oracle&payload=src/&cost=120\">Allow</a>" +
+        "<a class=\"chip\" href=\"/app/gate?tool=helo_check&payload=sk_live_demo_99&cost=10\">Secret Leak</a>" +
+        "<a class=\"chip\" href=\"/app/gate?tool=helo_test&payload=ok&cost=900\">Budget Over</a>" +
+        "<a class=\"chip\" href=\"/app/gate?tool=raw_bash&payload=id&cost=10\">Blocked Tool</a>" +
+        "</div></div>";
+    let result = "<div class=\"card\"><h2>Live Decision</h2>" + gate_verdict_card(t_use, p_use, cost, receipt) + "</div>";
+    let audit = "<div class=\"card\" style=\"margin-top:16px\"><h2>Persisted SQL Audit Log (last 8)</h2>" + render_audit_rows(store) + "</div>";
+    layout_page(
+        "gate",
+        "AI Agent Firewall",
+        "Static Capabilities & Secret Confinement (O502 / O503)",
+        "Demonstrates unprintable Secret<str> exfiltration defense, explicit allowlists, bounded token budgets, and real crypto::blake3 receipts persisted into an embedded SQL table—zero JS.",
+        "<div class=\"grid\">" + form + result + "</div>" + audit,
+        render_us,
+    )
+}
+
+pub fn render_vault_page(plaintext: str, nonce: str, tamper_flag: str, render_us: i64) -> str {
+    let pt_use = if plaintext.len() > 0 { plaintext } else { "helonium-secret-record" };
+    let n_use = if nonce.len() == 12 { nonce } else { "123456789012" };
+    let is_tamper = tamper_flag == "1";
+    let seed = Bytes::from_str("helo_vault_demo_key_material");
+    let key = crypto::sha256(&seed);
+    let nb = Bytes::from_str(n_use);
+    let ptb = Bytes::from_str(pt_use);
+    let aad = Bytes::from_str("helo-ssr-vault");
+    let ct = crypto::aes_256_gcm_seal(&key, &nb, &ptb, &aad);
+    let check_aad = if is_tamper { Bytes::from_str("tampered-aad") } else { Bytes::from_str("helo-ssr-vault") };
+    let ok = match crypto::aes_256_gcm_open(&key, &nb, &ct, &check_aad) {
+        Option::Some(b) => b.to_utf8() == pt_use,
+        Option::None => false,
+    };
+    let form = "<div class=\"card\"><h2>Seal & Verify Secret</h2>" +
+        "<form method=\"GET\" action=\"/app/vault\">" +
+        "<label>Plaintext</label><input name=\"pt\" value=\"" + esc_html(pt_use) + "\">" +
+        "<label>Nonce (12 bytes)</label><input name=\"nonce\" value=\"" + esc_html(n_use) + "\">" +
+        "<label>Authentication Tag Check</label><select name=\"tamper\"><option value=\"0\">Valid AAD (expect match)</option><option value=\"1\">Simulate Tampered AAD (expect reject)</option></select>" +
+        "<button class=\"btn\" type=\"submit\">Encrypt & Verify (SSR)</button></form>" +
+        "<div class=\"presets\"><a class=\"chip\" href=\"/app/vault?pt=api-token-alpha&nonce=123456789012&tamper=0\">Valid Roundtrip</a>" +
+        "<a class=\"chip\" href=\"/app/vault?pt=api-token-alpha&nonce=123456789012&tamper=1\">Tamper Attack</a></div></div>";
+    let status = if ok { badge("ok", "AUTH TAG VALID · DECRYPTED MATCH") } else { badge("err", "AUTH TAG REJECTED · TAMPER DETECTED") };
+    let out = "<div class=\"card\"><h2>AES-256-GCM Output</h2>" + status +
+        "<p style=\"color:#94a3b8;font-size:.86rem;margin:10px 0 4px\">Ciphertext + 16-byte GCM Tag (hex):</p>" +
+        "<div class=\"mono\">" + esc_html(ct.to_hex()) + "</div>" +
+        "<p style=\"color:#94a3b8;font-size:.84rem;margin:10px 0 0\">Key: <code>SHA-256(sealed_material)</code> · Nonce: <code>" + esc_html(n_use) + "</code></p></div>";
+    layout_page(
+        "vault",
+        "AES-256-GCM Secret Vault",
+        "Built-In Authenticated Cryptography",
+        "Encrypts and verifies your input inside the compiled Helonium binary using crypto::sha256 + crypto::aes_256_gcm_seal / _open. Flip AAD mode to watch the GCM tag fail closed.",
+        "<div class=\"grid\">" + form + out + "</div>",
+        render_us,
+    )
+}

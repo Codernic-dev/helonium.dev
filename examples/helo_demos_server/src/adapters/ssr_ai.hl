@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use domain::html::badge;
+use domain::html::bar_row;
+use domain::html::esc_html;
+use domain::html::layout_page;
+use domain::rules::bitnet_dot_batch;
+use domain::rules::clamp_trit;
+use domain::rules::pack_4_trits;
+
+fn build_weights_4x4() -> Bytes {
+    let mut wb = Bytes::with_capacity(4);
+    wb.push(pack_4_trits(1, 1, 1, 1));
+    wb.push(pack_4_trits(1, 0, 1, -1));
+    wb.push(pack_4_trits(0, 1, 1, 0));
+    wb.push(pack_4_trits(-1, -1, 0, 1));
+    wb
+}
+
+fn score_pct(score: i64) -> i64 {
+    ((score + 4) * 100) / 8
+}
+
+fn embed_form_html() -> str {
+    "<div class=\"card\"><h2>4-Trit Query Vector {-1, 0, +1}</h2>" +
+        "<form method=\"GET\" action=\"/app/embed\">" +
+        "<label>t0</label><select name=\"t0\"><option value=\"1\">+1</option><option value=\"0\">0</option><option value=\"-1\">-1</option></select>" +
+        "<label>t1</label><select name=\"t1\"><option value=\"1\">+1</option><option value=\"0\">0</option><option value=\"-1\">-1</option></select>" +
+        "<label>t2</label><select name=\"t2\"><option value=\"1\">+1</option><option value=\"0\">0</option><option value=\"-1\">-1</option></select>" +
+        "<label>t3</label><select name=\"t3\"><option value=\"1\">+1</option><option value=\"0\">0</option><option value=\"-1\">-1</option></select>" +
+        "<button class=\"btn\" type=\"submit\">Run SIMD Ternary Kernel</button></form>" +
+        "<div class=\"presets\">" +
+        "<a class=\"chip\" href=\"/app/embed?t0=1&t1=1&t2=1&t3=1\">Security</a>" +
+        "<a class=\"chip\" href=\"/app/embed?t0=1&t1=0&t2=1&t3=-1\">Compiler</a>" +
+        "<a class=\"chip\" href=\"/app/embed?t0=0&t1=1&t2=1&t3=0\">Runtime</a>" +
+        "<a class=\"chip\" href=\"/app/embed?t0=-1&t1=-1&t2=0&t3=1\">Noise</a></div></div>"
+}
+
+fn embed_bars_html(q_info: str, s0: i64, s1: i64, s2: i64, s3: i64) -> str {
+    let mut best = "doc:security";
+    let mut bs = s0;
+    if s1 > bs { best = "doc:compiler"; bs = s1; }
+    if s2 > bs { best = "doc:runtime"; bs = s2; }
+    if s3 > bs { best = "doc:noise"; bs = s3; }
+    "<div class=\"card\"><h2>Kernel Output · Top: " + badge("ok", best + " (" + to_str(bs) + ")") + "</h2>" +
+        bar_row("doc:security", to_str(s0), score_pct(s0), "#22d3ee") +
+        bar_row("doc:compiler", to_str(s1), score_pct(s1), "#38bdf8") +
+        bar_row("doc:runtime", to_str(s2), score_pct(s2), "#818cf8") +
+        bar_row("doc:noise", to_str(s3), score_pct(s3), "#f59e0b") +
+        "<div class=\"mono\">" + q_info + "</div></div>"
+}
+
+pub fn render_embed_page(t0_s: str, t1_s: str, t2_s: str, t3_s: str, render_us: i64) -> str {
+    let q0 = clamp_trit(if t0_s.len() > 0 { t0_s.parse_i64() } else { 1 });
+    let q1 = clamp_trit(if t1_s.len() > 0 { t1_s.parse_i64() } else { 1 });
+    let q2 = clamp_trit(if t2_s.len() > 0 { t2_s.parse_i64() } else { 1 });
+    let q3 = clamp_trit(if t3_s.len() > 0 { t3_s.parse_i64() } else { 1 });
+    let wb = build_weights_4x4();
+    let mut xb = Bytes::with_capacity(4);
+    xb.push(q0); xb.push(q1); xb.push(q2); xb.push(q3);
+    let mut ob = Bytes::with_capacity(16);
+    let mut k = 0;
+    while k < 16 { ob.push(0); k += 1; }
+    bitnet_dot_batch(wb.as_slice(), xb.as_i8_slice(), ob.as_mut_i32_slice(), 4, 4);
+    let sc = ob.as_i32_slice();
+    let q_info = "query: [" + to_str(q0) + ", " + to_str(q1) + ", " + to_str(q2) + ", " + to_str(q3) + "] | packed_byte: " + to_str(pack_4_trits(q0, q1, q2, q3));
+    let bars = embed_bars_html(q_info, sc.get(0).to_i64(), sc.get(1).to_i64(), sc.get(2).to_i64(), sc.get(3).to_i64());
+    layout_page(
+        "embed",
+        "BitNet b1.58 Ternary SIMD",
+        "Zero-LLVM Portable #[kernel] & Native Ternary SIMD (O602)",
+        "Runs the compiled simd::ternary_matvec kernel directly inside the native binary against 2-bit packed ternary weights—no Python, no ONNX, no LLVM.",
+        "<div class=\"grid\">" + embed_form_html() + bars + "</div>",
+        render_us,
+    )
+}
+
+pub fn render_webhooks_page(
+    event_id: str,
+    payload: str,
+    accepted: bool,
+    reason: str,
+    hmac_hex: str,
+    render_us: i64,
+) -> str {
+    let ev_use = if event_id.len() > 0 { event_id } else { "evt_demo_100" };
+    let pl_use = if payload.len() > 0 { payload } else { "invoice.paid=4200" };
+    let st = if accepted { badge("ok", "ACCEPTED") } else { badge("err", "REJECTED") };
+    let replay_url = "/app/webhooks?event_id=" + esc_html(ev_use) + "&payload=" + esc_html(pl_use) + "&mode=fresh";
+    let form = "<div class=\"card\"><h2>Verify Incoming Webhook</h2>" +
+        "<form method=\"GET\" action=\"/app/webhooks\">" +
+        "<label>Event ID</label><input name=\"event_id\" value=\"" + esc_html(ev_use) + "\">" +
+        "<label>Payload</label><input name=\"payload\" value=\"" + esc_html(pl_use) + "\">" +
+        "<label>Timestamp / Sig Mode</label><select name=\"mode\"><option value=\"fresh\">Fresh timestamp + valid HMAC</option><option value=\"bad_sig\">Corrupted signature</option><option value=\"stale\">Stale timestamp (&gt;300s skew)</option></select>" +
+        "<button class=\"btn\" type=\"submit\">Verify HMAC &amp; Record Event</button></form>" +
+        "<div class=\"presets\"><a class=\"chip\" href=\"" + replay_url + "\">Replay Same event_id</a>" +
+        "<a class=\"chip\" href=\"/app/webhooks?event_id=evt_stale_1&payload=ping&mode=stale\">Test Stale Skew</a>" +
+        "<a class=\"chip\" href=\"/app/webhooks?event_id=evt_bad_1&payload=ping&mode=bad_sig\">Test Bad Sig</a></div></div>";
+    let out = "<div class=\"card\"><h2>Verification Verdict</h2>" + st +
+        "<p style=\"margin:8px 0;color:#cbd5e1\">" + esc_html(reason) + "</p>" +
+        "<div class=\"mono\">event_id: " + esc_html(ev_use) + "<br>hmac-sha256: " + esc_html(hmac_hex) + "</div></div>";
+    layout_page(
+        "webhooks",
+        "HMAC-SHA256 Anti-Replay",
+        "Constant-Time Cryptography & Replay Skew Guards",
+        "Computes crypto::hmac_sha256, compares digests with crypto::constant_time_eq, enforces a 300s timestamp skew window, and blocks duplicate event_id replays.",
+        "<div class=\"grid\">" + form + out + "</div>",
+        render_us,
+    )
+}

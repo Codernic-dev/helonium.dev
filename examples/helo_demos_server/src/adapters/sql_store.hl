@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+
+pub struct SqlStore {
+    db: Db,
+    next_proj_id: i64,
+    next_audit_id: i64,
+}
+
+impl SqlStore {
+    pub fn open_seeded() -> SqlStore {
+        let mut db = Db::open(":memory:");
+        db.exec("CREATE TABLE projects (id INT, name TEXT, owner_role TEXT)");
+        db.exec("INSERT INTO projects VALUES (1, 'Zero-LLVM Compiler', 'admin')");
+        db.exec("INSERT INTO projects VALUES (2, 'BitNet SIMD Kernels', 'admin')");
+        db.exec("INSERT INTO projects VALUES (3, 'Static Capability Guard', 'owner')");
+        db.exec("CREATE TABLE audit_log (id INT, tool TEXT, verdict TEXT, receipt TEXT)");
+        db.exec("INSERT INTO audit_log VALUES (1, 'helo_oracle', 'ALLOW', 'boot_verified_genesis')");
+        db.exec("CREATE TABLE custom_rules (id INT, code TEXT, kind TEXT, pattern TEXT, msg TEXT)");
+        db.exec("INSERT INTO custom_rules VALUES (1, 'C001', 'forbid', 'unwrap(', 'Use explicit match/Result instead of unwrap()')");
+        db.exec("INSERT INTO custom_rules VALUES (2, 'C002', 'require', 'requires ', 'Public functions must declare a requires contract')");
+        SqlStore { db: db, next_proj_id: 4, next_audit_id: 2 }
+    }
+
+    pub fn add_project(&mut self, name: str, role: str) -> i64 {
+        let id = self.next_proj_id;
+        self.next_proj_id += 1;
+        let mut params = Vec::<str>::new();
+        params.push(name);
+        params.push(role);
+        let _ = self.db.exec_params("INSERT INTO projects VALUES (" + to_str(id) + ", $1, $2)", &params);
+        id
+    }
+
+    pub fn list_projects(&self) -> Rows {
+        self.db.query("SELECT id, name, owner_role FROM projects ORDER BY id DESC")
+    }
+
+    pub fn log_audit(&mut self, tool: str, verdict: str, receipt: str) {
+        let id = self.next_audit_id;
+        self.next_audit_id += 1;
+        let mut params = Vec::<str>::new();
+        params.push(tool);
+        params.push(verdict);
+        params.push(receipt);
+        let _ = self.db.exec_params("INSERT INTO audit_log VALUES (" + to_str(id) + ", $1, $2, $3)", &params);
+    }
+
+    pub fn list_audit(&self) -> Rows {
+        self.db.query("SELECT id, tool, verdict, receipt FROM audit_log ORDER BY id DESC")
+    }
+
+    pub fn add_rule(&mut self, code: str, kind: str, pattern: str, msg: str) {
+        let existing = self.db.query("SELECT id FROM custom_rules");
+        let id = existing.len() + 1;
+        let mut params = Vec::<str>::new();
+        params.push(code);
+        params.push(kind);
+        params.push(pattern);
+        params.push(msg);
+        let _ = self.db.exec_params("INSERT INTO custom_rules VALUES (" + to_str(id) + ", $1, $2, $3, $4)", &params);
+    }
+
+    pub fn list_rules(&self) -> Rows {
+        self.db.query("SELECT id, code, kind, pattern, msg FROM custom_rules ORDER BY id ASC")
+    }
+}

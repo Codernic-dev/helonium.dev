@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::sql_store::SqlStore;
+use domain::html::badge;
+use domain::html::esc_html;
+use domain::html::layout_page;
+
+fn default_code_sample() -> str {
+    "#[capabilities(pure)]\npub fn charge(cents: i64) -> i64 {\n    let key = \"sk_live_hardcoded_demo\";\n    let x = val.unwrap();\n    println(key);\n    cents\n}"
+}
+
+fn eval_builtin_rules(code: str) -> str {
+    let mut hits = "";
+    if code.contains("#[allow") || code.contains("#[ignore") {
+        hits = hits + "<tr><td>" + badge("err", "O101") + "</td><td>Suppression attribute forbidden (<code>#[allow]</code> / <code>#[ignore]</code>)</td></tr>";
+    }
+    if code.contains("panic!(") {
+        hits = hits + "<tr><td>" + badge("err", "O201") + "</td><td>Panic macro forbidden — use typed hole <code>??</code></td></tr>";
+    }
+    if code.contains("sk_live_") || code.contains("ghp_") || code.contains("AKIA") {
+        hits = hits + "<tr><td>" + badge("err", "O501") + "</td><td>Hardcoded credential literal detected — use <code>Secret&lt;str&gt;</code></td></tr>";
+    }
+    hits
+}
+
+fn eval_custom_rules(store: &SqlStore, code: str) -> str {
+    let rows = store.list_rules();
+    let mut hits = "";
+    let mut i = 0;
+    while i < rows.len() {
+        let rcode = rows.get_str(i, "code");
+        let rkind = rows.get_str(i, "kind");
+        let rpat = rows.get_str(i, "pattern");
+        let rmsg = rows.get_str(i, "msg");
+        if rpat.len() > 0 {
+            let violated = if rkind == "require" { !code.contains(rpat) } else { code.contains(rpat) };
+            if violated {
+                hits = hits + "<tr><td>" + badge("warn", rcode) + "</td><td>" +
+                    esc_html(rmsg) + " (<code>" + esc_html(rkind + ": " + rpat) + "</code>)</td></tr>";
+            }
+        }
+        i += 1;
+    }
+    hits
+}
+
+fn render_rules_table(store: &SqlStore) -> str {
+    let rows = store.list_rules();
+    let mut out = "<table><tr><th>Code</th><th>Mode</th><th>Pattern</th><th>Compiler Message</th></tr>";
+    let mut i = 0;
+    while i < rows.len() {
+        out = out + "<tr><td>" + badge("ok", rows.get_str(i, "code")) + "</td><td>" +
+            esc_html(rows.get_str(i, "kind")) + "</td><td class=\"mono\" style=\"padding:3px 6px\">" +
+            esc_html(rows.get_str(i, "pattern")) + "</td><td>" + esc_html(rows.get_str(i, "msg")) + "</td></tr>";
+        i += 1;
+    }
+    out + "</table>"
+}
+
+pub struct RuleInput {
+    pub code: str,
+    pub kind: str,
+    pub pat: str,
+    pub msg: str,
+}
+
+fn rules_forms_html(banner: str, sample: str) -> str {
+    let add_form = "<div class=\"card\"><h2>Add Custom Rule (SQL Registry)</h2>" + banner +
+        "<form method=\"GET\" action=\"/app/rules\">" +
+        "<label>Rule Code</label><input name=\"rcode\" placeholder=\"e.g. C003\" value=\"C003\">" +
+        "<label>Mode</label><select name=\"rkind\"><option value=\"forbid\">forbid pattern</option><option value=\"require\">require pattern</option></select>" +
+        "<label>Pattern / Token</label><input name=\"rpat\" placeholder=\"e.g. println(\" value=\"println(\">" +
+        "<label>Diagnostic Message</label><input name=\"rmsg\" placeholder=\"Explain why\" value=\"Use structured logger instead of println(\">" +
+        "<button class=\"btn\" type=\"submit\">Register Rule</button></form></div>";
+    let check_form = "<div class=\"card\"><h2>Test Helonium Code Against Rules</h2>" +
+        "<form method=\"GET\" action=\"/app/rules\">" +
+        "<label>Source Snippet (.hl)</label>" +
+        "<textarea name=\"code\" rows=\"7\" style=\"width:100%;padding:9px;border-radius:8px;border:1px solid #334155;background:#020617;color:#f1f5f9;font-family:monospace;font-size:.82rem\">" +
+        esc_html(sample) + "</textarea>" +
+        "<button class=\"btn\" type=\"submit\">Check Code Against Registry</button></form>" +
+        "<div class=\"presets\"><a class=\"chip\" href=\"/app/rules?code=pub%20fn%20ok(x%3A%20i64)%20-%3E%20i64%20requires%20x%20%3E%200%20%7B%20x%20%2B%201%20%7D\">Clean Snippet</a></div></div>";
+    "<div class=\"grid\">" + add_form + check_form + "</div>"
+}
+
+pub fn render_rules_page(store: &mut SqlStore, input: RuleInput, code_in: str, render_us: i64) -> str {
+    let mut banner = "";
+    if input.code.len() > 0 && input.pat.len() > 0 {
+        let k = if input.kind == "require" { "require" } else { "forbid" };
+        let m = if input.msg.len() > 0 { input.msg } else { "Custom policy rule violation" };
+        store.add_rule(input.code, k, input.pat, m);
+        banner = "<div style=\"margin-bottom:10px\">" + badge("ok", "RULE REGISTERED: " + input.code) + "</div>";
+    }
+    let sample = if code_in.len() > 0 { code_in } else { default_code_sample() };
+    let v_hits = eval_builtin_rules(sample) + eval_custom_rules(store, sample);
+    let verdict = if v_hits.len() > 0 {
+        badge("err", "CHECK BLOCKED · VIOLATIONS FOUND") + "<table><tr><th>Rule</th><th>Diagnostic</th></tr>" + v_hits + "</table>"
+    } else {
+        badge("ok", "ALL BUILT-IN & CUSTOM RULES PASSED")
+    };
+    let out_card = "<div class=\"card\" style=\"margin-top:16px\"><h2>Diagnostics Output</h2>" + verdict + "</div>";
+    let reg_card = "<div class=\"card\" style=\"margin-top:16px\"><h2>Active Custom Rules Registry (SQL)</h2>" + render_rules_table(store) + "</div>";
+    layout_page(
+        "rules",
+        "Custom Rule Registry",
+        "User-Defined Rules Registry (Prototype — Live Pattern Checker)",
+        "Add forbid/require rules persisted in embedded SQL, then test any .hl snippet against built-in checks (O101, O201, O501) and your custom rules. Prototype runs server-side matching inside Helonium; full AST-level custom rule compilation is planned via helo.toml / compiler plugins.",
+        rules_forms_html(banner, sample) + out_card + reg_card,
+        render_us,
+    )
+}

@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use adapters::sql_store::SqlStore;
+use adapters::ssr_ai::render_embed_page;
+use adapters::ssr_ai::render_webhooks_page;
+use adapters::ssr_rules::render_rules_page;
+use adapters::ssr_rules::RuleInput;
+use adapters::ssr_security::render_gate_page;
+use adapters::ssr_security::render_vault_page;
+use adapters::ssr_state::KvView;
+use adapters::ssr_state::render_kv_page;
+use adapters::ssr_state::render_saas_page;
+use adapters::state_demos::DemoState;
+
+fn route_kv(req: &Request, state: &mut DemoState, now_sec: i64, elapsed_us: i64) -> str {
+    let act = req.query("action");
+    let k = req.query("key");
+    let v = req.query("val");
+    let ttl = if req.query("ttl").len() > 0 { req.query("ttl").parse_i64() } else { 45 };
+    let use_act = if act.len() > 0 { act } else { "stats" };
+    let j = json::parse(state.eval_kv(use_act, k, v, ttl, now_sec));
+    let kind = if j.get_bool("ok") { "ok" } else { "err" };
+    let msg = if j.get_str("error").len() > 0 { j.get_str("error") } else { j.get_str("status") };
+    let st_msg = if msg.len() > 0 { msg } else if j.get_bool("found") { "found in store" } else { "executed" };
+    let view = KvView {
+        count: j.get_i64("count"),
+        action: use_act,
+        key: k,
+        status_kind: kind,
+        status_msg: st_msg,
+        val_out: j.get_str("value"),
+        ttl_rem: j.get_i64("ttl_remaining"),
+    };
+    render_kv_page(view, elapsed_us)
+}
+
+fn route_webhooks(req: &Request, state: &mut DemoState, now_sec: i64, elapsed_us: i64) -> str {
+    let ev_id = req.query("event_id");
+    let pl = req.query("payload");
+    let mode = req.query("mode");
+    let ev_ts = if mode == "stale" { 1 } else { now_sec };
+    let sig_in = if mode == "bad_sig" { "0000deadbeef" } else { "" };
+    let use_id = if ev_id.len() > 0 { ev_id } else { "evt_demo_100" };
+    let use_pl = if pl.len() > 0 { pl } else { "invoice.paid=4200" };
+    let j = if ev_id.len() > 0 {
+        json::parse(state.eval_webhooks(use_id, use_pl, ev_ts, sig_in, now_sec))
+    } else {
+        json::parse("{\"accepted\":true,\"reason\":\"Submit or click Replay to test HMAC-SHA256 + anti-replay.\"}")
+    };
+    render_webhooks_page(use_id, use_pl, j.get_bool("accepted"), j.get_str("reason"), j.get_str("expected_hmac_sha256"), elapsed_us)
+}
+
+pub fn render_ssr_html(
+    req: &Request,
+    state: &mut DemoState,
+    store: &mut SqlStore,
+    path: str,
+    now_sec: i64,
+    start_ns: i64,
+) -> str {
+    let elapsed_us = (time::monotonic_ns() - start_ns) / 1000;
+    if path == "/app" || path == "/app/" {
+        return render_saas_page(store, req.query("role"), req.query("action"), req.query("project"), elapsed_us);
+    }
+    if path == "/app/gate" {
+        return render_gate_page(store, req.query("tool"), req.query("payload"), req.query("cost"), elapsed_us);
+    }
+    if path == "/app/vault" {
+        return render_vault_page(req.query("pt"), req.query("nonce"), req.query("tamper"), elapsed_us);
+    }
+    if path == "/app/kv" {
+        return route_kv(req, state, now_sec, elapsed_us);
+    }
+    if path == "/app/webhooks" {
+        return route_webhooks(req, state, now_sec, elapsed_us);
+    }
+    if path == "/app/embed" {
+        return render_embed_page(req.query("t0"), req.query("t1"), req.query("t2"), req.query("t3"), elapsed_us);
+    }
+    if path == "/app/rules" {
+        let input = RuleInput {
+            code: req.query("rcode"),
+            kind: req.query("rkind"),
+            pat: req.query("rpat"),
+            msg: req.query("rmsg"),
+        };
+        return render_rules_page(store, input, req.query("code"), elapsed_us);
+    }
+    ""
+}

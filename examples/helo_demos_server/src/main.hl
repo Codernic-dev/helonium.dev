@@ -3,6 +3,8 @@
 use adapters::embed_demo::eval_embed_json;
 use adapters::security_demos::eval_gate_json;
 use adapters::security_demos::eval_vault_json;
+use adapters::sql_store::SqlStore;
+use adapters::ssr_router::render_ssr_html;
 use adapters::state_demos::DemoState;
 
 fn dispatch_route(state: &mut DemoState, method: str, path: str, body: str, now_sec: i64) -> str {
@@ -40,17 +42,35 @@ fn dispatch_route(state: &mut DemoState, method: str, path: str, body: str, now_
     "{\"ok\":false,\"error\":\"not_found\"}"
 }
 
-#[capabilities(stdio, net, time)]
+fn handle_http(req: Request, state: &mut DemoState, store: &mut SqlStore) {
+    let start_ns = time::monotonic_ns();
+    let now_sec = start_ns / 1000000000;
+    let path = req.path();
+    if path.starts_with("/app") {
+        let html = render_ssr_html(&req, state, store, path, now_sec, start_ns);
+        let final_us = (time::monotonic_ns() - start_ns) / 1000;
+        let hdrs = "{\"X-Powered-By\":\"Helonium v2.2.1 native SSR (0B JS)\",\"X-Render-Time-Us\":\"" + to_str(final_us) + "\"}";
+        if html.len() > 0 {
+            req.respond_with_headers(200, "text/html; charset=utf-8", hdrs, html);
+        } else {
+            req.respond_with_headers(404, "text/html; charset=utf-8", hdrs, "<!doctype html><html><body style=\"background:#070b14;color:#e6eef8;font-family:sans-serif;padding:40px\"><h1>404</h1><p><a style=\"color:#22d3ee\" href=\"/app/\">Back to Helonium Live SSR</a></p></body></html>");
+        }
+        return;
+    }
+    let resp = dispatch_route(state, req.method(), path, req.body(), now_sec);
+    let code = if resp == "{\"ok\":false,\"error\":\"not_found\"}" { 404 } else { 200 };
+    req.respond_json(code, resp);
+}
+
+#[capabilities(stdio, net, db, time)]
 fn main() -> i64 {
     let mut state = DemoState::new();
+    let mut store = SqlStore::open_seeded();
     let srv = Server::bind("0.0.0.0:8081");
-    println("helo-demos listening on 0.0.0.0:8081");
+    println("helo-demos listening on 0.0.0.0:8081 (JSON + Zero-JS SSR /app/*)");
     while true {
         let req = srv.accept();
-        let now_sec = time::monotonic_ns() / 1000000000;
-        let resp = dispatch_route(&mut state, req.method(), req.path(), req.body(), now_sec);
-        let code = if resp == "{\"ok\":false,\"error\":\"not_found\"}" { 404 } else { 200 };
-        req.respond_json(code, resp);
+        handle_http(req, &mut state, &mut store);
     }
     0
 }
