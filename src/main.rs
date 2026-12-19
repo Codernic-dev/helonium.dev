@@ -8,6 +8,7 @@ mod cli_dx;
 mod cli_mutate;
 mod cli_ui;
 mod cli_ui_brick;
+mod cli_ui_headless;
 mod cli_ui_sync;
 
 use std::path::Path;

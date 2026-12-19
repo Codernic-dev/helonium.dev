@@ -17,6 +17,7 @@ pub enum UiEmitterTarget {
     ReactTs,
     Synetics,
     Wasm32Web,
+    Rune,
     ExternalExe(PathBuf),
     Hplug(PathBuf),
 }
@@ -35,7 +36,8 @@ impl UiEmitterTarget {
             "react-ts" | "react" => Ok(Self::ReactTs),
             "synetics" | "syn" => Ok(Self::Synetics),
             "wasm32-web" | "wasm" => Ok(Self::Wasm32Web),
-            other => Err(format!("unknown UI target `{other}` (use react-ts, synetics, wasm32-web, or --emitter)")),
+            "rune" | "rune-gpu" => Ok(Self::Rune),
+            other => Err(format!("unknown UI target `{other}` (use react-ts, synetics, wasm32-web, rune, or --emitter)")),
         }
     }
 }

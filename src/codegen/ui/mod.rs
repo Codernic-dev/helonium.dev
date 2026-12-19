@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+pub mod headless_layout;
+pub mod headless_png;
+pub mod png_font;
 pub mod protocol;
 pub mod react_redux;
 pub mod react_ts;
 pub mod react_ts_imports;
+pub mod rune_emit;
 pub mod synetics;
 pub mod wasm_bridge;
 
@@ -38,6 +42,7 @@ pub fn collect_emitted_files(
         UiEmitterTarget::ReactTs => react_ts::emit_react_ts_files(ir),
         UiEmitterTarget::Synetics => synetics::emit_synetics_files(ir),
         UiEmitterTarget::Wasm32Web => wasm_bridge::emit_wasm32_ui_files(ir)?,
+        UiEmitterTarget::Rune => rune_emit::emit_rune_files(ir),
         UiEmitterTarget::ExternalExe(exe) => {
             let req = render_emit_request_json(ir);
             return protocol::run_external_emitter(exe, &req);

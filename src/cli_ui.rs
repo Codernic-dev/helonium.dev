@@ -27,6 +27,8 @@ pub fn cmd_ui(args: &[String]) -> ExitCode {
         "build" => cmd_ui_build(&args[1..]),
         "verify" => cmd_ui_verify(&args[1..]),
         "ir" => cmd_ui_ir(&args[1..]),
+        "dump" => crate::cli_ui_headless::cmd_ui_dump(&args[1..]),
+        "snap" => crate::cli_ui_headless::cmd_ui_snap(&args[1..]),
         other => { eprintln!("unknown `helo ui` subcommand `{other}`"); print_ui_help(); ExitCode::from(1) }
     }
 }
@@ -34,7 +36,7 @@ pub fn cmd_ui(args: &[String]) -> ExitCode {
 fn print_ui_help() {
     println!(concat!(
         "Helonium UI (Agentic Frontend Backbone):\n",
-        "  helo ui init <dir> [--target react-ts|synetics|wasm32-web] [--emitter <path>]\n",
+        "  helo ui init <dir> [--target react-ts|synetics|wasm32-web|rune] [--emitter <path>]\n",
         "  helo ui guide [path] [--json]\n",
         "  helo ui catalog [path] [--level atom|molecule|organism] [--search <q>] [--json]\n",
         "  helo ui assemble <bp.xml|json> [--project <dir>] [--write] [--build] [--json]\n",
@@ -42,6 +44,8 @@ fn print_ui_help() {
         "  helo ui build [path] [--target ...] [--emitter <path|.hplug>] [-o <out_dir>] [--json]\n",
         "  helo ui verify [path] [-o <out_dir>] [--json]\n",
         "  helo ui ir [path] [--json]\n",
+        "  helo ui dump [path] [--width W] [--height H] [--click <label|id>] [--tap X,Y] [--json]\n",
+        "  helo ui snap [path] -o <shot.png> [--tree <tree.json>] [--width W] [--height H] [--click <label|id>] [--json]\n",
     ));
 }
 
