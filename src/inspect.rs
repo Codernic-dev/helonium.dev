@@ -4,12 +4,16 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use crate::ast::{FnDecl, StructDecl};
+use crate::inspect_graph::{
+    calls_json, diagnostics_json, enums_json, module_capabilities_json, structs_json,
+};
 use crate::loader::{load_project_from_path, BuildMode, LoadedProject};
+use crate::oracle::run_oracles;
 use crate::rt::json::escape_json_string;
 use crate::sema::{
     check_program_lenient, check_program_with_features, holes, CheckedFn, GlobalEnv, ProofStats,
 };
-use crate::span::{SourceMap, Span};
+use crate::span::{Diagnostic, SourceMap, Span};
 
 fn slice_span(sm: &SourceMap, sp: Span) -> Option<String> {
     if sp.end <= sp.start { return None; }
@@ -94,11 +98,15 @@ pub fn inspect_path_json(path: &Path) -> Result<String, String> {
     let proj = load_project_from_path(path, BuildMode::Prod)
         .map_err(|(_, d)| format!("load failed with {} error(s)", d.len()))?;
     let sema = check_program_with_features(&proj.ast, &proj.mod_by_path, &proj.interner, &proj.enabled_features);
-    let (ok, env, cf_opts, stats): (bool, Option<GlobalEnv>, Vec<Option<CheckedFn>>, ProofStats) = match sema {
-        Ok(cp) => (true, Some(cp.env), cp.funcs.into_iter().map(Some).collect(), cp.proof_stats),
-        Err(_) => {
+    let (ok, env, cf_opts, stats, diags): (bool, Option<GlobalEnv>, Vec<Option<CheckedFn>>, ProofStats, Vec<Diagnostic>) = match sema {
+        Ok(cp) => {
+            let oracle_diags = run_oracles(&proj, &cp).err().unwrap_or_default();
+            let all_ok = oracle_diags.is_empty();
+            (all_ok, Some(cp.env), cp.funcs.into_iter().map(Some).collect(), cp.proof_stats, oracle_diags)
+        }
+        Err(sema_diags) => {
             let (e, f, _) = check_program_lenient(&proj.ast, &proj.mod_by_path, &proj.interner, &proj.enabled_features);
-            (false, e, f, ProofStats::default())
+            (false, e, f, ProofStats::default(), sema_diags)
         }
     };
     let holes_json: Vec<String> = holes::take_last_holes().iter()
@@ -107,9 +115,11 @@ pub fn inspect_path_json(path: &Path) -> Result<String, String> {
         .map(|(i, f)| symbol_json(&proj, i, f, env.as_ref(), cf_opts.get(i).and_then(|o| o.as_ref())))
         .collect();
     Ok(format!(
-        "{{\"ok\":{},\"project\":\"{}\",\"modules\":{},\"hexagonal_graph\":{},\"symbols\":[{}],\"holes\":[{}],\"proof_stats\":{{\"proven_contracts\":{},\"elided_bounds_checks\":{},\"proven_preconditions\":{},\"elided_contract_checks\":{}}}}}",
+        "{{\"ok\":{},\"project\":\"{}\",\"modules\":{},\"capabilities\":{},\"hexagonal_graph\":{},\"structs\":{},\"enums\":{},\"calls\":{},\"symbols\":[{}],\"holes\":[{}],\"diagnostics\":{},\"proof_stats\":{{\"proven_contracts\":{},\"elided_bounds_checks\":{},\"proven_preconditions\":{},\"elided_contract_checks\":{}}}}}",
         ok, escape_json_string(&proj.project_name), modules_json(&proj.source_map),
-        hexagonal_graph_json(&proj), syms.join(","), holes_json.join(","),
+        module_capabilities_json(&proj.source_map), hexagonal_graph_json(&proj),
+        structs_json(&proj), enums_json(&proj), calls_json(&proj),
+        syms.join(","), holes_json.join(","), diagnostics_json(&proj.source_map, &diags),
         stats.proven_contracts, stats.elided_bounds_checks, stats.proven_preconditions, stats.elided_contract_checks
     ))
 }

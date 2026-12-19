@@ -5,6 +5,7 @@ mod budget;
 pub mod compliance;
 mod complexity;
 mod contracts;
+mod custom_rules;
 mod driver;
 mod driver_audit_fn;
 mod driver_fn;

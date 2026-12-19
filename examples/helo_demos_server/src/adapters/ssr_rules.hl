@@ -78,8 +78,23 @@ fn rules_forms_html(banner: str, sample: str) -> str {
         "<textarea name=\"code\" rows=\"7\" style=\"width:100%;padding:9px;border-radius:8px;border:1px solid #334155;background:#020617;color:#f1f5f9;font-family:monospace;font-size:.82rem\">" +
         esc_html(sample) + "</textarea>" +
         "<button class=\"btn\" type=\"submit\">Check Code Against Registry</button></form>" +
-        "<div class=\"presets\"><a class=\"chip\" href=\"/app/rules?code=pub%20fn%20ok(x%3A%20i64)%20-%3E%20i64%20requires%20x%20%3E%200%20%7B%20x%20%2B%201%20%7D\">Clean Snippet</a></div></div>";
+        "<div class=\"presets\"><a class=\"chip\" href=\"/app/rules?code=pub%20fn%20ok(x%3A%20i64)%20-%3E%20i64%20requires%20x%20%3E%200%20%7B%20x%20%2B%201%20%7D\">Clean Snippet</a>" +
+        "<a class=\"chip\" href=\"/app/rules/compile\">Open Real Compiler Sandbox (helo check --json) &rarr;</a></div></div>";
     "<div class=\"grid\">" + add_form + check_form + "</div>"
+}
+
+fn render_helo_toml_export(store: &SqlStore) -> str {
+    let rows = store.list_rules();
+    let mut out = "name = \"my-app\"\n";
+    let mut i = 0;
+    while i < rows.len() {
+        let rk = if rows.get_str(i, "kind") == "require" { "require_contract" } else { "forbid_literal" };
+        out = out + "\n[[rules.custom]]\nid = \"" + esc_html(rows.get_str(i, "code")) +
+            "\"\nkind = \"" + rk + "\"\npattern = \"" + esc_html(rows.get_str(i, "pattern")) +
+            "\"\nscope = \"all\"\nmessage = \"" + esc_html(rows.get_str(i, "msg")) + "\"\n";
+        i += 1;
+    }
+    "<pre class=\"mono\" style=\"margin:0;white-space:pre-wrap\">" + out + "</pre>"
 }
 
 pub fn render_rules_page(store: &mut SqlStore, input: RuleInput, code_in: str, render_us: i64) -> str {
@@ -99,12 +114,13 @@ pub fn render_rules_page(store: &mut SqlStore, input: RuleInput, code_in: str, r
     };
     let out_card = "<div class=\"card\" style=\"margin-top:16px\"><h2>Diagnostics Output</h2>" + verdict + "</div>";
     let reg_card = "<div class=\"card\" style=\"margin-top:16px\"><h2>Active Custom Rules Registry (SQL)</h2>" + render_rules_table(store) + "</div>";
+    let toml_card = "<div class=\"card\" style=\"margin-top:16px\"><h2>Exported <code>helo.toml</code> (Compiler-Native Rules)</h2>" + render_helo_toml_export(store) + "</div>";
     layout_page(
         "rules",
         "Custom Rule Registry",
-        "User-Defined Rules Registry (Prototype — Live Pattern Checker)",
-        "Add forbid/require rules persisted in embedded SQL, then test any .hl snippet against built-in checks (O101, O201, O501) and your custom rules. Prototype runs server-side matching inside Helonium; full AST-level custom rule compilation is planned via helo.toml / compiler plugins.",
-        rules_forms_html(banner, sample) + out_card + reg_card,
+        "User-Defined Rules Registry + Compiler Sandbox (helo.toml)",
+        "Add rules persisted in SQL, export declarative [[rules.custom]] TOML for helo check, or click Open Real Compiler Sandbox (/app/rules/compile) to run real check-only helo check --json inside Distroless.",
+        rules_forms_html(banner, sample) + out_card + reg_card + toml_card,
         render_us,
     )
 }

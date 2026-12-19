@@ -37,6 +37,7 @@ pub fn run_oracles(
     check_sovereign_oracles(project, checked, &mut diags);
     super::budget::check_budget_oracles(project, checked, &mut diags);
     super::ui::check_ui_oracles(project, checked, &mut diags);
+    super::custom_rules::check_custom_rules(project, &mut diags);
 
     if !diags.is_empty() {
         return Err(diags);

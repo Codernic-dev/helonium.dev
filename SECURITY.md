@@ -9,11 +9,11 @@
 
 ## Security Model & Scope
 
-Helonium enforces three explicit security layers documented in [Security, Memory Safety & Proofs Matrix](https://helonium.dev/wiki/guide/security-and-proofs-matrix.html):
+Helonium enforces three explicit security layers documented in [THREAT_MODEL.md](THREAT_MODEL.md) and [Security, Memory Safety & Proofs Matrix](https://helonium.dev/wiki/guide/security-and-proofs-matrix.html):
 
-1. **Compile-Time Invariants (Non-Negotiable)**: Ownership / NLL borrow checking, 11-bit static capability checking (`O502`), `Secret<str>` log/serialization leakage prevention (`O503`), hardcoded credential scanning (`O501`), anti-suppression (`O101`), and `O403` static interval proofs. `helo.toml` cannot weaken or disable any security oracle.
-2. **Runtime Execution Boundaries**: Signed `.hplug` Ed25519 capsule verification (RFC 8032), `W^X` + guard pages for JIT regions, and bounded CPU/memory runtime limits.
-3. **Host OS & FFI Boundary**: `extern "C"` FFI calls run native code outside Helonium borrow/capability guarantees under OS host privileges (`#[capabilities(ffi)]`).
+1. **Compile-Time Invariants (Non-Negotiable)**: Ownership / NLL borrow checking, 11-bit static capability checking (`O502`), `Secret<str>` log/serialization leakage prevention (`O503`), hardcoded credential scanning (`O501`), anti-suppression (`O101`), and `O403` static interval proofs. `helo.toml` and declarative `[[rules.custom]]` entries cannot weaken or disable any security oracle.
+2. **Runtime Execution Boundaries**: Signed `.hplug` Ed25519 capsule verification (RFC 8032), `W^X` + platform guard zones for JIT regions, HMAC-authenticated disk caches, and bounded CPU/memory runtime limits. See `THREAT_MODEL.md` for explicit OS sandbox differences (Linux / macOS / Windows) and pure-`std` crypto audit status.
+3. **Host OS & FFI Boundary**: `extern "C"` FFI calls run native code outside Helonium borrow/capability guarantees under OS host privileges (`#[capabilities(ffi)]`). Untrusted source parsing (`helo check --json`) should run check-only in a resource-bounded subprocess.
 
 ## Reporting a Vulnerability
 

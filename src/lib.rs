@@ -2,7 +2,7 @@
 #![allow(clippy::too_many_arguments)]
 
 pub mod ast; pub mod blake3; pub mod borrow; pub mod coc;
-pub mod codegen; pub mod contract_fuzz; pub mod dce; pub mod fix; pub mod fmt; pub mod inspect; pub mod intern; pub mod ir;
+pub mod codegen; pub mod contract_fuzz; pub mod dce; pub mod fix; pub mod fmt; pub mod inspect; pub mod inspect_graph; pub mod intern; pub mod ir;
 pub mod lexer; pub mod loader; pub mod loader_coc; pub mod lsp; pub mod mcp; pub mod oracle; pub mod os_exec;
 pub mod parser; pub mod rt; pub mod sdk; pub mod sema; pub mod span;
 pub mod sys_limits; pub mod ui_ir; pub mod verify;
