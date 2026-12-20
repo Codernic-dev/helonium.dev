@@ -7,7 +7,7 @@ const heloniumGrammar = JSON.parse(fs.readFileSync(grammarPath, 'utf-8'));
 
 export default defineConfig({
   base: '/wiki/',
-  outDir: '../website/wiki',
+  outDir: '../site/wiki',
   appearance: 'dark',
   title: 'Helonium Wiki',
   description: 'Capability-Safe & AI-Native Systems Language (v2.3.1)',
