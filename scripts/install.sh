@@ -164,8 +164,8 @@ if [[ "$FROM_SOURCE" -eq 1 ]]; then
     echo "--from-source must be run from the Helonium repository root" >&2
     exit 1
   fi
-  ./scripts/package-release.sh --version "2.2.0" --target "$TARGET" --out-dir "$TMP_WORK"
-  ARCHIVE="$TMP_WORK/helonium-2.2.0-${TARGET}.tar.gz"
+  ./scripts/package-release.sh --version "2.3.1" --target "$TARGET" --out-dir "$TMP_WORK"
+  ARCHIVE="$TMP_WORK/helonium-2.3.1-${TARGET}.tar.gz"
 elif [[ -n "$FROM_LOCAL" ]]; then
   [[ -f "$FROM_LOCAL" ]] || { echo "Local archive not found: $FROM_LOCAL" >&2; exit 1; }
   ARCHIVE="$FROM_LOCAL"

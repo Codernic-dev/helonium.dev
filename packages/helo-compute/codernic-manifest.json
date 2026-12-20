@@ -1,6 +1,6 @@
 {
   "name": "helo-compute",
-  "version": "2.1.0",
+  "version": "2.3.1",
   "description": "Official Helonium high-performance compute pack: DSP/FFT, CSR graph algorithms, probabilistic sketches, cache-friendly ECS sparse sets, and continuous eval metrics",
   "capabilities": ["pure"],
   "exports": ["dsp", "graph_csr", "prob", "ecs", "eval_metrics"]

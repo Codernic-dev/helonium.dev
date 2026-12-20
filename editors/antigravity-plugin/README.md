@@ -1,4 +1,4 @@
-# Helonium Antigravity Plugin (v2.1.0)
+# Helonium Antigravity Plugin (v2.3.1)
 
 Provides native Helonium (`.hl`) language recognition, syntax/semantics rules, Oracle constraints (`O001`–`O503`), and CLI/LSP workflows in Antigravity across any workspace.
 

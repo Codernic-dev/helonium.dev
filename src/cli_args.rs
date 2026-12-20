@@ -77,9 +77,11 @@ fn write_target_artifacts(tgt: Target, out_file: &Path, bin: &[u8]) {
     }
 }
 
-pub fn build_binary_output(
-    path: &Path, target_str: &str, out: Option<PathBuf>, tgt_opt: Option<&str>, debug: bool, cdylib: bool, hosted: Option<bool>,
+fn build_binary_output_with_cert(
+    path: &Path, target_str: &str, out: Option<PathBuf>, tgt_opt: Option<&str>,
+    debug: bool, cdylib: bool, hosted: Option<bool>, cert_cfg: (Option<&Path>, bool),
 ) -> ExitCode {
+    let (cert_out, strict_cert) = cert_cfg;
     let Ok(targets) = resolve_build_targets(tgt_opt) else { return ExitCode::from(1); };
     for tgt in targets {
         let res = if cdylib {
@@ -97,6 +99,12 @@ pub fn build_binary_output(
                     out.clone().unwrap_or_else(|| PathBuf::from(&default_name))
                 };
                 write_target_artifacts(tgt, &out_file, &artifact.binary);
+                if let Some(cpath) = cert_out {
+                    if let Err(msg) = helonium::verify::proof_cert::write_proof_cert_for_build(path, tgt.name(), &artifact.ir, &artifact.binary, cpath, strict_cert) {
+                        eprintln!("{msg}");
+                        return ExitCode::from(1);
+                    }
+                }
                 print_timings("Built", target_str, Some(&format!("{} ({} bytes)", tgt.name(), artifact.binary.len())), &artifact.timings);
             }
             Err(e) => { eprintln!("{}", e.render(true)); return ExitCode::from(1); }
@@ -115,6 +123,7 @@ pub fn cmd_build(args: &[String]) -> ExitCode {
     let (mut is_plugin, mut universal, mut cdylib, mut debug, mut hosted) = (false, false, false, false, None);
     let (mut port_name, mut ports_from, mut out, mut target_str, mut tgt_opt, mut sign_key) =
         (None, None, None, ".", None, None);
+    let (mut cert_out, mut strict_cert) = (None, false);
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -129,6 +138,8 @@ pub fn cmd_build(args: &[String]) -> ExitCode {
             "--ports-from" => { if i + 1 < args.len() { ports_from = Some(args[i + 1].as_str()); i += 1; } }
             "--sign-key" => { if i + 1 < args.len() { sign_key = Some(args[i + 1].as_str()); i += 1; } }
             "--target" | "-t" => { if i + 1 < args.len() { tgt_opt = Some(args[i + 1].as_str()); i += 1; } }
+            "--cert" => { if i + 1 < args.len() { cert_out = Some(PathBuf::from(&args[i + 1])); i += 1; } }
+            "--strict-cert" => strict_cert = true,
             "-o" => { if i + 1 < args.len() { out = Some(PathBuf::from(&args[i + 1])); i += 1; } }
             s if !s.starts_with('-') => target_str = s,
             _ => {}
@@ -139,7 +150,7 @@ pub fn cmd_build(args: &[String]) -> ExitCode {
     if is_plugin {
         build_plugin_output(path, ports_from, port_name, out, sign_key, universal)
     } else {
-        build_binary_output(path, target_str, out, tgt_opt, debug, cdylib, hosted)
+        build_binary_output_with_cert(path, target_str, out, tgt_opt, debug, cdylib, hosted, (cert_out.as_deref(), strict_cert))
     }
 }
 

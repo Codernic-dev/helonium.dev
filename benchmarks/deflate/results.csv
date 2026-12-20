@@ -1,0 +1,4 @@
+benchmark,toolchain,binary_bytes,exec_ms,throughput_mb_s
+deflate_256k_x100,Helonium_AOT,3411382,19.264,1297.8
+deflate_256k_x100,Helonium_AOT,3411382,19.805,1262.3
+deflate_256k_x100,Helonium_AOT,3411382,19.248,1298.8

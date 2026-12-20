@@ -7,10 +7,10 @@ const heloniumGrammar = JSON.parse(fs.readFileSync(grammarPath, 'utf-8'));
 
 export default defineConfig({
   base: '/wiki/',
-  outDir: '../site/wiki',
+  outDir: '../website/wiki',
   appearance: 'dark',
   title: 'Helonium Wiki',
-  description: 'Capability-Safe & AI-Native Systems Language (v2.2.0)',
+  description: 'Capability-Safe & AI-Native Systems Language (v2.3.1)',
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
     ['link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/favicon-32x32.png' }],
@@ -26,7 +26,6 @@ export default defineConfig({
     nav: [
       { text: 'Home', link: '/../', target: '_self' },
       { text: 'Start Here', link: '/guide/getting-started' },
-      { text: 'CIDD', link: '/guide/cidd' },
       { text: 'Download', link: '/guide/download' },
       { text: 'Helonium UI', link: '/tooling/helonium-ui' },
       { text: 'Stdlib', link: '/stdlib/data-and-regex' },
@@ -38,12 +37,12 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: 'Why Helonium?', link: '/why-helonium' },
-          { text: 'CIDD Methodology', link: '/guide/cidd' },
           { text: 'Download & Install', link: '/guide/download' },
           { text: 'Getting Started (5-Min Tour)', link: '/guide/getting-started' },
           { text: 'Language Syntax', link: '/guide/language-syntax' },
           { text: 'Reproducible Benchmarks', link: '/guide/benchmarks' },
           { text: 'AI Coding Agent Benchmark', link: '/guide/ai-agent-benchmark' },
+          { text: 'Ecosystem & Verification Landscape', link: '/guide/landscape' },
         ],
       },
       {

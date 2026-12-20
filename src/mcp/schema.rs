@@ -4,7 +4,7 @@ use super::attest::compiler_git_sha;
 
 pub fn initialize_result_json(read_only: bool) -> String {
     let sha = compiler_git_sha();
-    let ver = env!("CARGO_PKG_VERSION");
+    let ver = env!("HELO_RELEASE_VERSION");
     format!(
         "{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"helonium-agent-gateway\",\"version\":\"{ver}\",\"gitSha\":\"{sha}\",\"readOnly\":{read_only}}},\"instructions\":\"Local Helonium developer gateway (not an OS sandbox). Use --read-only to block disk writes and code execution; helo_fix previews edits by default unless apply=true and confirm=true.\"}}"
     )

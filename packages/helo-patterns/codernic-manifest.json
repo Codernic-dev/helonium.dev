@@ -1,6 +1,6 @@
 {
   "name": "helo-patterns",
-  "version": "2.1.0",
+  "version": "2.3.1",
   "description": "Official Helonium clean reusable patterns: ring buffer, slot pool, LRU cache, resilience, workflow FSM, and bounded evaluator-optimizer loop",
   "capabilities": ["pure"],
   "exports": ["ring_buffer", "pool", "lru_cache", "resilience", "workflow", "evaluator_loop"]

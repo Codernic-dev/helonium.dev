@@ -1,6 +1,6 @@
 {
   "name": "helo-agent",
-  "version": "2.1.0",
+  "version": "2.3.1",
   "description": "Official Helonium AI-Agent & Harness pack: CLI-first tool router, harness lock, risk-stratified gate, tolerance bands monitor, MCP codecs, schema guard, workflow gate, and Argon policy",
   "capabilities": ["pure"],
   "exports": ["mcp", "schema_guard", "workflow_gate", "plugin_policy", "tool_router", "harness_lock", "risk_gate", "bands_monitor"]

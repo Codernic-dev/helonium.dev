@@ -27,12 +27,14 @@ fn emit_git_sha() {
     println!("cargo:rerun-if-changed=.git/HEAD");
     println!("cargo:rerun-if-changed=.git/logs/HEAD");
     println!("cargo:rerun-if-changed=RELEASE_META");
-    let def_sha = release_meta_field("sha").unwrap_or_else(|| "v2.1.0".to_string());
+    let def_ver = release_meta_field("version").unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    let def_sha = release_meta_field("sha").unwrap_or_else(|| "v2.3.1".to_string());
     let def_rev = release_meta_field("rev").unwrap_or_else(|| "rev.1".to_string());
-    let def_date = release_meta_field("date").unwrap_or_else(|| "2026-12-16".to_string());
+    let def_date = release_meta_field("date").unwrap_or_else(|| "2026-12-20".to_string());
     let sha = git_out(&["rev-parse", "--short=12", "HEAD"], &def_sha);
     let rev = format!("rev.{}", git_out(&["rev-list", "--count", "HEAD"], def_rev.trim_start_matches("rev.")));
     let date = git_out(&["show", "-s", "--format=%cs", "HEAD"], &def_date);
+    println!("cargo:rustc-env=HELO_RELEASE_VERSION={def_ver}");
     println!("cargo:rustc-env=HELO_GIT_SHA={sha}");
     println!("cargo:rustc-env=HELO_GIT_REV={rev}");
     println!("cargo:rustc-env=HELO_GIT_DATE={date}");

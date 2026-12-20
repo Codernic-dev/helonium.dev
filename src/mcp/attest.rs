@@ -18,7 +18,7 @@ pub fn compiler_revision() -> &'static str {
 }
 
 pub fn format_cli_version(json: bool) -> String {
-    let ver = env!("CARGO_PKG_VERSION");
+    let ver = env!("HELO_RELEASE_VERSION");
     let rev = compiler_revision();
     let sha = compiler_git_sha();
     let date = option_env!("HELO_GIT_DATE").unwrap_or("");
@@ -54,7 +54,7 @@ pub fn project_git_commit(target: &Path) -> String {
 
 pub fn build_attestation_json(target: &str) -> (bool, String) {
     let path = Path::new(target);
-    let ver = env!("CARGO_PKG_VERSION");
+    let ver = env!("HELO_RELEASE_VERSION");
     let csha = compiler_git_sha();
     let crev = compiler_revision();
     let commit = project_git_commit(path);

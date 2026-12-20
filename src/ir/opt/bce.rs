@@ -154,3 +154,8 @@ pub fn eliminate_bounds_checks_with(func: &mut IrFunc, summaries: &FuncSummaries
     for (pos, ok_lbl) in to_rewrite { func.insts[pos] = Inst::Jump(ok_lbl); }
     changed
 }
+
+/// Counts remaining bounds-check trap sites (`Exit(104)`) inside a lowered function.
+pub fn count_bounds_checks(func: &IrFunc) -> usize {
+    func.insts.windows(2).filter(|w| matches!((&w[0], &w[1]), (Inst::ConstInt { val: 104, .. }, Inst::Exit { .. }))).count()
+}

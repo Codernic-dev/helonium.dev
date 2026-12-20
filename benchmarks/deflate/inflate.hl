@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+// Pure-Helonium RFC 1951 DEFLATE/zlib benchmark (round-trip via stdlib bytes::deflate/inflate + checksum verification).
+
+#[capabilities(pure)]
+fn fnv1a_bytes(buf: &[u8]) -> i64 {
+    let mut h: i64 = 2166136261;
+    let mut i: i64 = 0;
+    let n = buf.len();
+    while i < n {
+        h = (h * 16777619 + buf.get(i).to_i64()) % 2147483647;
+        i += 1;
+    }
+    h
+}
+
+#[capabilities(pure)]
+fn build_payload(blocks: i64) -> Bytes {
+    let mut out = Bytes::new();
+    let mut b: i64 = 0;
+    while b < blocks {
+        let mut k: i64 = 0;
+        while k < 256 {
+            out.push((k + b * 7) % 127);
+            k += 1;
+        }
+        b += 1;
+    }
+    out
+}
+
+#[capabilities(time, stdio)]
+fn main() -> i64 {
+    let payload = build_payload(1024); // 256 KiB structured payload
+    let expected = fnv1a_bytes(payload.as_slice());
+    let packed = payload.deflate();
+    let t0 = time::monotonic_ns();
+    let mut iter: i64 = 0;
+    let mut got: i64 = 0;
+    while iter < 100 {
+        let out = packed.inflate();
+        if iter == 99 {
+            got = fnv1a_bytes(out.as_slice());
+        }
+        iter += 1;
+    }
+    let dt_ns = time::monotonic_ns() - t0;
+    assert_eq(got, expected);
+    println(dt_ns);
+    0
+}

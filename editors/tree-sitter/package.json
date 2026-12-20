@@ -1,6 +1,6 @@
 {
   "name": "tree-sitter-helonium",
-  "version": "2.1.0",
+  "version": "2.3.1",
   "description": "Tree-sitter grammar and C parser for Helonium (.hl)",
   "keywords": [
     "incremental",

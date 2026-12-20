@@ -8,7 +8,7 @@ Where the two projects diverge is **what they try to enforce**.
 
 ## Rattle vs. Helonium
 
-| Dimension | Rattle (`anthropics/rattle`) | Helonium (`v2.2.1`) |
+| Dimension | Rattle (`anthropics/rattle`) | Helonium (`v2.3.1`) |
 | :--- | :--- | :--- |
 | **Primary Goal** | End-to-end formal machine-byte correctness (x86-64 ELF) | Practical agentic governance, security boundaries & deployable apps |
 | **Proof Mechanism** | Dependent types + `antt/` cubical proofs supplied by AI | `requires`/`ensures` + `O403` static interval proofs + declarative `[[rules.custom]]` |

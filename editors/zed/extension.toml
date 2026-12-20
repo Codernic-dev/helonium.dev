@@ -1,7 +1,7 @@
 id = "helonium"
 name = "Helonium"
 description = "Helonium v2.1 (.hl) language support with Tree-sitter grammar and helo LSP."
-version = "2.1.0"
+version = "2.3.1"
 schema_version = 1
 authors = ["Helonium Contributors"]
 license = "Apache-2.0"

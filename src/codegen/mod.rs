@@ -6,6 +6,7 @@ pub mod debug;
 pub mod elf;
 pub(crate) mod f32_match;
 pub mod host_cache;
+pub mod host_profile;
 pub mod jit;
 pub mod macho;
 pub mod metal;
@@ -178,7 +179,8 @@ pub fn emit_executable_with_mode(
         if hosted.is_none() && os_abi::can_emit_freestanding_os(ir, target) {
             return os_abi::emit_freestanding_binary(ir, target, debug);
         }
-        match host_cache::find_host_template(target) {
+        let profile = host_profile::select_host_profile(ir);
+        match host_cache::find_host_template_for_profile(target, profile) {
             Ok(template) => {
                 let blob = jit::emit_hosted_blob(ir, target)?;
                 return jit::stitch_into_host_template(&template, &blob);

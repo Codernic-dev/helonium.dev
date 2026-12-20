@@ -38,6 +38,7 @@ mod stack_alias;
 mod stack_alias_dyn;
 pub mod tco;
 mod tco_peel;
+pub mod trans_val;
 pub mod unroll;
 pub mod unswitch;
 

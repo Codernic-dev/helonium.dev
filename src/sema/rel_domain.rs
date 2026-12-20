@@ -2,7 +2,7 @@
 
 use super::types::LocalId;
 
-pub const MAX_DBM_VARS: usize = 32;
+pub const MAX_DBM_VARS: usize = 128;
 pub const INF: i64 = i64::MAX / 4;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]

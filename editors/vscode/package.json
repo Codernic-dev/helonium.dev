@@ -2,7 +2,7 @@
   "name": "helonium-language-support",
   "displayName": "Helonium Language Support",
   "description": "Full v2.1 syntax highlighting, LSP diagnostics (Compiler + Static Oracles + typed holes ??), hover, navigation, snippets, and formatting for Helonium (.hl).",
-  "version": "2.1.0",
+  "version": "2.3.1",
   "publisher": "helonium",
   "license": "Apache-2.0",
   "repository": {

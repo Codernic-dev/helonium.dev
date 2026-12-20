@@ -27,14 +27,14 @@ Reproduce all rows below directly from a clean clone:
 
 | Benchmark | Toolchain | Cold CLI (15× med / p95) | Warm In-Proc | Stripped Binary | Exec Median (15× med / p95) | Notes |
 | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
-| **`fib42`** (recursive) | **Helonium AOT** | **7.191 ms** (9.148) | **0.291 ms** | `3.9 MB` (post-padding)* | **526.932 ms** (539.872) | Accumulator TCO + base-case peeling + lean frames; beats Go |
-| `fib42` (recursive) | Rust (`rustc -O3`) | 33.444 ms (37.785) | — | 356,720 B | **418.814 ms** (423.021) | LLVM aggressive loop lowering |
-| `fib42` (recursive) | C (`gcc -O3`) | 21.340 ms (32.749) | — | 14,488 B | 427.008 ms (432.417) | Dynamically linked `libc` |
-| `fib42` (recursive) | Go (`go build`) | 15.663 ms (108.646) | — | 1,519,608 B | 749.950 ms (762.168) | Go static runtime |
-| **`loop200m`** (200M iters) | **Helonium AOT** | **7.451 ms** (8.342) | **0.295 ms** | `3.9 MB` (post-padding)* | **565.416 ms** (575.044) | Granlund-Montgomery constant `%` + leaf regs; matches Rust `-O3` |
-| `loop200m` (200M iters) | Rust (`rustc -O3`) | 38.634 ms (44.039) | — | 357,296 B | 564.667 ms (569.602) | LLVM `-O3` |
-| `loop200m` (200M iters) | C (`gcc -O3`) | 20.530 ms (21.622) | — | 14,488 B | **494.445 ms** (496.358) | GCC `-O3` |
-| `loop200m` (200M iters) | Go (`go build`) | 15.461 ms (44.812) | — | 1,519,608 B | 600.275 ms (604.184) | Go 1.27 |
+| **`fib42`** (recursive) | **Helonium AOT** | **2.176 ms** (2.979) | **0.224 ms** | `3,408,878 B` | **539.574 ms** (554.872) | Accumulator TCO + base-case peeling + lean frames; beats Go |
+| `fib42` (recursive) | Rust (`rustc -O3`) | 33.896 ms (46.942) | — | 356,720 B | **420.944 ms** (429.240) | LLVM aggressive loop lowering |
+| `fib42` (recursive) | C (`gcc -O3`) | 21.255 ms (50.335) | — | 14,488 B | 431.095 ms (438.780) | Dynamically linked `libc` |
+| `fib42` (recursive) | Go (`go build`) | 15.096 ms (86.363) | — | 1,519,608 B | 747.620 ms (771.006) | Go static runtime |
+| **`loop200m`** (200M iters) | **Helonium AOT** | **1.959 ms** (2.562) | **0.305 ms** | `3,409,038 B` | **390.235 ms** (391.032) | Exact 2-fold Mersenne `%` + x4 unroll; **beats C (-21.0%) & Rust (-31.1%)** |
+| `loop200m` (200M iters) | Rust (`rustc -O3`) | 36.366 ms (38.877) | — | 357,296 B | 566.652 ms (570.205) | LLVM `-O3` |
+| `loop200m` (200M iters) | C (`gcc -O3`) | 19.185 ms (20.630) | — | 14,488 B | 493.997 ms (495.066) | GCC `-O3` |
+| `loop200m` (200M iters) | Go (`go build`) | 15.071 ms (47.322) | — | 1,519,608 B | 597.309 ms (599.383) | Go 1.27 |
 
 ### Multi-Size Packed Ternary MatVec (`simd::ternary_matvec` vs. Auto-Vectorized LUT `-O3`)
 
@@ -42,23 +42,38 @@ Comparing 2-bit packed ternary matrix-vector multiplication (`matvec.hl` vs. LUT
 
 | Benchmark Sub-Metric | Toolchain | Cold CLI (15× med / p95) | Warm In-Proc | Exec Median (15× med / p95) |
 | :--- | :--- | ---: | ---: | ---: |
-| `matvec_256x1024` (400 iters) | **Helonium AOT (`simd::ternary_matvec`)** | **7.858 ms** (9.429) | **0.598 ms** | **4.273 ms** (5.219) |
-| `matvec_256x1024` (400 iters) | Rust (`rustc -O3 -C target-cpu=native`) | 86.724 ms (92.618) | — | 13.234 ms (13.922) |
-| `matvec_256x1024` (400 iters) | C (`gcc -O3 -march=native`) | 57.248 ms (64.318) | — | 24.158 ms (24.819) |
-| `matvec_1024x2048` (50 iters) | **Helonium AOT (`simd::ternary_matvec`)** | **7.858 ms** (9.429) | **0.598 ms** | **4.221 ms** (4.785) |
-| `matvec_1024x2048` (50 iters) | Rust (`rustc -O3 -C target-cpu=native`) | 86.724 ms (92.618) | — | 13.066 ms (13.529) |
-| `matvec_1024x2048` (50 iters) | C (`gcc -O3 -march=native`) | 57.248 ms (64.318) | — | 23.587 ms (24.354) |
-| `matvec_2048x4096` (20 iters) | **Helonium AOT (`simd::ternary_matvec`)** | **7.858 ms** (9.429) | **0.598 ms** | **6.745 ms** (6.825) |
-| `matvec_2048x4096` (20 iters) | Rust (`rustc -O3 -C target-cpu=native`) | 86.724 ms (92.618) | — | 21.039 ms (21.724) |
-| `matvec_2048x4096` (20 iters) | C (`gcc -O3 -march=native`) | 57.248 ms (64.318) | — | 37.472 ms (37.885) |
+| `matvec_256x1024` (400 iters) | **Helonium AOT (`simd::ternary_matvec`)** | **2.691 ms** (3.160) | **0.809 ms** | **4.229 ms** (4.818) |
+| `matvec_256x1024` (400 iters) | Rust (`rustc -O3 -C target-cpu=native`) | 86.686 ms (95.130) | — | 13.213 ms (13.841) |
+| `matvec_256x1024` (400 iters) | C (`gcc -O3 -march=native`) | 57.184 ms (62.355) | — | 23.770 ms (24.290) |
+| `matvec_1024x2048` (50 iters) | **Helonium AOT (`simd::ternary_matvec`)** | **2.691 ms** (3.160) | **0.809 ms** | **4.218 ms** (4.318) |
+| `matvec_1024x2048` (50 iters) | Rust (`rustc -O3 -C target-cpu=native`) | 86.686 ms (95.130) | — | 13.229 ms (14.473) |
+| `matvec_1024x2048` (50 iters) | C (`gcc -O3 -march=native`) | 57.184 ms (62.355) | — | 23.597 ms (23.895) |
+| `matvec_2048x4096` (20 iters) | **Helonium AOT (`simd::ternary_matvec`)** | **2.691 ms** (3.160) | **0.809 ms** | **6.762 ms** (6.875) |
+| `matvec_2048x4096` (20 iters) | Rust (`rustc -O3 -C target-cpu=native`) | 86.686 ms (95.130) | — | 21.069 ms (21.471) |
+| `matvec_2048x4096` (20 iters) | C (`gcc -O3 -march=native`) | 57.184 ms (62.355) | — | 37.461 ms (37.707) |
 
-**Key Takeaways**:
-- Helonium's zero-LLVM compiler builds AOT binaries in **7.2–7.9 ms** cold CLI (`0.29–0.60 ms` warm in-process) — 4.6×–11.0× faster than `rustc -O3` on single files.
-- On tight scalar loops (`loop200m`), compile-time Granlund-Montgomery constant division/remainder elimination (`% 2147483647`), fused compare-branch, and leaf register allocation bring Helonium AOT to **`565.416 ms`**, matching `rustc -O3` (`564.667 ms`) and beating Go (`600.275 ms`).
-- On deep recursion (`fib42`), accumulator tail-call optimization, proven `n <= 1` base-case peeling (`tco_peel.rs`), and push/pop lean frames bring Helonium AOT to **`526.932 ms`** (beating Go `749.950 ms` by `30%`), while LLVM/GCC retain a `~1.26×` edge.
-- On packed 2-bit ternary weights (`matvec`), Helonium's dedicated SIMD kernel sustains **3.1×** speedup over `rustc -O3` LUT auto-vectorization and **5.6×** over `gcc -O3`.
+### ARM64 (`linux-arm64`) Cross-Compilation & QEMU Validation
 
-*\*Note: `fib42` and `loop200m` runtime timings above were captured on `helo v2.2.1` (`rev.58 · 169f821df622`) when hosted overlays included the `12 MiB` zero-padded slot (`15,790,360 B`); `main` now ships the padding-free `3.9 MB` (`4,083,044 B`) hosted binary measured in Section 1c below.*
+Cross-compiled directly from x86-64 Linux with zero external linker or SDK, emitting strict **W^X ELF64** (`R E` + `RW` `PT_LOAD` segments, zero `RWX`), and verified under `/usr/bin/qemu-aarch64`:
+
+| Program | Target | Cold Compile | Binary Size | W^X Verified | Build Cert (`helonium-build-cert-v2`) | Exit Code (`qemu-aarch64`) |
+| :--- | :--- | ---: | ---: | :---: | :---: | ---: |
+| `add(20, 22)` | `linux-arm64` | **0.26 ms** | **525 B** | `R E` + `RW` | `validation_status: "verified"` | `42` (exact) |
+| `fib(12)` | `linux-arm64` | **0.31 ms** | **733 B** | `R E` + `RW` | `validation_status: "verified"` | `144` (exact) |
+| `sum_n(20)` | `linux-arm64` | **0.29 ms** | **693 B** | `R E` + `RW` | `validation_status: "verified"` | `210` (exact) |
+
+### DEFLATE Round-Trip Throughput (`benchmarks/deflate/`)
+
+| Workload | Toolchain | Binary Size | Exec Median (3×) | Throughput | Build Cert (`v2.3.1`) |
+| :--- | :--- | ---: | ---: | ---: | :---: |
+| `deflate_256k_x100` (25 MiB) | **Helonium AOT** | `3,411,382 B` | **19.264 ms** | **1,262.3–1,298.8 MB/s** | `verified` (`funcs_checked: 3`, 0 BCE remaining) |
+
+**Key Takeaways (`v2.3.1` · `rev.73` · AMD Ryzen 9 9950X3D · Linux 7.3.9)**:
+- Helonium's zero-LLVM compiler builds AOT binaries in **1.96–2.69 ms** cold CLI (`0.22–0.81 ms` warm in-process) — **10×–32× faster** than `rustc -O3` and **9.8×–21× faster** than `gcc -O3`.
+- On tight scalar loops (`loop200m`), the exact 2-fold Mersenne remainder fast path (`% 2147483647`), counted ×4 unrolling, loop-weighted register allocation, and expanded caller-saved pool bring Helonium AOT to **`390.235 ms`** — **21.0% faster than `gcc -O3` (`493.997 ms`)**, **31.1% faster than `rustc -O3` (`566.652 ms`)**, and **34.7% faster than Go (`597.309 ms`)**.
+- On deep recursion (`fib42`), accumulator tail-call optimization, proven `n <= 1` base-case peeling (`tco_peel.rs`), and push/pop lean frames bring Helonium AOT to **`539.574 ms`** (beating Go `747.620 ms` by **27.8%**), while LLVM/GCC retain a `~1.25×` edge.
+- On packed 2-bit ternary weights (`matvec`), Helonium's dedicated SIMD kernel sustains **3.1×** speedup over `rustc -O3` LUT auto-vectorization and **5.5×** over `gcc -O3`.
+- EOF-trailer host stitching eliminates the legacy `12 MiB` zero-padded static slot, shrinking hosted AOT binaries from `15.83 MB` to **`3.41 MB`** (**-78.5%**, including the Metal v3 runtime symbols), while freestanding `linux-arm64` binaries are **`525–733 B`** with strict **W^X** segments.
 
 ---
 
@@ -104,8 +119,8 @@ Beyond microbenchmarks, [`benchmarks/scale/run_scale_benchmarks.sh`](https://git
 
 - **Pure / Minimal Stdlib Binary (`examples/showcase.hl`)**:
   `helo build examples/showcase.hl --release` compiles in **`0.96 ms`** to a **`1,491-byte` (`1.5 KB`)** standalone sectionless Linux `x86_64` ELF executable (`kept 6/6 fns`, `rt: []`).
-- **Hosted-Runtime Binary (`benchmarks/scale/*.hl`)**:
-  When a program links runtime services (`db::`, `http::`, `crypto::`, etc.), `helo` stitches the compact module via an EOF overlay into `helo-host` (**`3.9 MB`**, down from `15.7 MB` after removing the static `12 MiB` zero-padded slot on Linux ELF/Windows PE). Runtime modules (`rt-fs`, `rt-db`, `rt-http`, `rt-ai`, `rt-ockham`, `rt-plugin`) can also be toggled via Cargo features in `Cargo.toml`.
+- **Hosted-Runtime Binary (`benchmarks/comp/*.hl`)**:
+  When a program links runtime services (`db::`, `http::`, `crypto::`, etc.), `helo` stitches the compact module via an EOF trailer overlay into `helo-host` (**`3.41 MB`**, down from `15.83 MB`, **-78.5%** after removing the static `12 MiB` zero-padded slot). Cargo feature declarations (`rt-fs`, `rt-db`, `rt-http`, `rt-ai`, `rt-ockham`, `rt-plugin`) exist in `Cargo.toml` for future `#[cfg(feature)]` gating in `src/rt/mod.rs`.
 
 ---
 

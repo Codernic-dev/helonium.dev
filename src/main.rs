@@ -64,7 +64,7 @@ fn main() -> ExitCode {
 fn print_help() {
     println!(
         concat!(
-            "\x1b[1;36mHelonium (helo) v", env!("CARGO_PKG_VERSION"), "\x1b[0m — Zero-LLVM Native Compiler (Capabilities, Oracles, W^X JIT, Plugins, SDK)\n",
+            "\x1b[1;36mHelonium (helo) v", env!("HELO_RELEASE_VERSION"), "\x1b[0m — Zero-LLVM Native Compiler (Capabilities, Oracles, W^X JIT, Plugins, SDK)\n",
             "Zero external crates. Pure std. Built-in `ai`, `argon`, `crypto`, `fs`, `cli`, `json`, `db`, `http`, `async`, `plugin`.\n\n",
             "\x1b[1mUSAGE:\x1b[0m\n",
             "  helo run    [path] [--receipt <out.json>] [-- <args...>]  Execute project or .hl file (W^X JIT + Receipt)\n",

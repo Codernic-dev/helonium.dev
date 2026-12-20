@@ -53,7 +53,8 @@ measure_target() {
     warm_ms=$(echo "$prof" | sed -n 's/.*"compile_ms":\([0-9.]*\).*/\1/p' | head -n1)
     warm_ms="${warm_ms:-null}"
   fi
-  strip "$out_bin" 2>/dev/null || true
+  # `helo-host` is pre-stripped via Cargo.toml; GNU `strip` drops EOF trailer blobs.
+  if [[ "$lang" != "Helonium AOT" ]]; then strip "$out_bin" 2>/dev/null || true; fi
   local bytes
   bytes=$(stat -c%s "$out_bin")
   "$out_bin" >/dev/null # 1 warmup run (excluded from stats)

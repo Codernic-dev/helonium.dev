@@ -78,4 +78,4 @@ Design-by-Contract clauses (`requires` / `ensures`) automatically apply across a
 | **Native IoC & Contracts** | `port`, `service`, `inject`, `requires`/`ensures` | Traits | Interfaces | Libraries |
 | **Ternary SIMD** | Native NEON / AVX2 kernels built in | Manual crates | ASM / CGo | C/CUDA bindings |
 
-Next: [Download v2.2.0](/guide/download) or follow the [Getting Started (5-Min Tour)](/guide/getting-started).
+Next: [Download v2.3.1](/guide/download) or follow the [Getting Started (5-Min Tour)](/guide/getting-started).

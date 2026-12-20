@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-EXT_NAME="helonium.helonium-language-support-2.1.0"
+EXT_NAME="helonium.helonium-language-support-2.3.1"
 
 TARGETS=(
   "$HOME/.vscode/extensions"

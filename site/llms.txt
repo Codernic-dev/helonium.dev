@@ -1,4 +1,4 @@
-# Helonium v2.0 — Complete Language & Compiler Specification for AI Models (llms.txt)
+# Helonium v2.3.1 — Complete Language & Compiler Specification for AI Models (llms.txt)
 
 Helonium (`.hl`) is a statically typed, Rust-syntax native programming language built with zero external dependencies (100% pure Rust `std`). It combines linear ownership with NLL borrows, architectural Hexagonal IoC (`port`, `service`, `inject`, `mock`), formal Design-by-Contract (`requires`, `ensures`), compile-time static interval bounds elimination (`O403`), static verification Oracles (`O001`–`O708`), ternary SIMD/GPU kernels (`#[kernel]`, NEON/AVX2, Metal/SPIR-V), Ed25519-signed `.hplug` sandboxes, and an in-memory parallel verification API (`verify_source_in_memory`, `helo check --json`, `helo ast --json`, typed holes `??`).
 

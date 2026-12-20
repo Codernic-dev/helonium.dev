@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+pub mod proof_cert;
 pub mod report;
 pub mod unit_isolated;
 pub mod unit_runner;
