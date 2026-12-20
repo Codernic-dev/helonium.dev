@@ -77,11 +77,18 @@ fn write_target_artifacts(tgt: Target, out_file: &Path, bin: &[u8]) {
     }
 }
 
-fn build_binary_output_with_cert(
-    path: &Path, target_str: &str, out: Option<PathBuf>, tgt_opt: Option<&str>,
-    debug: bool, cdylib: bool, hosted: Option<bool>, cert_cfg: (Option<&Path>, bool),
-) -> ExitCode {
-    let (cert_out, strict_cert) = cert_cfg;
+struct BuildOutputOpts<'a> {
+    out: Option<PathBuf>,
+    tgt_opt: Option<&'a str>,
+    debug: bool,
+    cdylib: bool,
+    hosted: Option<bool>,
+    cert_out: Option<&'a Path>,
+    strict_cert: bool,
+}
+
+fn build_binary_output_with_cert(path: &Path, target_str: &str, opts: BuildOutputOpts<'_>) -> ExitCode {
+    let BuildOutputOpts { out, tgt_opt, debug, cdylib, hosted, cert_out, strict_cert } = opts;
     let Ok(targets) = resolve_build_targets(tgt_opt) else { return ExitCode::from(1); };
     for tgt in targets {
         let res = if cdylib {
@@ -150,7 +157,9 @@ pub fn cmd_build(args: &[String]) -> ExitCode {
     if is_plugin {
         build_plugin_output(path, ports_from, port_name, out, sign_key, universal)
     } else {
-        build_binary_output_with_cert(path, target_str, out, tgt_opt, debug, cdylib, hosted, (cert_out.as_deref(), strict_cert))
+        build_binary_output_with_cert(path, target_str, BuildOutputOpts {
+            out, tgt_opt, debug, cdylib, hosted, cert_out: cert_out.as_deref(), strict_cert,
+        })
     }
 }
 

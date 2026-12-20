@@ -8,6 +8,18 @@ This page situates **Helonium v2.3.1** alongside related initiatives—acknowled
 
 ## 1. Related Initiatives
 
+### Bend 2 (`bendlang/bend`, HigherOrderCO)
+
+**Bend 2** (Apache-2.0, actively developed, ~26.4k GitHub stars as of December 2026) approaches the same problem from a proof-and-parallelism-first angle.
+
+- **Where Bend 2 is notably strong**:
+  - Pairs Python-like syntax with **dependent types** and **inductive proofs** via **`LAWS.bend`** + **`PROOF.bend`** (*"`AGENTS.md` backed by proof"*): edits that violate declared invariants cannot pass checking.
+  - Designed for fast type-checking by trading away heavy type inference in favor of explicit annotations.
+  - Supports **implicit CPU/GPU divide-and-conquer parallelism** (via `!` annotations) with unified memory and C-based AOT compilation (`bendrt` / `clang`).
+- **Scope & trade-offs**:
+  - Compiler written in TypeScript/Bun targeting primarily Linux and macOS backend workloads.
+  - Focuses on purity/`IO` and functional correctness proofs rather than fine-grained capability bitmasks, unprintable secret types, OS plugin sandboxes, or enforced clean-architecture layers.
+
 ### Rattle (Anthropic, December 2026)
 
 In December 2026, Anthropic open-sourced **Rattle** (`anthropics/rattle`, Apache-2.0) as a research preview exploring formal mathematical verification for AI-authored systems code.
@@ -51,14 +63,14 @@ Emerging tools (such as *Predictable Code / Predictable Machines* and Dafny/CBMC
 
 ## 2. How Approaches Differ Architecturally
 
-| Dimension | Rattle (Research Preview) | Verus / Kani / Creusot | Lean 4 / F* | Helonium v2.3.1 |
-| :--- | :--- | :--- | :--- | :--- |
-| **Primary Focus** | End-to-end proof down to x86-64 bytes | Formal checks for existing Rust code | Foundational machine-checked proofs | Everyday capability-safe systems & agent velocity |
-| **Proof Mechanism** | Dependent types + AnTT Cubical prover | SMT deductive / symbolic model checking | Small interactive prover kernel | Interval/relational abstract domain + `QF_BV` SMT export + pure-`std` structural IR validation & traceability (`--cert`, `helonium-build-cert-v2`) |
-| **Authority & Secrets** | Memory/spec verification focus | External / convention-based | Effect systems (especially F\*) | Built-in 11-bit `#[capabilities(...)]`, unprintable `Secret<str>`, OS sandboxes, signed `.hplug` |
-| **Architecture Rules** | Not the core goal | External linters / review | Module discipline | Compiler-enforced `port`/`service`/`inject`, `O001`–`O708` |
-| **Codegen & Targets** | x86-64 Linux | LLVM via `rustc` | C / LLVM / interpreters | Direct zero-LLVM x86_64, ARM64, WASM32, Metal/CUDA/WGSL/SPIR-V |
-| **Status** | Unmaintained research preview | Active open-source ecosystem | Mature research & production niches | Active v2.3.1 open-core compiler & fullstack toolchain |
+| Dimension | Bend 2 (`bendlang/bend`) | Rattle (Research Preview) | Verus / Kani / Creusot | Lean 4 / F* | Helonium v2.3.1 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Primary Focus** | Functional proofs (`LAWS.bend`) + auto-parallelism (`!`) | End-to-end proof down to x86-64 bytes | Formal checks for existing Rust code | Foundational machine-checked proofs | Everyday capability-safe systems & agent velocity |
+| **Proof Mechanism** | Dependent types + fast inductive proofs | Dependent types + AnTT Cubical prover | SMT deductive / symbolic model checking | Small interactive prover kernel | Interval/relational abstract domain + `QF_BV` SMT export + pure-`std` structural IR validation & traceability (`--cert`, `helonium-build-cert-v2`) |
+| **Authority & Secrets** | Purity / `IO` typing | Memory/spec verification focus | External / convention-based | Effect systems (especially F\*) | Built-in 11-bit `#[capabilities(...)]`, unprintable `Secret<str>`, OS sandboxes, signed `.hplug` |
+| **Architecture Rules** | `LAWS.bend` invariants | Not the core goal | External linters / review | Module discipline | Compiler-enforced `port`/`service`/`inject`, `O001`–`O708` |
+| **Codegen & Targets** | TypeScript/Bun → C (`bendrt`/`clang`), Linux/macOS + GPU `!` | x86-64 Linux | LLVM via `rustc` | C / LLVM / interpreters | Direct zero-LLVM x86_64, ARM64, WASM32, Metal/CUDA/WGSL/SPIR-V |
+| **Status** | Active open-source (`26.4k ★`, Apache-2.0) | Unmaintained research preview | Active open-source ecosystem | Mature research & production niches | Active v2.3.1 open-core compiler & fullstack toolchain |
 
 ---
 

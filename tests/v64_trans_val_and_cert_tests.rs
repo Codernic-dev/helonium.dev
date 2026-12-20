@@ -12,7 +12,7 @@ use helonium::verify::proof_cert::{
 
 #[test]
 fn qf_bv_export_and_dbm_headroom() {
-    assert!(MAX_DBM_VARS >= 128);
+    const { assert!(MAX_DBM_VARS >= 128); }
     let src = "pub fn add_pos(a: i64, b: i64) -> i64 requires a > 0 && b > 0 ensures result > a { a + b }\nfn main() -> i64 { add_pos(3, 4) }\n";
     let prog = helonium::loader::load_single_source(
         "qf_bv.hl", src, helonium::span::FileRole::Prod,
